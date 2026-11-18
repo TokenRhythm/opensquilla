@@ -1,0 +1,97 @@
+TOTAL TRACKED FILES: 4428
+
+=== TOP-LEVEL (file count) ===
+  1607 tests
+  1457 src
+  1004 opensquilla-webui
+   104 desktop
+    65 docs
+    58 scripts
+    43 .github
+    41 migrations
+    36 (root files)
+     6 packages
+     3 service-units
+     2 assets
+     1 Formula
+     1 "assets
+
+=== SECOND LEVEL (>=5 files) ===
+  1457 src/opensquilla
+   900 opensquilla-webui/src
+   218 tests/test_gateway
+   192 tests/test_engine
+   143 tests/test_provider
+   104 desktop/electron
+    99 tests/test_skills
+    95 tests/test_tools
+    91 tests/test_sandbox
+    75 opensquilla-webui/e2e
+    57 tests/unit
+    50 tests/test_cli
+    47 tests/test_channels
+    46 tests/test_session
+    39 tests/fixtures
+    37 tests/test_onboarding
+    33 tests/integration
+    28 tests/test_migration
+    28 tests/test_recovery
+    22 tests/test_ci
+    22 tests/test_migrations
+    21 tests/test_scheduler
+    21 tests/test_scripts
+    20 tests/test_contrib
+    19 .github/scripts
+    18 opensquilla-webui/scripts
+    16 .github/workflows
+    15 docs/features
+    15 tests/test_contracts
+    14 tests/functional
+    13 tests/test_observability
+    12 docs/releases
+    12 scripts/experiments
+    11 tests/test_search
+     8 tests/test_artifact_session
+     8 tests/test_persistence
+     6 packages/opensquilla-tui-host
+     6 tests/live
+     5 tests/test_mcp_server
+     5 tests/test_uninstall
+
+=== EXTENSIONS (count) ===
+  2594 .py
+   784 .ts
+   286 .json
+   240 .md
+   172 .vue
+   138 .mjs
+    36 .toml
+    26 .css
+    20 .yml
+    16 .woff2
+    14 .txt
+    12 .sh
+    12 .sse
+    11 (noext)
+     9 .png
+     5 .ps1
+     4 .html
+     4 .pdf
+     4 .j2
+     3 .yaml
+     3 .pkl
+     3 .jsonl
+     2 .example
+     2 .cts
+     2 .plist
+
+=== LOC BY EXTENSION (approx, via git ls-files -s + wc) ===
+.py     files= 2594 loc= 1283764 largest=src/opensquilla/engine/agent.py (25051)
+.ts     files=  784 loc=  260668 largest=desktop/electron/src/main.ts (13869)
+.mjs    files=  138 loc=   40162 largest=desktop/electron/scripts/test-native-workbench-v2-electron.mjs (3533)
+.vue    files=  172 loc=   89416 largest=opensquilla-webui/src/views/ChatView.vue (6889)
+.md     files=  240 loc=   48910 largest=src/opensquilla/skills/bundled/meta-short-drama/SKILL.md (2167)
+.toml   files=   36 loc=    4327 largest=src/opensquilla/provider/catalog_overrides.toml (878)
+.json   files=  286 loc=   84238 largest=src/opensquilla/squilla_router/models/v4.2_phase3_inference/bge_onnx/tokenizer.json (21278)
+.yaml   files=    3 loc=     185 largest=src/opensquilla/squilla_router/models/v4.2_phase3_inference/router.runtime.yaml (114)
+.yml    files=   20 loc=    5664 largest=.github/workflows/ci.yml (2005)

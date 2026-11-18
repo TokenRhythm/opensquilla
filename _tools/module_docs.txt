@@ -1,0 +1,122 @@
+=== TOP-LEVEL PACKAGES (src/opensquilla) ===
+agents	
+application	
+artifact_session	from .errors import (
+channels	opensquilla.channels — Channel adapter layer.
+chat	
+cli	
+  cli/chat	
+  cli/repl	
+  cli/tui	Backend contracts and runtime for OpenSquilla OpenTUI surfaces.
+compat	from . import aiosqlite
+contracts	from opensquilla.contracts.turn_execution import (
+contrib	Reserved namespace; intentionally empty; no public API.
+  contrib/codetask	Real-repository coding tasks for OpenSquilla (contrib).
+dist	opensquilla.dist — distribution artefact builders.
+engine	opensquilla.engine — Agent core state machine.
+  engine/hooks	Engine-level hook protocols.
+  engine/routing	Routing policy: pure post-classifier heuristic stages.
+  engine/steps	from opensquilla.engine.pipeline import TurnContext
+  engine/turn_runner	TurnRunner stage decomposition — public exports.
+eval	Measurement-only evaluation harnesses.
+gateway	from opensquilla.gateway.app import create_gateway_app
+  gateway/rpc	Gateway RPC package.
+health	from opensquilla.health.model import FixStep, HealthFinding, build_report
+identity	from .bootstrap import AgentWorkspaceBootstrapResult, ensure_agent_workspace
+mcp	from __future__ import annotations
+mcp_server	Inbound MCP server bridge for OpenSquilla.
+memory	from .backend import MemoryBackend
+  memory/dream	from __future__ import annotations
+  memory/profile_import	from opensquilla.memory.profile_import.errors import (
+migration	
+observability	Observability baseline: decision log + safety event log + replay.
+onboarding	from opensquilla.onboarding.audio_specs import (
+persistence	Persistence layer: schema migration + related primitives.
+plugins	
+  plugins/tokenjuice	from .plugin import reduce_tool_result
+provider	from .anthropic import AnthropicProvider
+recovery	Public RC4 Desktop recovery contracts.
+runtime_packs	from __future__ import annotations
+safety	Agent safety baseline.
+sandbox	Sandbox & security-grading package.
+  sandbox/backend	Sandbox backend implementations and selection helper.
+scheduler	from .engine import SchedulerEngine
+search	from opensquilla.search.canonical import run_canonical_web_search
+  search/providers	
+session	from opensquilla.session.compaction import (
+skills	Skills system for OpenSquilla.
+  skills/bundled	from __future__ import annotations
+  skills/creator	Meta-skill creator library.
+  skills/hub	from opensquilla.skills.hub.source import SkillBundle, SkillMeta, SkillSource
+  skills/meta	Meta-Skill subsystem — orchestrates fixed compositions of regular Skills.
+  skills/retrieval	from __future__ import annotations
+  skills/toolchains	from opensquilla.skills.toolchains.manager import (
+squilla_router	
+  squilla_router/self_learning	Squilla Router self-learning loop.
+tools	from opensquilla.tools import builtin as _builtin  # noqa: F401 — side-effect: register tools
+  tools/builtin	from __future__ import annotations
+  tools/policy	Tool dispatch policy pipeline.
+uninstall	Inventory-driven uninstaller for OpenSquilla.
+
+=== ROOT .py MODULE FILES (docstring first line) ===
+agent_ids.py	from __future__ import annotations
+artifacts.py	from __future__ import annotations
+artifact_validation.py	Format-aware validation for generated artifacts before delivery.
+asyncio_utils.py	from __future__ import annotations
+attachment_refs.py	from __future__ import annotations
+attachment_workspace.py	from __future__ import annotations
+bootstrap_types.py	from __future__ import annotations
+context_budget.py	from __future__ import annotations
+diagnostics_sources.py	Higher-layer data sources for the offline diagnostics bundle.
+endpoint_identity.py	from __future__ import annotations
+ensemble_plan.py	from __future__ import annotations
+env.py	Unified .env file loader — single source of truth for API keys.
+execution_status.py	from __future__ import annotations
+gateway_client.py	from __future__ import annotations
+git_runtime.py	Safe Git capability discovery and subprocess execution.
+http_retry.py	Shared parsing for HTTP retry-pacing headers.
+lossless_toml.py	from __future__ import annotations
+managed_artifacts.py	from __future__ import annotations
+meta_preflight_protocol.py	from __future__ import annotations
+paths.py	OpenSquilla state-root resolution.
+permissions.py	from __future__ import annotations
+private_paths.py	from __future__ import annotations
+process_tree.py	Durable ownership and bounded termination for task-owned subprocess trees.
+profile_import_io.py	from __future__ import annotations
+profile_operation_lock.py	Layer-neutral access to the hardened profile operation lock.
+project_workspaces.py	from __future__ import annotations
+prompt_annotations.py	Package-neutral prompt-annotation snapshots and request-context rendering.
+redaction.py	Dependency-free free-text redaction primitives.
+result_budget.py	Shared tool runtime/result guard helpers.
+router_control.py	from __future__ import annotations
+router_runtime_diagnostics.py	from __future__ import annotations
+router_tiers.py	from __future__ import annotations
+runtime_target.py	from __future__ import annotations
+run_mode.py	from __future__ import annotations
+search_tool_outcome.py	Trusted search-tool outcome parsing and semantic request keys.
+secrets.py	from __future__ import annotations
+silent_reply.py	from __future__ import annotations
+subprocess_encoding.py	Encoding helpers for subprocess stdout/stderr on non-UTF-8 consoles.
+token_estimation.py	from __future__ import annotations
+tool_boundary.py	from __future__ import annotations
+turn_outcome_projection.py	from __future__ import annotations
+ui.py	from __future__ import annotations
+usage_reasons.py	Stable, data-safe reason codes for incomplete usage accounting.
+
+=== TOP-LEVEL REPO DIRS ===
+.agent-teams	opensquilla-analysis
+.git	config, description, FETCH_HEAD, HEAD, hooks, index, info, logs, objects, refs
+.github	ci, CI_OPTIMIZATION.md, CODEOWNERS, ISSUE_TEMPLATE, pull_request_template.md, scripts, workflows
+.graphflow	.gitignore, cross-agent-brief.json, instruction-log.jsonl, macros.json, observations, session-state.json, task-harvest.json, tasks.json, trajectories.jsonl
+assets	opensquilla-long-logo.png, opensquilla-mark.png, 原版橙.png
+desktop	electron
+docs	agents.md, approvals-and-permissions.md, artifacts-and-media.md, authoring, channels.md, cli.md, code-signing-policy.md, configuration.md, contributing-docs.md, diagnostics-and-replay.md, docker.md, experiments.md
+Formula	opensquilla.rb
+migrations	V001__initial_schema.py, V002__scheduler_session_fields.py, V003__heartbeat_ticks.py, V004__memory_schema_version.py, V005__agent_tasks.py, V006__scheduler_reservations.py, V007__session_cost_source_rollup.py, V008__scheduler_job_tool_policy.py, V009__transcript_reasoning_content.py, V010__meta_skill_runs.py, V010__transcript_turn_usage.py, V011__meta_skill_runs_triggered_by_auto.py
+opensquilla-webui	.node-version, e2e, index.html, package-lock.json, package.json, playwright.config.ts, public, scripts, src, tsconfig.json, tsconfig.node.json, vite.config.ts
+packages	opensquilla-tui-host
+scripts	backfill_activity_snapshot.py, bench_skill_integrity.py, bench_tui_replay.py, build_test_core_wheel.py, build_tui_host_companion.py, build_wheelhouse_zip.py, compare_meta_skill_openclaw.py, compare_meta_skill_openclaw_lifestyle.py, experiments, generate_router_tier_contract.py, install_source.ps1, install_source.sh
+service-units	launchd, systemd, windows
+src	opensquilla
+tests	conftest.py, fixtures, functional, golden, helpers, integration, live, test_agents, test_agent_cmd_no_key.py, test_application, test_artifacts.py, test_artifact_bundles.py
+_tools	dir_summary.mjs, dir_summary.txt, edge_evidence.mjs, edge_evidence.txt, import_graph.json, import_graph.mjs, import_graph.txt, module_docs.mjs, module_docs.txt, module_stats.md, module_stats.mjs, orientation2.mjs

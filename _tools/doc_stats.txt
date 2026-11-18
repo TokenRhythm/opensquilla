@@ -1,0 +1,18 @@
+lines 945
+citation mentions 513
+distinct path:line 441
+distinct files cited 209
+mermaid blocks 8
+files by ext {"py":197,"ts":8,"toml":1,"md":2,"rb":1}
+bullets 65
+table rows 206
+possibly-missing files (9):
+  manifest.py
+  scheduler.py
+  watcher.py
+  rpc_artifacts.py
+  rpc_workbench_resources.py
+  controller.py
+  github.py
+  clawhub.py
+  installer.py

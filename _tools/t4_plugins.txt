@@ -1,0 +1,8 @@
+     1 src/opensquilla/plugins/__init__.py
+     6 src/opensquilla/plugins/tokenjuice/__init__.py
+    48 src/opensquilla/plugins/tokenjuice/formatters.py
+   721 src/opensquilla/plugins/tokenjuice/matcher.py
+    78 src/opensquilla/plugins/tokenjuice/plugin.py
+   112 src/opensquilla/plugins/tokenjuice/reducer.py
+    73 src/opensquilla/plugins/tokenjuice/rules.py
+    29 src/opensquilla/plugins/tokenjuice/types.py

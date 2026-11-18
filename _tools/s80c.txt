@@ -1,0 +1,27 @@
+lines 376
+citation mentions 355
+distinct path:line 298
+distinct files cited 165
+mermaid blocks 0
+files by ext {"py":154,"ts":5,"toml":1,"mjs":1,"rb":1,"json":2,"md":1}
+bullets 0
+table rows 149
+possibly-missing files (18):
+  channel_dispatch.py
+  train.py
+  v4_phase3.py
+  boot.py
+  heuristic.py
+  control_ui.py
+  runtime-pack-catalog.json
+  heartbeat.py
+  timer.py
+  handlers.py
+  finalize.py
+  rpc_sessions.py
+  governance.py
+  retrieval.py
+  plugin.py
+  tokenjuice_adapter.py
+  dispatch.py
+  sandbox/approval.py

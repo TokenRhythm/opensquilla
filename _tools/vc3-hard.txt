@@ -1,0 +1,253 @@
+ H L22 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:109  (file has 28 lines)
+ H L23 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:112  (file has 28 lines)
+ H L26 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:122-128  (file has 28 lines)
+ H L28 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:132  (file has 28 lines)
+ H L32 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:120  (file has 28 lines)
+ H L38 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:96-98  (file has 28 lines)
+ H L170 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:133  (file has 28 lines)
+ H L179 BARE-NONE     safety_log.json
+ H L185 BARE-NONE     workspace-state.json
+ H L193 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:120  (file has 28 lines)
+ H L282 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:97-98     (file has 28 lines)
+ H L325 WRONG-PREFIX  _DIST_DIR/index.html  (basename lives at: src/opensquilla/gateway/templates/index.html | opensquilla-webui/index.html)
+ H L342 BARE-NONE     _stage.py
+ H L349 NO-SUCH-FILE  dist/main.js  (basename not found anywhere)
+ H L400 ELLIPSIS      ./opensquilla.toml
+ H L401 BARE-NONE     opensquilla.toml
+ H L403 BARE-NONE     opensquilla.toml
+ H L421 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:133  (file has 28 lines)
+ H L423 NO-SUCH-FILE  state/safety_log.json  (basename not found anywhere)
+ H L429 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:132  (file has 28 lines)
+ H L516 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:104-112  (file has 28 lines)
+ H L522 BARE-NONE     README.release.md
+ H L525 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:120  (file has 28 lines)
+ H L34 WRONG-PREFIX  src/opensquilla/session/session_lock.py  (basename lives at: src/opensquilla/engine/session_lock.py)
+ H L214 BARE-AMBIG    context.py:110-130  (3 cands: src/opensquilla/cli/tui/opentui/context.py | src/opensquilla/engine/context.py | src/opensquilla/engine/turn_runner/context.py)
+ H L220 BARE-AMBIG    runtime.py:770  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L221 BARE-AMBIG    runtime.py:776  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L266 BARE-AMBIG    runtime.py:368-371  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L275 BARE-AMBIG    runtime.py:365  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L319 BARE-AMBIG    manager.py:171  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L451 BARE-NONE     owner.sh
+ H L531 BARE-NONE     asyncio.sh
+ H L642 BARE-AMBIG    runtime.py:365  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L666 SUFFIX-AMBIG  turn_runner/__init__.py  (src/opensquilla/engine/turn_runner/__init__.py | tests/test_engine/turn_runner/__init__.py)
+ H L673 BARE-AMBIG    run_mode.py:43  (3 cands: src/opensquilla/run_mode.py | src/opensquilla/sandbox/run_mode.py | src/opensquilla/tools/run_mode.py)
+ H L686 BARE-AMBIG    runtime.py:426-441  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L688 BARE-AMBIG    runtime.py:776  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L11 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:81-90  (file has 28 lines)
+ H L87 BARE-AMBIG    artifacts.py:114-116  (4 cands: src/opensquilla/artifacts.py | src/opensquilla/gateway/artifacts.py | src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/artifacts.py | src/opensquilla/tools/builtin/artifacts.py)
+ H L89 BARE-AMBIG    artifacts.py:141-145  (4 cands: src/opensquilla/artifacts.py | src/opensquilla/gateway/artifacts.py | src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/artifacts.py | src/opensquilla/tools/builtin/artifacts.py)
+ H L91 BARE-AMBIG    artifacts.py:24-30  (4 cands: src/opensquilla/artifacts.py | src/opensquilla/gateway/artifacts.py | src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/artifacts.py | src/opensquilla/tools/builtin/artifacts.py)
+ H L92 BARE-AMBIG    artifacts.py:122-139  (4 cands: src/opensquilla/artifacts.py | src/opensquilla/gateway/artifacts.py | src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/artifacts.py | src/opensquilla/tools/builtin/artifacts.py)
+ H L120 BARE-AMBIG    artifacts.py:106-108  (4 cands: src/opensquilla/artifacts.py | src/opensquilla/gateway/artifacts.py | src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/artifacts.py | src/opensquilla/tools/builtin/artifacts.py)
+ H L138 ELLIPSIS      .../predictor.py
+ H L160 WRONG-PREFIX  provider/presets/preset_registry.py  (basename lives at: src/opensquilla/provider/preset_registry.py)
+ H L167 BARE-AMBIG    policy.py:306-321  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L168 BARE-AMBIG    policy.py:265-297  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L217 BARE-AMBIG    runtime.py:836-858,820-833  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L256 BARE-AMBIG    schema.py:24-42  (2 cands: src/opensquilla/artifact_session/schema.py | src/opensquilla/squilla_router/self_learning/schema.py)
+ H L256 BARE-AMBIG    store.py:5-11  (3 cands: src/opensquilla/memory/profile_import/store.py | src/opensquilla/memory/store.py | src/opensquilla/squilla_router/self_learning/store.py)
+ H L256 BARE-AMBIG    store.py:31  (3 cands: src/opensquilla/memory/profile_import/store.py | src/opensquilla/memory/store.py | src/opensquilla/squilla_router/self_learning/store.py)
+ H L291 BARE-NONE     router_calibration.json
+ H L301 BARE-AMBIG    policy.py:218-253  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L303 BARE-AMBIG    policy.py:265-297  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L306 BARE-AMBIG    runtime.py:836-858  (5 cands: src/opensquilla/cli/tui/backend/runtime.py | src/opensquilla/cli/tui/native/runtime.py | src/opensquilla/cli/tui/opentui/runtime.py | src/opensquilla/engine/runtime.py)
+ H L18 BARE-AMBIG    registry.py:622-640  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L19 BARE-AMBIG    registry.py:60  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L20 BARE-AMBIG    registry.py:498  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L21 BARE-AMBIG    registry.py:377  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L25 BARE-AMBIG    registry.py:392-415  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L66 BARE-AMBIG    registry.py:120  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L67 BARE-AMBIG    types.py:437-439  (17 cands: src/opensquilla/channels/types.py | src/opensquilla/contrib/codetask/types.py | src/opensquilla/engine/hooks/types.py | src/opensquilla/engine/types.py)
+ H L68 BARE-AMBIG    types.py:440-447  (17 cands: src/opensquilla/channels/types.py | src/opensquilla/contrib/codetask/types.py | src/opensquilla/engine/hooks/types.py | src/opensquilla/engine/types.py)
+ H L69 BARE-AMBIG    registry.py:635  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L69 BARE-AMBIG    registry.py:407-414  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L71 BARE-AMBIG    registry.py:404-406  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L224 BARE-AMBIG    policy.py:87-133  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L226 BARE-AMBIG    policy.py:80-84  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L236 BARE-AMBIG    policy.py:268-350  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L244 BARE-AMBIG    policy.py:33-61  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L328 BARE-AMBIG    policy.py:33-61  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L329 SUFFIX-AMBIG  backend/__init__.py  (src/opensquilla/cli/tui/backend/__init__.py | src/opensquilla/sandbox/backend/__init__.py)
+ H L601 BARE-NONE     manifest.json
+ H L650 BARE-AMBIG    policy.py:199-207  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L654 BARE-AMBIG    policy.py:169-184  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L656 BARE-AMBIG    policy.py:217-234  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L657 BARE-AMBIG    policy.py:136-166  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L734 BARE-AMBIG    config.py:88  (3 cands: src/opensquilla/contrib/codetask/config.py | src/opensquilla/gateway/config.py | src/opensquilla/sandbox/config.py)
+ H L757 BARE-AMBIG    registry.py:592  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L760 BARE-AMBIG    types.py:439  (17 cands: src/opensquilla/channels/types.py | src/opensquilla/contrib/codetask/types.py | src/opensquilla/engine/hooks/types.py | src/opensquilla/engine/types.py)
+ H L762 BARE-AMBIG    config.py:33-39  (3 cands: src/opensquilla/contrib/codetask/config.py | src/opensquilla/gateway/config.py | src/opensquilla/sandbox/config.py)
+ H L763 BARE-AMBIG    policy.py:87  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L816 BARE-AMBIG    policy.py:129-133  (2 cands: src/opensquilla/engine/routing/policy.py | src/opensquilla/sandbox/policy.py)
+ H L820 BARE-AMBIG    registry.py:647-648  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L861 SUFFIX-AMBIG  backend/__init__.py  (src/opensquilla/cli/tui/backend/__init__.py | src/opensquilla/sandbox/backend/__init__.py)
+ H L865 BARE-AMBIG    registry.py:192-298  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L866 BARE-AMBIG    registry.py:141-142  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L866 BARE-AMBIG    types.py:436  (17 cands: src/opensquilla/channels/types.py | src/opensquilla/contrib/codetask/types.py | src/opensquilla/engine/hooks/types.py | src/opensquilla/engine/types.py)
+ H L868 BARE-AMBIG    registry.py:161-178  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L896 BARE-AMBIG    bridge.py:36  (2 cands: src/opensquilla/cli/tui/opentui/bridge.py | src/opensquilla/mcp_server/bridge.py)
+ H L896 BARE-AMBIG    bridge.py:97-103  (2 cands: src/opensquilla/cli/tui/opentui/bridge.py | src/opensquilla/mcp_server/bridge.py)
+ H L915 BARE-AMBIG    config.py:74-79  (3 cands: src/opensquilla/contrib/codetask/config.py | src/opensquilla/gateway/config.py | src/opensquilla/sandbox/config.py)
+ H L28 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:96-98  (file has 28 lines)
+ H L58 BARE-AMBIG    registry.py:365-373  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L74 BARE-AMBIG    protocol.py:198    (2 cands: src/opensquilla/gateway/protocol.py | src/opensquilla/provider/protocol.py)
+ H L78 BARE-AMBIG    websocket.py:70  (2 cands: src/opensquilla/channels/websocket.py | src/opensquilla/gateway/websocket.py)
+ H L183 BARE-NONE     webui-artifact-manifest.json
+ H L206 BARE-NONE     webui-artifact-manifest.json
+ H L285 BARE-AMBIG    manager.py:457  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L303 BARE-AMBIG    manager.py:761  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L376 BARE-AMBIG    registry.py:95  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L392 BARE-AMBIG    registry.py:39  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L393 BARE-AMBIG    terminal.py:17  (2 cands: src/opensquilla/channels/terminal.py | src/opensquilla/cli/tui/opentui/terminal.py)
+ H L394 BARE-AMBIG    websocket.py:18  (2 cands: src/opensquilla/channels/websocket.py | src/opensquilla/gateway/websocket.py)
+ H L419 BARE-AMBIG    registry.py:45-49  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L419 BARE-AMBIG    registry.py:35-39  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L423 BARE-AMBIG    manager.py:114  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L487 BARE-AMBIG    rpc.ts:791-797  (3 cands: opensquilla-webui/src/lib/rpc.ts | opensquilla-webui/src/stores/rpc.ts | opensquilla-webui/src/types/rpc.ts)
+ H L488 BARE-AMBIG    protocol.py:253-262  (2 cands: src/opensquilla/gateway/protocol.py | src/opensquilla/provider/protocol.py)
+ H L490 BARE-AMBIG    protocol.py:216-228  (2 cands: src/opensquilla/gateway/protocol.py | src/opensquilla/provider/protocol.py)
+ H L490 BARE-AMBIG    rpc.ts:469-475  (3 cands: opensquilla-webui/src/lib/rpc.ts | opensquilla-webui/src/stores/rpc.ts | opensquilla-webui/src/types/rpc.ts)
+ H L622 BARE-AMBIG    protocol.py:26  (2 cands: src/opensquilla/gateway/protocol.py | src/opensquilla/provider/protocol.py)
+ H L622 BARE-AMBIG    rpc.ts:467-468  (3 cands: opensquilla-webui/src/lib/rpc.ts | opensquilla-webui/src/stores/rpc.ts | opensquilla-webui/src/types/rpc.ts)
+ H L625 BARE-AMBIG    registry.py:165  (7 cands: src/opensquilla/agents/registry.py | src/opensquilla/channels/registry.py | src/opensquilla/gateway/rpc/registry.py | src/opensquilla/provider/registry.py)
+ H L636 BARE-AMBIG    rpc.ts:467-468  (3 cands: opensquilla-webui/src/lib/rpc.ts | opensquilla-webui/src/stores/rpc.ts | opensquilla-webui/src/types/rpc.ts)
+ H L172 WRONG-PREFIX  bundled/SKILL.md  (basename lives at: src/opensquilla/skills/bundled/advanced-dubbing-studio/SKILL.md | src/opensquilla/skills/bundled/ai-video-script/SKILL.md | src/opensquilla/skills/bundled/audio-cog/SKILL.md)
+ H L178 BARE-NONE     skills-lock.json
+ H L723 BARE-NONE     .opensquilla-runtime-pack.json
+ H L749 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:120  (file has 28 lines)
+ H L155 BARE-NONE     decisions-YYYYMMDD.json
+ H L156 NO-SUCH-FILE  logs/debug/decisions-YYYYMMDD-raw.json  (basename not found anywhere)
+ H L157 BARE-NONE     safety-YYYYMMDD.json
+ H L158 BARE-NONE     turn-calls-YYYYMMDD.json
+ H L159 BARE-NONE     traces-YYYYMMDD.json
+ H L240 BARE-NONE     desktop-credential.json
+ H L240 BARE-NONE     -raw.json
+ H L244 BARE-NONE     manifest.json
+ H L245 BARE-NONE     toolchains.json
+ H L262 BARE-NONE     stable.json
+ H L283 BARE-NONE     update_check_rc.json
+ H L283 BARE-NONE     update_check.json
+ H L283 BARE-NONE     stable.json
+ H L305 BARE-AMBIG    models.py:3-5  (6 cands: src/opensquilla/artifact_session/models.py | src/opensquilla/memory/dream/models.py | src/opensquilla/memory/profile_import/models.py | src/opensquilla/recovery/models.py)
+ H L313 BARE-AMBIG    transaction.py:60-68  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L314 BARE-NONE     desktop-credential.json
+ H L319 BARE-AMBIG    transaction.py:80-81  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L319 BARE-NONE     .profile-replace.json
+ H L339 BARE-AMBIG    transaction.py:60-68  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L347 BARE-NONE     .committed.json
+ H L351 BARE-AMBIG    transaction.py:158-201  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L377 BARE-AMBIG    transaction.py:80-81  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L378 BARE-AMBIG    transaction.py:120-138  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L379 BARE-AMBIG    transaction.py:147-157  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L386 BARE-AMBIG    models.py:48-50  (6 cands: src/opensquilla/artifact_session/models.py | src/opensquilla/memory/dream/models.py | src/opensquilla/memory/profile_import/models.py | src/opensquilla/recovery/models.py)
+ H L387 BARE-AMBIG    transaction.py:299-336  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L388 BARE-NONE     .committed.json
+ H L388 BARE-AMBIG    transaction.py:245-284  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L389 BARE-AMBIG    transaction.py:352-358  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L400 BARE-AMBIG    models.py:40-70  (6 cands: src/opensquilla/artifact_session/models.py | src/opensquilla/memory/dream/models.py | src/opensquilla/memory/profile_import/models.py | src/opensquilla/recovery/models.py)
+ H L403 BARE-AMBIG    transaction.py:305-309  (3 cands: src/opensquilla/memory/profile_import/transaction.py | src/opensquilla/recovery/transaction.py | src/opensquilla/skills/hub/transaction.py)
+ H L547 BARE-NONE     MIGRATION.md
+ H L563 BARE-AMBIG    orchestrator.py:98-117  (3 cands: src/opensquilla/migration/orchestrator.py | src/opensquilla/skills/meta/orchestrator.py | src/opensquilla/squilla_router/self_learning/orchestrator.py)
+ H L602 BARE-NONE     -config.json
+ H L609 BARE-NONE     openclaw.json
+ H L609 BARE-NONE     clawdbot.json
+ H L609 BARE-NONE     moltbot.json
+ H L611 BARE-NONE     logging-config.json
+ H L622 BARE-NONE     MIGRATION.md:186-192
+ H L624 BARE-NONE     MIGRATION.md:171-182
+ H L626 BARE-NONE     MIGRATION.md:128-136
+ H L634 BARE-NONE     auth.json
+ H L634 BARE-NONE     MIGRATION.md:288
+ H L638 BARE-NONE     MIGRATION.md:300-397
+ H L649 BARE-NONE     profile-replace.json
+ H L658 NO-SUCH-FILE  desktop-layout-v2/v3.json  (basename not found anywhere)
+ H L658 NO-SUCH-FILE  .opensquilla-layout-v2/v3.json  (basename not found anywhere)
+ H L658 BARE-NONE     .opensquilla-imported.json
+ H L658 BARE-NONE     desktop-recovery-v1.json
+ H L658 BARE-NONE     desktop-migration-pending.json
+ H L658 BARE-NONE     .opensquilla-migration-pending.json
+ H L658 BARE-NONE     migration-pending.json
+ H L663 BARE-NONE     layout-receipt.json
+ H L678 BARE-NONE     MIGRATION.md:408-424
+ H L679 BARE-NONE     report.json
+ H L679 BARE-NONE     summary.md
+ H L679 BARE-NONE     MIGRATION_NOTES.md
+ H L681 BARE-AMBIG    orchestrator.py:231  (3 cands: src/opensquilla/migration/orchestrator.py | src/opensquilla/skills/meta/orchestrator.py | src/opensquilla/squilla_router/self_learning/orchestrator.py)
+ H L714 WRONG-PREFIX  opensquilla/runtime_packs/runtime-pack-catalog.json  (basename lives at: desktop/electron/runtime/runtime-pack-catalog.json)
+ H L715 BARE-NONE     Node.js
+ H L738 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:100-102  (file has 28 lines)
+ H L739 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:104-106  (file has 28 lines)
+ H L740 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:96-98  (file has 28 lines)
+ H L741 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:109  (file has 28 lines)
+ H L742 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:112  (file has 28 lines)
+ H L743 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:132  (file has 28 lines)
+ H L744 WRONG-PREFIX  opensquilla/runtime_packs/runtime-pack-catalog.json  (basename lives at: desktop/electron/runtime/runtime-pack-catalog.json)
+ H L744 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:133  (file has 28 lines)
+ H L745 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:134-142  (file has 28 lines)
+ H L747 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:110-111  (file has 28 lines)
+ H L749 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:113-129  (file has 28 lines)
+ H L751 BARE-NONE     Node.js
+ H L757 NO-SUCH-FILE  dist/webui-artifact-manifest.json  (basename not found anywhere)
+ H L790 BARE-AMBIG    manager.py:59  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L791 BARE-AMBIG    manager.py:60  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L792 BARE-AMBIG    manager.py:390  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L793 BARE-AMBIG    manager.py:597  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L799 BARE-AMBIG    manager.py:59-60  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L820 BARE-NONE     Node.js
+ H L869 NO-SUCH-FILE  CHANGELOG/LICENSE/README/MIGRATION.md  (basename not found anywhere)
+ H L893 WRONG-PREFIX  scripts/install.ps1  (basename lives at: src/opensquilla/skills/bundled/video-merger/install.ps1)
+ H L893 OVER-RANGE    src/opensquilla/skills/bundled/video-merger/install.sh:137  (file has 24 lines)
+ H L914 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:132  (file has 28 lines)
+ H L933 BARE-NONE     MIGRATION.md:300-397
+ H L933 BARE-NONE     _repro.py
+ H L943 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:155-177  (file has 28 lines)
+ H L964 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:132  (file has 28 lines)
+ H L965 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:112  (file has 28 lines)
+ H L992 SUFFIX-AMBIG  plugins/__init__.py  (src/opensquilla/cli/tui/plugins/__init__.py | src/opensquilla/plugins/__init__.py)
+ H L1008 BARE-NONE     decisions-YYYYMMDD.json
+ H L1008 BARE-NONE     turn_calls-YYYYMMDD.json
+ H L1008 BARE-NONE     traces-YYYYMMDD.json
+ H L1008 BARE-AMBIG    __init__.py:17-18  (84 cands: src/opensquilla/agents/__init__.py | src/opensquilla/application/__init__.py | src/opensquilla/artifact_session/__init__.py | src/opensquilla/channels/__init__.py)
+ H L1013 BARE-NONE     runtime_pack-catalog.json
+ H L1013 BARE-AMBIG    manager.py:59-60  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L1014 BARE-NONE     webui-artifact-manifest.json
+ H L1022 BARE-NONE     layout-receipt.json
+ H L1051 BARE-NONE     CHANGELOG.md:642
+ H L1052 BARE-NONE     README.zh-Hans.md:564
+ H L1052 BARE-NONE     README.ja.md:493
+ H L1052 BARE-NONE     README.fr.md:653
+ H L1052 BARE-NONE     README.es.md:507
+ H L1052 BARE-NONE     README.de.md:677
+ H L1053 BARE-NONE     CONTRIBUTORS.md:169
+ H L1053 BARE-AMBIG    THIRD_PARTY_NOTICES.md:381  (7 cands: src/opensquilla/skills/bundled/deep-research/THIRD_PARTY_NOTICES.md | src/opensquilla/skills/bundled/docx/THIRD_PARTY_NOTICES.md | src/opensquilla/skills/bundled/html-to-pdf/THIRD_PARTY_NOTICES.md | src/opensquilla/skills/bundled/multi-search-engine/THIRD_PARTY_NOTICES.md)
+ H L1055 BARE-NONE     README.release.md
+ H L1066 BARE-AMBIG    manager.py:59-60  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L1068 BARE-AMBIG    __init__.py:41-42  (84 cands: src/opensquilla/agents/__init__.py | src/opensquilla/application/__init__.py | src/opensquilla/artifact_session/__init__.py | src/opensquilla/channels/__init__.py)
+ H L1079 WRONG-PREFIX  catalog/manager/models/resolver/__init__.py  (basename lives at: src/opensquilla/agents/__init__.py | src/opensquilla/application/__init__.py | src/opensquilla/artifact_session/__init__.py)
+ H L1079 BARE-AMBIG    manager.py:59-60  (5 cands: src/opensquilla/channels/manager.py | src/opensquilla/memory/manager.py | src/opensquilla/runtime_packs/manager.py | src/opensquilla/session/manager.py)
+ H L1082 WRONG-PREFIX  service-units/README.md  (basename lives at: src/opensquilla/skills/bundled/filesystem/README.md | opensquilla-webui/public/music/README.md | desktop/electron/README.md)
+ H L1085 BARE-NONE     report-outside-system-temp.json
+ H L1086 BARE-NONE     README.release.md
+ H L850 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:120  (file has 28 lines)
+ H L879 WRONG-PREFIX  sandbox/tool_tiers.py  (basename lives at: src/opensquilla/safety/tool_tiers.py)
+ H L883 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:112  (file has 28 lines)
+ H L921 BARE-NONE     sources.py
+ H L923 WRONG-PREFIX  service-units/README.md  (basename lives at: src/opensquilla/skills/bundled/filesystem/README.md | opensquilla-webui/public/music/README.md | desktop/electron/README.md)
+ H L944 BARE-NONE     qualify_cites.mjs
+ H L42 WRONG-PREFIX  sandbox/tool_tiers.py  (basename lives at: src/opensquilla/safety/tool_tiers.py)
+ H L53 WRONG-PREFIX  tests/test_dispatch_properties.py  (basename lives at: tests/test_tools/test_dispatch_properties.py)
+ H L72 NO-SUCH-FILE  src/opensquilla/engine/steps/meta_command_launch.py  (basename not found anywhere)
+ H L85 BARE-NONE     decisions-YYYYMMDD.json
+ H L127 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:96-98  (file has 28 lines)
+ H L130 WRONG-PREFIX  service-units/README.md  (basename lives at: src/opensquilla/skills/bundled/filesystem/README.md | opensquilla-webui/public/music/README.md | desktop/electron/README.md)
+ H L130 BARE-NONE     sources.py
+ H L131 WRONG-PREFIX  pyproject/hatch_build/gateway-entry/build-gateway/catalog/manager/main.ts  (basename lives at: opensquilla-webui/src/main.ts | desktop/electron/src/main.ts)
+ H L270 OVER-RANGE    packages/opensquilla-tui-host/pyproject.toml:110-111  (file has 28 lines)
+ H L289 WRONG-PREFIX  src/opensquilla/sandbox/tool_tiers.py  (basename lives at: src/opensquilla/safety/tool_tiers.py)
+ H L294 WRONG-PREFIX  service-units/README.md  (basename lives at: src/opensquilla/skills/bundled/filesystem/README.md | opensquilla-webui/public/music/README.md | desktop/electron/README.md)
+ H L294 BARE-NONE     sources.py
+ H L329 BARE-NONE     opensquilla.toml
+ H L367 NO-SUCH-FILE  steps/y.py  (basename not found anywhere)
+ H L377 WRONG-PREFIX  provider/pricing.py  (basename lives at: src/opensquilla/engine/pricing.py)

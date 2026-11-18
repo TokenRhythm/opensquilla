@@ -1,0 +1,25 @@
+DIR src\opensquilla\plugins\tokenjuice\rules
+DIR src\opensquilla\plugins\tokenjuice\rules\archive
+DIR src\opensquilla\plugins\tokenjuice\rules\build
+DIR src\opensquilla\plugins\tokenjuice\rules\cloud
+DIR src\opensquilla\plugins\tokenjuice\rules\database
+DIR src\opensquilla\plugins\tokenjuice\rules\devops
+DIR src\opensquilla\plugins\tokenjuice\rules\filesystem
+DIR src\opensquilla\plugins\tokenjuice\rules\generic
+DIR src\opensquilla\plugins\tokenjuice\rules\git
+DIR src\opensquilla\plugins\tokenjuice\rules\install
+DIR src\opensquilla\plugins\tokenjuice\rules\lint
+DIR src\opensquilla\plugins\tokenjuice\rules\media
+DIR src\opensquilla\plugins\tokenjuice\rules\network
+DIR src\opensquilla\plugins\tokenjuice\rules\observability
+DIR src\opensquilla\plugins\tokenjuice\rules\package
+DIR src\opensquilla\plugins\tokenjuice\rules\search
+DIR src\opensquilla\plugins\tokenjuice\rules\service
+DIR src\opensquilla\plugins\tokenjuice\rules\system
+DIR src\opensquilla\plugins\tokenjuice\rules\task
+DIR src\opensquilla\plugins\tokenjuice\rules\tests
+DIR src\opensquilla\plugins\tokenjuice\rules\text
+DIR src\opensquilla\plugins\tokenjuice\rules\transfer
+json_total=129
+py_total=7
+rules_top=archive,build,cloud,database,devops,filesystem,generic,git,install,lint,media,network,observability,package,search,service,system,task,tests,text,transfer

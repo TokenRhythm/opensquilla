@@ -1,0 +1,50 @@
+[zip] 808skillcheck-v1.0.0.zip entries=17
+  top=['.release-config.json', 'CHANGELOG.md', 'INSTALL.md', 'SKILL.md', 'assets', 'references', 'scripts', 'templates']
+  SKILL.md count=1 sample=['SKILL.md']
+  head:
+---
+name: 808skillcheck
+version: 1.0.0
+display_name: 技能检查大师
+display_name_en: Skill Check Master
+description: skill检查大师 — 检查skill的skill，自动执行超过10步的全维度检查，让你的skill更加优秀
+description_zh: 技能检查大师——检查 skill 的 skill，自动执行超过 10 步的全维度收口检查（版本一致性、语法、安全、跨平台兼容、冒烟测试、ZIP 打包、TRACE 评测），让你的 skill 更加优秀。
+description_en: Skill Check Master — a skill that checks skills. It automatically runs a 10+ step full-dimension release check (version consistency, syntax, security, cross-platform compatibility, smoke tests, ZIP packaging, TRACE evaluation) to make your skills better.
+author: 终端老兵
+icon: assets/icon.png
+tags: ["skill
+[_meta/_download_prompts.log] bytes=41567
+[_meta/_failed_prompts.txt] bytes=18681
+[_meta/_phase2.log] bytes=962
+[_meta/_recovered_via_web.md] bytes=5852
+# 失败 prompt 恢复记录（web 市场通道）
+
+- 失败基线：`_failed_final.txt` 共 308 条（原口径 218 已过时，实际 308）
+- 已恢复：280 条（第一轮桌面 COS 179 zip → 272 条；第二轮 web 签名直链 7 zip → 7 条；第三轮 1 条 tongcheng 精确命中）
+- 仍缺：28 条
+
+## 仍缺失明细（含判定原因）
+
+| 路径 | 可见性 | 原因 |
+|---|---|---|
+| plugins/databrain-agent-v2/agents/databrain-agent-v2.md | public | web 市场无同名可下载条目（搜索仅返回不同专家）；桌面 CDN 该 prompt 已 404 |
+| plugins/jinshuju-expert/agents/jinshuju-expert.md | public | web 市场无同名可下载条目（搜索仅返回不同专家）；桌面 CDN 该 prompt 已 404 |
+| plugins/databrain-opinion-expert/agents/databrain-opinion-expert.md | public | web 市场无同名可下载条目（搜索仅返回不同专家）；桌面 CDN 该 prompt 已 404 |
+| plugins/career-broker/agents/career-broker.md | public | web 市场无同名可下载条目（搜索仅返回不同专家）；桌面 CDN 该 prompt 已 404 |
+| plugins/tiderider-sentiment/agents/tiderider-analyst.md | public | web 市场无同名可下载条目（搜索仅返回不同专家）；桌面 
+[file] README.md: 2083B
+[file] _failed_final.txt: 18629B
+[file] _failed_plugins_report.txt: 34120B
+[dir] _meta: 4 files 0MB
+[dir] _web: 5 files 133MB
+[dir] avatars: 792 files 314MB
+[file] expert_center.json: 1158100B
+[file] experts.csv: 556585B
+[file] externalExpert.json: 38592B
+[file] featuredScenes.csv: 303B
+[file] featuredScenes.json: 14567B
+[file] internalExpert.json: 50800B
+[file] manifest_downloaded.json: 536767B
+[dir] plugins: 714 files 7MB
+[dir] skills: 433 files 44MB
+[file] teams.csv: 124062B

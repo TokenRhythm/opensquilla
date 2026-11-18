@@ -1,0 +1,19 @@
+analysis/00-repo-map.md :: cites=482 distinct=393 files=187 suffix-form=8 prose-only-mentions=27 docLines=530 problems=101
+analysis/10-engine-session-context.md :: cites=293 distinct=250 files=73 suffix-form=119 prose-only-mentions=44 docLines=712 problems=32
+analysis/20-router-provider-cost.md :: cites=209 distinct=190 files=53 suffix-form=76 prose-only-mentions=11 docLines=337 problems=27
+analysis/30-tools-sandbox-safety.md :: cites=448 distinct=399 files=107 suffix-form=89 prose-only-mentions=41 docLines=936 problems=51
+analysis/40-gateway-and-surfaces.md :: cites=248 distinct=224 files=74 suffix-form=39 prose-only-mentions=53 docLines=643 problems=37
+analysis/50-skills-memory-scheduler-artifacts.md :: cites=285 distinct=260 files=123 suffix-form=69 prose-only-mentions=22 docLines=766 problems=15
+analysis/60-platform-ops.md :: cites=375 distinct=320 files=112 suffix-form=96 prose-only-mentions=173 docLines=1112 problems=149
+analysis/70-cross-module-flows.md :: cites=694 distinct=575 files=225 suffix-form=0 prose-only-mentions=39 docLines=947 problems=85
+analysis/80-customization-and-borrowing.md :: cites=463 distinct=374 files=174 suffix-form=6 prose-only-mentions=16 docLines=378 problems=71
+TOTAL problems=568
+--- problem kinds ---
+209	NO-SUCH-FILE
+107	BARE-NONE
+105	BARE-AMBIG
+90	PROSE-AMBIG
+35	OVER-RANGE
+16	WRONG-PREFIX
+4	SUFFIX-AMBIG
+2	ELLIPSIS

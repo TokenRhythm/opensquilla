@@ -1,0 +1,24 @@
+analysis/00-repo-map.md:26 => total=530 :: 26: | `packages/opensquilla-tui-host/` | TUI 原生宿主 companion（含构建钩子与 macOS 签名） | `build_hook.py`、`pyproject.toml`、`src`、`macos-entitlements.plist` | `_tools/extra_facts.txt:6`；`pyproject.toml:122-128`（core wheel 明确排除 TUI host 的 node_modules/bin/build/dist） |
+analysis/20-router-provider-cost.md:63 => total=337 :: 63: 在线唯一入口 `squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/features.py:45-52`：
+analysis/20-router-provider-cost.md:160 => total=337 :: 160: 四个文本档默认 thinking_level 全为 `"high"`（`openrouter.toml:15,22,29,36`；image 档 medium `:43`；default_model=v4-pro `:9`）；无 toml 时的合成阶梯才用 off/low/medium/high（`provider/presets/preset_registry.py:124-137`）。价格权威序：本地免费 provider（ollama/lm_studio/ovms/vllm/local → 0）> 用户 override > catalog > live OpenRouter（3s 超时/1h 正缓存/5min 负缓存）> 静态表 > 默认 3/15（`pricing.py:707-742,20-23,578`）。
+analysis/10-engine-session-context.md:34 => total=712 :: 34: | 其它 | `session/models.py`、`keys.py`、`context_view.py`、`naming.py`、`terminal_reply.py`、`turn_context.py`、`tokenizer.py`、`context_state_selection.py`、`openai_responses_state.py`、`session_sanitize.py`、`session_lock.py`、`plans.py` | 记录模型、session key 规范化、上下文视图、命名、终态回复、本轮 ContextVar、tokenizer 转发、历史选择、provider 状态、sanitize、进程内锁 | `src/opensquilla/session/tokenizer.py:1`、`src/opensquilla/session/turn_context.py:1`、`src/opensquilla/session/session_lock.py:1` |
+analysis/60-platform-ops.md:893 => total=1112 :: 893: **未覆盖**：以上 8 个 workflow 只按文件名与在管线中的位置归类，未逐个读 `on:` / `jobs:`；`scripts/` 58 个脚本里只精读了 `verify_webui_artifact.py`（391 行）。`scripts/build_wheelhouse_zip.py`、`scripts/install_source.{sh,ps1}`、`scripts/install.ps1` 的本体未读（只从 `_PACKAGING_EXACT` 与 `install.sh:137` 的指向确认存在与用途）。
+analysis/70-cross-module-flows.md:879 => total=947 :: 879: 6. **同名不同物 + 方向术语歧义**：`opensquilla.artifacts`（内容寻址存储）/ `artifact_session/`（版本账本）/ `managed_artifacts.py`（安全解包）/ `runtime_packs/`（宿主运行时），以及 `sandbox/tool_tiers.py` / `src/opensquilla/sandbox/permissions.py` / `tools/policy/` 三套工具分级 —— 见 §7.1 / §3.4。**MCP 两个包务必按"连接方向"而不是"工具方向"记**：`src/opensquilla/mcp/`（仅 6 个文件：`__init__.py`/`client.py`/`discovery.py`/`sse.py`/`stdio.py`/`types.py`，`git ls-files src/opensquilla/mcp` 于 HEAD `b3ef93a7` 实证）= OpenSquilla 作为 **MCP 客户端**去连外部 server，效果是**外部工具流入** `ToolRegistry`；`src/opensquilla/mcp_server/`（`server.py`/`bridge.py`）= OpenSquilla 把自己**暴露成 MCP server*
+analysis/70-cross-module-flows.md:803 => total=947 :: 803: | `.../features/tfidf.pkl` / `svd.pkl` / `bge_pca.joblib` / `config.pkl` | 127–132 | 344,158 / 8,003,143 / 135,059 / — | `src/opensquilla/squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference/features.py:24-30`、`:122-139` |
+analysis/80-customization-and-borrowing.md:289 => total=378 :: 289: | C4 | 三套工具分级表并列、无单一真值源 | `src/opensquilla/sandbox/tool_tiers.py` / `src/opensquilla/sandbox/permissions.py` / `src/opensquilla/tools/policy/`（链定义 `src/opensquilla/tools/policy/chain.py:32-41`）三处各自决定"谁能干什么"；新增工具要在多处登记，漏一处表现为"策略静默不生效"而不是报错 | 见 §A2 / §A3 | `基于代码推断`（三表存在与用途已验证；"漏登记的逐种后果"未做运行验证，本阶段禁跑测试） |
+analysis/80-customization-and-borrowing.md:72 => total=378 :: 72: | 要改 | ① 技能包（`SKILL.md` + manifest）放 `src/opensquilla/skills/bundled/`（64 文件）或用户 skills 目录；六层目录与优先级见 `analysis/50-skills-memory-scheduler-artifacts.md` §1.3；② 资格判定：`src/opensquilla/skills/eligibility.py:70 resolve_managed_binary`（需要受管二进制的技能走这里）；③ 声明外部工具链：`src/opensquilla/skills/types.py:33 install.kind="toolchain"`，由 `src/opensquilla/skills/toolchains/manager.py`（`:1611 _quarantine_package`、`:1950 rollback_component`、`:2117 probe_component`）安装/探测/回滚；④ 新技能源：`src/opensquilla/skills/hub/source.py:281 SkillSource(ABC)`（18 refs / 7 fanin，`已验证`；已有实现 `src/opensquilla/skills/hub/github.py:369`、`sr
+OK   src/opensquilla/safety/tool_tiers.py (110L)
+MISS src/opensquilla/sandbox/tool_tiers.py
+OK   src/opensquilla/sandbox/permissions.py (618L)
+OK   src/opensquilla/provider/preset_registry.py (408L)
+OK   src/opensquilla/engine/session_lock.py (49L)
+MISS src/opensquilla/session/session_lock.py
+OK   src/opensquilla/engine/steps/meta_resolution.py (1473L)
+MISS src/opensquilla/engine/steps/meta_command_launch.py
+OK   tests/test_tools/test_dispatch_properties.py (475L)
+MISS tests/test_dispatch_properties.py
+OK   scripts/install_source.ps1 (501L)
+MISS scripts/install.ps1
+OK   opensquilla-webui/src/composables/chat/useChatRpcSubscriptions.ts (107L)
+OK   src/opensquilla/skills/bundled/advanced-dubbing-studio/SKILL.md (129L)
+OK   opensquilla.toml.example (623L)

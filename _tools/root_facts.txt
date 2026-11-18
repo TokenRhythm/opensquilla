@@ -1,0 +1,47 @@
+ROOT_PY:
+  agent_ids.py loc=37 | """Layer-neutral agent identifier normalization."""
+  artifacts.py loc=2720 | """Generated artifact material references and storage helpers."""
+  artifact_validation.py loc=1448 | """Format-aware validation for generated artifacts before delivery.
+  asyncio_utils.py loc=23 | """Small asyncio helpers for test-friendly background task spawning."""
+  attachment_refs.py loc=658 | """Attachment material references shared across gateway, transcript, and runtime."""
+  attachment_workspace.py loc=359 | """Workspace materialization for transcript-backed attachments."""
+  bootstrap_types.py loc=21 | """Leaf bootstrap types shared across prompt assembly and observability."""
+  context_budget.py loc=282 | """Shared context-budget derivation for provider and agent views."""
+  diagnostics_sources.py loc=60 | """Higher-layer data sources for the offline diagnostics bundle.
+  endpoint_identity.py loc=122 | """HTTP endpoint identity checks for safe credential reuse."""
+  ensemble_plan.py loc=16 | """Compatibility exports for the canonical router-tier SelectionMode contract."""
+  env.py loc=158 | """Unified .env file loader — single source of truth for API keys.
+  execution_status.py loc=324 | """Canonical execution-status sidecar for tool results."""
+  gateway_client.py loc=295 | """Reusable WebSocket RPC client for OpenSquilla gateway integrations."""
+  git_runtime.py loc=521 | """Safe Git capability discovery and subprocess execution.
+  http_retry.py loc=56 | """Shared parsing for HTTP retry-pacing headers.
+  lossless_toml.py loc=463 | """Conservative, comment-preserving TOML patches for complete profile import."""
+  managed_artifacts.py loc=480 | """Package-neutral locking and safe extraction for managed artifacts."""
+  meta_preflight_protocol.py loc=78 | """Shared helpers for hidden meta preflight confirmation protocol text."""
+  paths.py loc=149 | """OpenSquilla state-root resolution.
+  permissions.py loc=29 | """Shared permission posture helpers."""
+  private_paths.py loc=617 | """Low-level, handle-bound privacy controls for local runtime paths."""
+  process_tree.py loc=2923 | """Durable ownership and bounded termination for task-owned subprocess trees.
+  profile_import_io.py loc=578 | """Narrow filesystem and locking facade for profile-import transactions."""
+  profile_operation_lock.py loc=20 | """Layer-neutral access to the hardened profile operation lock.
+  project_workspaces.py loc=248 | """Project-workspace path handling, projection, and legacy-session adoption."""
+  prompt_annotations.py loc=419 | """Package-neutral prompt-annotation snapshots and request-context rendering.
+  redaction.py loc=84 | """Dependency-free free-text redaction primitives.
+  result_budget.py loc=938 | """Shared tool runtime/result guard helpers.
+  router_control.py loc=328 | """Router-control target validation, hold storage, and replay payload helpers."""
+  router_runtime_diagnostics.py loc=122 | """Helpers for turning router runtime load failures into operator guidance."""
+  router_tiers.py loc=642 | """Canonical router tier identifiers, legacy aliases, and the typed tier view."""
+  runtime_target.py loc=39 | """Package-neutral runtime catalog target normalization."""
+  run_mode.py loc=171 | """Shared run-mode vocabulary independent of sandbox package internals."""
+  search_tool_outcome.py loc=116 | """Trusted search-tool outcome parsing and semantic request keys.
+  secrets.py loc=25 | """Helpers for normalizing user-supplied secrets."""
+  silent_reply.py loc=662 | """Shared normalization for model-authored silent-reply control tokens."""
+  subprocess_encoding.py loc=148 | """Encoding helpers for subprocess stdout/stderr on non-UTF-8 consoles.
+  token_estimation.py loc=277 | """Bounded token estimation shared across package boundaries."""
+  tool_boundary.py loc=139 | """Side-effect-free tool-call boundary objects shared across runtime layers."""
+  turn_outcome_projection.py loc=210 | """Durable terminal-turn snapshots shared across fork transcript surfaces."""
+  ui.py loc=241 | """Shared terminal presentation helpers."""
+  usage_reasons.py loc=117 | """Stable, data-safe reason codes for incomplete usage accounting.
+  __init__.py loc=17 | """OpenSquilla — multi-channel LLM gateway and agent runtime."""
+STATIC: img
+TEMPLATES: index.html

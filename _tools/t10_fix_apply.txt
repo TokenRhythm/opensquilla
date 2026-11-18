@@ -1,0 +1,22 @@
+analysis/00-repo-map.md: no change
+analysis/10-engine-session-context.md: 2 rule(s)
+   1x  src/opensquilla/session/session_lock.py  ->  src/opensquilla/engine/session_lock.py
+   4x  `session/usage_ledger.py  ->  `src/opensquilla/session/usage_ledger.py
+analysis/20-router-provider-cost.md: 2 rule(s)
+   1x  `provider/presets/preset_registry.py  ->  `src/opensquilla/provider/preset_registry.py
+   1x  `provider/registry.py  ->  `src/opensquilla/provider/registry.py
+analysis/30-tools-sandbox-safety.md: no change
+analysis/40-gateway-and-surfaces.md: no change
+analysis/50-skills-memory-scheduler-artifacts.md: no change
+analysis/60-platform-ops.md: 2 rule(s)
+   1x  `scripts/install.ps1`  ->  `install.ps1`
+   1x  `dist/webui-artifact-manifest.json`  ->  `src/opensquilla/gateway/static/dist/webui-artifact-manifest.json`（构建产物，本 commit 未生成）
+analysis/70-cross-module-flows.md: 1 rule(s)
+   1x  `sandbox/tool_tiers.py`  ->  `src/opensquilla/safety/tool_tiers.py`
+analysis/80-customization-and-borrowing.md: 5 rule(s)
+   1x  src/opensquilla/sandbox/tool_tiers.py  ->  src/opensquilla/safety/tool_tiers.py
+   1x  `sandbox/tool_tiers.py`  ->  `src/opensquilla/safety/tool_tiers.py`
+   1x  `provider/pricing.py  ->  `src/opensquilla/engine/pricing.py
+   1x  tests/test_dispatch_properties.py  ->  tests/test_tools/test_dispatch_properties.py
+   1x  src/opensquilla/engine/steps/meta_command_launch.py  ->  src/opensquilla/engine/steps/meta_command.py
+TOTAL replacements=15  applied=true

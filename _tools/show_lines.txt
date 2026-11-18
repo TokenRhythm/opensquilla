@@ -1,0 +1,78 @@
+
+### L89
+- 收敛点的守序：`src/opensquilla/gateway/rpc/registry.py:320` `async def dispatch(...)` → 入站校验 `:330` → 未注册即 `METHOD_NOT_FOUND` `:341` → guest 策略 `:344` → `authorize_call`（`src/opensquilla/gateway/scopes.py:545`）→ 处理器在 `managed_toolchain_state_scope` / `runtime_pack_state_scope` 内被包裹 `registry.py:365-373`。全仓 298 个 `@_d.method(` 都过这道门。
+
+### L124
+`src/opensquilla/gateway/event_bridge.py:48 async def emit(...)`（事件名单一来源 `:21-34`，登记订阅者 `:69-74`）→ `src/opensquilla/gateway/websocket.py:329 WsConnection.send_event` → `src/opensquilla/gateway/protocol.py:198 project_session_event_for_client`；**seq 在出队处赋值 `websocket.py:585-611`**，`_LOSSY_EVENTS = {"tick"}` `:70`；客户端发现断档即关连接 `opensquilla-webui/src/lib/rpc.ts:791-797`。
+
+### L163
+| 入站 ingress 非法 | `ERROR_INVALID_REQUEST` / `METHOD_NOT_FOUND`（`registry.py:330`/`:341`）→ HTTP 400/404（`src/opensquilla/gateway/app.py:104 _rpc_status_code`） | 无副作用，客户端可重发；幂等键保证重发不重复执行 |
+
+### L165
+| 存储忙 / epoch 过期 | `StorageBusyError`→`WRITE_BUSY`（`registry.py:395`）/ `*_CONFLICT`→409 | 队列路径返回可重试错误；渠道侧文案见 `src/opensquilla/gateway/channel_dispatch.py:853-874` |
+
+### L302
+**入站统一形状**：所有适配器都是「传输回调 → `enqueue()` → `asyncio.Queue` → `receive()`」。`src/opensquilla/channels/telegram.py:379` `def enqueue(self, message: IncomingMessage) -> bool`（**返回 bool：队列满就丢**）、`:393-394 receive`。同款：`src/opensquilla/channels/discord.py:743`/`:749`、`src/opensquilla/channels/slack.py:220`/`:226`、`src/opensquilla/channels/feishu.py:1171`/`:1176`（webhook SDK 注册在 `:514`，回调 `:720`）、`src/opensquilla/channels/dingtalk.py:452`、`src/opensquilla/channels/wecom.py:759`、`src/opensquilla/channels/matrix.py:576`、`src/opensquilla/channels/msteams.py:413`、`src/opensquilla/channels/qq.py:354-355`、`websocket.py:32`、`src/opensquilla/channels/terminal.py:35`。协议声明 `src/opensquilla/channels/types.py:152 async def receive(self) -> IncomingMessage`。
+
+### L411
+| 1 | **身份来自网线而不是凭据**：门是 `ctx.principal.is_owner`（`:667-668`），而 owner 的判据是 `is_loopback_bind(config.host) and is_loopback_address(peer_ip)`，原文注释「Owner flag follows proximity, not the token —— a shared token used from a LAN peer should not claim ownership.」（`src/opensquilla/gateway/auth.py:186-188`）。默认绑定 `127.0.0.1` ⇒ **同机任意进程都是 owner**，auth 关闭时连 token 都不需要。反过来一旦 `0.0.0.0`，所有人都不是 owner（`src/opensquilla/gateway/auth.py:210-213`：回环来源可能只是反隧中继）。`src/opensquilla/gateway/origin_guard.py:120-148` 只挡 DNS rebinding，**不授予身份**。 | `src/opensquilla/gateway/app.py:667-668`、`src/opensquilla/gateway/auth.py:186-188`/`:210-213`/`:247-252`、`config.py:2340` |
+
+### L462
+**装配与隔离**：facade `src/opensquilla/scheduler/engine.py:51 SchedulerEngine`（docstring 明确拆成 Ops/Timer/SessionReaper；`register_handler` `:100` → `src/opensquilla/scheduler/timer.py:64`，装饰器 `:104`，`run_job_now` `:211`）。构造默认 `max_jitter=30.0`（`engine.py:76`）、`session_retention=86400`（`:85`）、`max_concurrent_runs=3`、`max_catchup_jobs=5`（`:91-92`）。gateway 侧用环境变量覆盖：`OPENSQUILLA_CRON_MAX_CONCURRENT` / `_MAX_CATCHUP` / `_SESSION_RETENTION`（`src/opensquilla/gateway/boot.py:3616-3626`）。**store 初始化失败只 warn `build_services.cron_scheduler_failed`（`src/opensquilla/gateway/boot.py:3632-3633`）⇒ 调度器死掉从不拖垮 gateway**。
+
+### L570
+- 三闸筛选（`src/opensquilla/engine/steps/skills_filter.py`，Step 3）：确定性闸 `:110 _deterministic_gate`（丢弃 `disable_model_invocation` / 不合格 / `requires_tools` 未命中 / `fallback_for_toolsets` 任一可用 —— **真工具在场时兜底技能隐身**）；pin `:191`（`always` + meta 命中的计划名提升，两处同逻辑 `:199-208`/`:241-250`）；检索开关四枚 `:219-230`（`skills.filter_enabled` 默认 **False** `config.py:267`、`max_skills_prompt_chars` 默认 **8000** `:266`、`injection_mode` 默认 `"system"` `:272`、`filter_strategy` 默认 **lexical** `:275`），查询文本优先级 `ctx.routing_hint > ctx.semantic_message > ctx.raw_message > ctx.message`；注入 `:277-296`。
+
+### L612
+| `src/opensquilla/runtime_packs/` + `src/opensquilla/skills/toolchains/manager.py` | 宿主运行时 / 技能自带二进制（**同构但不同状态根**） | `runtime_packs/catalog.py:20 ("python","node","gitBash")`、`manager.py:1619 start_install`；`toolchains/manager.py:133 toolchains_root`、`:1611 _quarantine_package`、`:1950 rollback_component` |
+
+### L666
+`src/opensquilla/artifact_session/repository.py:2451 restore_revision`（把旧内容作为**新 head**）与 `src/opensquilla/artifact_session/repository.py:2479 revert_revision`（保留历史）都只追加；`generation` 单调、`UNIQUE(document_id, generation)` 让任何"回退到第 N 版"变成"生成第 M 版，内容等于第 N 版"。写冲突由 **fencing token** 挡：`artifact_writer_leases` + `_validate_writer_lease`（`src/opensquilla/artifact_session/repository.py:2244`），僵尸写入者不可能盖掉新 head。错误族：`errors.py:6 ArtifactSessionError` / `:10 NotFound` / `:14 Conflict` / `:18 Validation` / `:22 WriterLeaseConflictError` / `:26 WriterLeaseExpiredError`。
+
+### L697
+| writer lease 被抢 | `WriterLeaseConflictError` / `WriterLeaseExpiredError`（`errors.py:22`/`:26`） | fencing token 使僵尸写入者不可能覆盖新 head |
+
+### L747
+3. **V4 推理核**（带权重时的真实路径）：`features_390` = hc 51 + tfidf/SVD 102 + ctx 10 + hist 16 + bge-PCA 192 + asst_hc 12 + cont 2 + reasoning 5（入口 `.../runtime_src/src/router/inference/features.py:45-52`，维度不符直接 `feature dim mismatch: expected 390`）；主头 LightGBM（`artifacts.py:113`）、辅头 MLP-on-BGE（`:141-145`），按类 α 融合 `[0.5, 0.05, 0.5, 0.85]`（`inference/ensemble.py:1-31`），温度 0.8092449307441711；postprocess 六段 `margin_upgrade → aux_downgrade → r1_rescue → under_routing_safety → flags → context/sticky`，阈值全在 `router.runtime.yaml`（5,078 字节，加载 `v4_phase3.py:116-130`），`feature_schema_version` 是 6 个特征文件的 `sha256[:16]`（`v4_phase3.py:190-212`）⇒ 特征与权重错配会被立刻识破。
+
+### L749
+5. **策略引擎七段**（`src/opensquilla/engine/routing/policy.py:981 run`）：`confidence_gate`（阈值 0.5，`config.py:1274`）→ `complaint_upgrade`（`:1281-1283`）→ `anti_downgrade`（KV cache 保护，`:1279-1280`，窗口 600 s）→ `capability_gate` → `bind` → `floor/artifact` → **`budget_gate` 永远最后**（`:653-723`）。理由写在 t3 §5：省下的钱只可能来自档位，档位必须已被能力/置信度认可；预算门放在最前会让"便宜但不会做"的模型赢得回合。
+
+### L750
+6. **容量复核在策略之后**：`_capacity_safe_tier :1156` + provider 错配否决 `:1650`（默认只警告仍跑，`tier_provider_mismatch="route"`，`config.py:1271`，改 `"veto"` 才重绑）。
+
+### L767
+`estimated_output_savings_pct = 0.03`（`config.py:1304`）只用于**聚合展示**（P0 时把 output 复原成基线 `/(1-0.03)`，src/opensquilla/engine/runtime.py:836-858），融合回合记 0（`:877-882`）；路由阶段报告的 `savings_pct` 只是 input 单价比（`:779-800`）。⇒ **别把这些数字当财务账**，真正的财务账在 usage ledger。
+
+### L775
+**离线自学习**（可选闭环，默认关）：`src/opensquilla/engine/runtime.py:10628-10663 build_train_sample` ⇒ `squilla_router/self_learning/capture.py:21-29`（要求 `_train_features` 存在且来源 ∉ `{image_route, hold, manual_hold}`）；特征向量在 `steps/squilla_router.py:2275-2280` 被**弹出**，绝不进决策日志与历史；JSONL float16-base64 约 0.78 KB/样本（`schema.py:24-42`）写到 `<home>/router/data/<agent>/samples-YYYYMMDD.jsonl`（`store.py:5-11`），总开关 `OPENSQUILLA_ROUTER_SELFLEARN_DISABLED`（`store.py:31`）；触发在 dream 之后（`src/opensquilla/gateway/boot.py:4921-4960` → `orchestrator.maybe_run_update_router`）；门限 `gates.py:64-116`（idle ≥2 h、冷却 ≥72 h、样本 ≥200×2^失败次数、类别 ≥2）；训练在子进程 900 s nice(10)，**只重训主 LightGBM 头**（`init_model=base`，lr 0.05 / leaves 31 / rounds 60，`train.py:73-83`），MLP 与投影复用、未变文件符号链接（Windows 退化为复制，`train.py:163-190`）。⚠ `src/opensquilla/gateway/boot.py:420-425` 的告警值得记住：开 self-learning 但没开 dream ⇒ 样本只攒不训。
+
+### L783
+| 分类超时（预算 5 s，`config.py:1278`） | fail-open 到 `default_tier` | **但**大上下文分支 fail-closed |
+
+### L785
+| provider 与档位不匹配 | 默认仍跑 + 元数据 `router_tier_provider_mismatch` | 可切 `"veto"` 重绑（`config.py:1271`） |
+
+### L826
+| 3 | provider registry | `src/opensquilla/provider/registry.py:68-112 ProviderSpec`（frozen dataclass）、`_spec(...)` 行 `:184-651`（约 44 家）、工厂 `:268-363`、运行时协议 `protocol.py:344 LLMProvider`（refs 59 / fanin 14）、插件位 `protocol.py:386-435 ProviderPlugin` | 协议已存在 ⇒ **一行 `_spec(...)`**；新协议 ⇒ 工厂 + backend 字面量 + `src/opensquilla/provider/failures.py:237-331` 家族表一行 | 失败动作全靠表驱动（`provider/failures.py:438 decide_recovery_action`），加一行即得重试/降级语义 |
+
+### L829
+| 6 | channel 适配器 | `src/opensquilla/channels/registry.py:163-242 _discover_builtin`、`:139-153 discover_plugins`（entry-point group `opensquilla.channels`）、`:118-136 discover_all`（lru_cache）、`:22-33 _COMMON_ENTRY_FIELDS` / `:34 _INTERNAL` / `:39 _HIDDEN` / `:40-49 _MARKDOWN_RENDER_HINTS`；契约 `channels/types.py:149 Channel(Protocol)`（**refs 131 / fanin 56，全仓最健康的扩展面**）；能力真值 `channels/contract.py:301 capability_profile` + `:346 capability_tags` | 一个实现 `receive/enqueue/send/start/stop` 的类 + 一行注册 | ⚠ 旧 `ChannelCapabilities`（`src/opensquilla/channels/contract.py:176`）与 `CHANNEL_REGISTRATION`（`registry.py:165`）**全仓 0 使用** ⇒ 照抄旧字段会静默无效；流式策略只在 `src/opensquilla/channels/stream_policy.py:23-29` 三档里选 |
+
+### L850
+  4. 配置层面的死面：`ApprovalSettings.allow_patterns`（对 shell 无牙，`tools/builtin/shell.py:1787-1807` 只处理 `deny`）、`ApprovalSettings.mode` 的 auto 分支只在 RPC 入口生效（`application/approval_rpc.py:110-113`）、`/api/elevated-mode` 的 `bypass` 语义倒置（§4.3）、`exec.approval.resolve` 的 `rememberIntent` 已被显式拒绝（`src/opensquilla/gateway/rpc_approvals.py:217-228`）、协议 v4 分支（客户端都锁 3）、`channels/registry.py:165 CHANNEL_REGISTRATION`、`skills/exp/**` 25 个实验包（wheel 里被排除，`pyproject.toml:120`；只被 `tests/test_skills/*` 引用）。
+
+### L878
+5. **协议版本协商把 v4 变成死码**：`protocol.py:26 PROTOCOL_VERSION=4` vs `opensquilla-webui/src/lib/rpc.ts:467-468` 与 `cli/gateway_client.py` 都锁 3 ⇒ 所有 v4 分支（含 `sandbox_schema_version=2`，`websocket.py:1352`）**从未被执行过**。改 v4 代码 = 改没有测试覆盖的分支。
+
+### L883
+10. **前端产物是包内目录**：`opensquilla-webui/vite.config.ts:56-57` 直接把 `dist` 写进 `src/opensquilla/gateway/static/dist`，`pyproject.toml:112` 把它当 artifact、`:110-111` 注释解释"让已验证的生成产物**不进 Git** 也能进 wheel"，`hatch_build.py:17-62` 构建期 fail-closed，但 `src/opensquilla/gateway/control_ui.py:283` 运行期只 warn-once —— 同一条不变式在两个阶段强度不同。
+
+### L915
+| D5 | 渠道会话键构建位置 | `analysis/40-gateway-and-surfaces.md` §3.3（`manager.py:761`） | `src/opensquilla/channels/manager.py:850` | 行号 | **以 `:850` 为定义处**；`:761` 是 `resolve_delivery_target`，t5 引的是邻近函数（近似引用）。**置信度高** |
+
+### L921
+| D11 | `runtime_packs` 来源模块是否存在 | `src/opensquilla/runtime_packs/catalog.py:4` docstring 引用 `sources.py` | 文件系统：`src/opensquilla/runtime_packs/` 只有 5 个 .py，**无 `sources.py`** | docstring 指向不存在的模块 | **以文件系统为准**：文档字符串过期（`manager.py:59` 才描述双源 OSS+GitHub）。**置信度高** |
+
+### L926
+| D16 | 渠道能力真值来源 | `src/opensquilla/channels/contract.py:176 ChannelCapabilities`（旧 dataclass，仍在导出） | `src/opensquilla/channels/contract.py:301 capability_profile`（真值）+ `registry.py:165 CHANNEL_REGISTRATION`（**全仓 0 使用**，t5 Q4） | 三份"能力声明"哪份生效 | **只有 `capability_profile` 影响运行时行为**；旧 dataclass 是导出兼容，`CHANNEL_REGISTRATION` 是死约定。**置信度高** |

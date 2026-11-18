@@ -1,0 +1,202 @@
+citation check for analysis/50-skills-memory-scheduler-artifacts.md
+resolved=172 missing_file=2 out_of_range=25 ambiguous_basename=50
+
+ok  doc:L15  src\opensquilla\engine\runtime.py:9346-9369  ⇒   pipeline_steps: list[TurnStep] = [resolve_model] ⏎ if not restricted_tool_boundary: ⏎ pipeline_steps.append(apply_vision_followup_gate) ⏎ pipeline_st
+ok  doc:L41  src\opensquilla\skills\loader.py:1  ⇒  """SKILL.md frontmatter parser and multi-layer skill loader."""
+ok  doc:L45  src\opensquilla\skills\types.py:76  ⇒  @dataclass
+ok  doc:L47  src\opensquilla\skills\manifest.py:486  ⇒  def skill_instance_id(*, layer: SkillLayer, file_path: str) -> str:
+ok  doc:L61  src\opensquilla\skills\loader.py:350  ⇒  _LAYER_ORDER = [
+ok (amb:17)  doc:L61  src\opensquilla\channels\types.py:11-19  ⇒   ⏎ # --------------------------------------------------------------------------- ⏎ # Message models (external API data → Pydantic) ⏎ # ---------------
+ok (amb:2)  doc:L65  src\opensquilla\paths.py:51  ⇒   absolute = os.path.abspath(os.fspath(logical))
+OUT-OF-RANGE  L65  config.py:256  (file has 196 lines)
+ok (amb:2)  doc:L66  src\opensquilla\paths.py:20  ⇒  _PROFILES_ROOT_ENV = "OPENSQUILLA_HOME"
+ok (amb:2)  doc:L67  src\opensquilla\paths.py:109  ⇒  
+ok (amb:2)  doc:L68  src\opensquilla\paths.py:113  ⇒  
+ok (amb:2)  doc:L69  src\opensquilla\paths.py:100-105  ⇒   mode uses ``OPENSQUILLA_HOME/<profile>``; the default remains the legacy ⏎ ``$HOME/.opensquilla`` when no profile env vars are set. ⏎ """ ⏎ override 
+OUT-OF-RANGE  L70  config.py:257  (file has 196 lines)
+ok  doc:L70  src\opensquilla\skills\loader.py:628  ⇒   def _get_layer_dirs(self) -> list[tuple[Path, SkillLayer]]:
+ok  doc:L72  src\opensquilla\skills\loader.py:628  ⇒   def _get_layer_dirs(self) -> list[tuple[Path, SkillLayer]]:
+ok  doc:L72  src\opensquilla\skills\loader.py:44  ⇒  MAX_SKILLS_PER_SOURCE = 200 # per layer cap
+ok  doc:L76  src\opensquilla\skills\loader.py:644  ⇒   def _build_manifest(self) -> Manifest:
+ok  doc:L76  src\opensquilla\skills\tree.py:24  ⇒  def compute_tree_state(directory: Path) -> str:
+ok  doc:L78  src\opensquilla\skills\loader.py:662-679  ⇒   if ( ⏎ self._managed_dir is not None ⏎ and self._managed_recovery_candidates is None ⏎ ): ⏎ try: ⏎ lock_bytes = self._lockfile_path.read_bytes() ⏎ ex
+ok  doc:L79  src\opensquilla\skills\tree.py:52  ⇒  def compute_tree_sha256(directory: Path) -> str:
+ok  doc:L79  src\opensquilla\skills\loader.py:1613  ⇒   skill.tree_digest = compute_tree_sha256(skill_dir)
+ok  doc:L84  src\opensquilla\tools\builtin\skill_tools.py:122  ⇒  async def _pinned_resource_tree_matches(skill: Any) -> bool:
+ok  doc:L85  src\opensquilla\skills\file_hash.py:31  ⇒  class _TreeChangedDuringHashError(OSError):
+ok  doc:L85  src\opensquilla\skills\loader.py:1615-1622  ⇒   except _TreeChangedDuringHashError: ⏎ # A tree digest is an integrity boundary, not a per-Skill parse ⏎ # concern. Publishing a catalog that silently
+ok  doc:L89  src\opensquilla\skills\loader.py:977  ⇒   def _refresh_impl(
+ok  doc:L98  src\opensquilla\skills\loader.py:447  ⇒   def snapshot(self) -> SkillCatalogSnapshot:
+ok  doc:L98  src\opensquilla\engine\runtime.py:7805  ⇒   return snapshot_for_turn(reason="turn")
+ok  doc:L102  src\opensquilla\skills\loader.py:600  ⇒   @contextmanager
+ok  doc:L103  src\opensquilla\skills\loader.py:620  ⇒   def catalog_publication_barrier(
+ok  doc:L116  src\opensquilla\skills\loader.py:921  ⇒   def refresh_if_changed(self, reason: str = "access") -> SkillReloadResult:
+OUT-OF-RANGE  L134  config.py:267  (file has 196 lines)
+OUT-OF-RANGE  L134  config.py:266  (file has 196 lines)
+OUT-OF-RANGE  L134  config.py:272  (file has 196 lines)
+OUT-OF-RANGE  L152  config.py:275  (file has 196 lines)
+ok  doc:L180  src\opensquilla\skills\loader.py:644  ⇒   def _build_manifest(self) -> Manifest:
+ok  doc:L182  src\opensquilla\skills\loader.py:1207  ⇒   def _build_catalog(
+ok  doc:L185  src\opensquilla\skills\manifest.py:557  ⇒  def compile_skill_manifest(
+ok  doc:L186  src\opensquilla\skills\loader.py:1404-1428  ⇒   for sop_name in [name for name, spec in merged.items() if spec.kind == "meta_sop"]: ⏎ sop_spec = merged[sop_name] ⏎ try: ⏎ merged[sop_name] = _sop_co
+OUT-OF-RANGE  L191  runtime.py:7805  (file has 652 lines)
+ok  doc:L192  src\opensquilla\engine\steps\skills_filter.py:110  ⇒  def _deterministic_gate(
+ok  doc:L213  src\opensquilla\tools\builtin\meta_tools.py:1  ⇒  """Registration of the ``meta_invoke`` tool.
+ok  doc:L215  src\opensquilla\skills\meta\orchestrator.py:1035  ⇒   async def run(self, match: MetaMatch) -> MetaResult:
+ok  doc:L215  src\opensquilla\skills\meta\scheduler.py:470  ⇒  async def run_dag(
+ok  doc:L219  src\opensquilla\skills\meta\scheduler.py:596  ⇒   if match.plan.request_template:
+ok  doc:L220  src\opensquilla\skills\meta\types.py:190  ⇒  class MetaPreflightRequired:
+ok  doc:L221  src\opensquilla\meta_preflight_protocol.py:32  ⇒  def decode_preflight_fields(value: str) -> dict[str, Any]:
+ok  doc:L221  src\opensquilla\skills\meta\run_reports.py:106  ⇒  def encode_preflight_fields(fields: dict[str, Any]) -> str:
+ok  doc:L221  src\opensquilla\skills\meta\inputs.py:239-297  ⇒   meta_preflight_confirmed = bool(_PREFLIGHT_CONFIRMED_RE.search(user_message or "")) ⏎ run_id_match = _PREFLIGHT_RUN_ID_RE.search(user_message or "") 
+OUT-OF-RANGE  L222  orchestrator.py:1106  (file has 301 lines)
+ok  doc:L224  src\opensquilla\skills\meta\scheduler.py:470  ⇒  async def run_dag(
+OUT-OF-RANGE  L227  parser.py:306  (file has 122 lines)
+ok  doc:L233  src\opensquilla\skills\meta\types.py:10  ⇒  class RouteCase:
+ok  doc:L235  src\opensquilla\engine\steps\meta_resolution.py:919-1241  ⇒   # ── Leading awaiting branch (PR3, design §8.2) ───────────────── ⏎ if writer is not None and session_id: ⏎ try: ⏎ awaiting = await asyncio.to_thread
+ok  doc:L237  src\opensquilla\skills\meta\readiness.py:300  ⇒  def assess_meta_skill_readiness(
+ok  doc:L237  src\opensquilla\gateway\rpc_meta_runs.py:712  ⇒   assess_meta_skill_readiness(
+ok  doc:L237  src\opensquilla\gateway\rpc_commands.py:97  ⇒   readiness = assess_meta_skill_readiness(
+ok  doc:L237  src\opensquilla\engine\agent.py:23509  ⇒   assess_meta_skill_readiness,
+ok  doc:L239  src\opensquilla\skills\capability_runtime.py:438  ⇒  def trusted_capability_consumers_for_meta_plan(
+ok  doc:L245  src\opensquilla\skills\hub\management.py:1140  ⇒  class SkillManagementService:
+ok  doc:L246  src\opensquilla\skills\hub\lockfile.py:107  ⇒  class LockEntry:
+ok  doc:L246  src\opensquilla\skills\loader.py:1134  ⇒   def _managed_compile_profiles(
+ok (amb:3)  doc:L247  src\opensquilla\memory\profile_import\transaction.py:309  ⇒  ) -> None:
+OUT-OF-RANGE  L248  source.py:281  (file has 37 lines)
+ok  doc:L248  src\opensquilla\skills\hub\github.py:369  ⇒  class GitHubSource(SkillSource):
+ok  doc:L248  src\opensquilla\skills\hub\clawhub.py:255  ⇒  class ClawHubSource(SkillSource):
+OUT-OF-RANGE  L248  archive.py:249  (file has 122 lines)
+ok  doc:L248  src\opensquilla\skills\hub\scanner.py:67  ⇒  def scan_skill(skill_md_content: str) -> ScanResult:
+ok  doc:L248  src\opensquilla\skills\hub\router.py:63  ⇒  async def search_router_with_diagnostics(
+ok  doc:L248  src\opensquilla\skills\hub\taps.py:64  ⇒  class TapsManager:
+ok (amb:2)  doc:L248  src\opensquilla\paths.py:29  ⇒   return Path(home).expanduser()
+ok  doc:L248  src\opensquilla\skills\hub\publisher.py:66  ⇒  async def publish_skill(
+ok  doc:L248  src\opensquilla\skills\hub\installer.py:93  ⇒  class SkillInstaller(SkillManagementService):
+ok  doc:L248  src\opensquilla\skills\hub\identity.py:61  ⇒  def is_skill_meta_installed(meta: SkillMeta, lockfile: Lockfile) -> bool:
+ok  doc:L249  src\opensquilla\tools\builtin\skill_tools.py:364  ⇒  def create_skill_tools(
+ok  doc:L251  src\opensquilla\skills\proposals_lib.py:279  ⇒  def write_proposal(
+ok  doc:L343  src\opensquilla\memory\store.py:1  ⇒  """Long-term persistent memory store using SQLite + sqlite-vec + FTS5."""
+ok  doc:L347  src\opensquilla\memory\manager.py:498-506  ⇒   db_path = Path(os.environ["OPENSQUILLA_MEMORY_DB"]) ⏎ else: ⏎ db_path = resolve_agent_memory_db(agent_id, config.state_dir) ⏎ native_db_path = _nativ
+ok  doc:L367  src\opensquilla\memory\turn_capture.py:32  ⇒  class TurnCaptureService:
+ok  doc:L367  src\opensquilla\engine\runtime.py:4899  ⇒   await capture_service.capture_turn(
+ok  doc:L367  src\opensquilla\engine\turn_runner\turn_finalizer_stage.py:866  ⇒   await self._turn_memory_capture.capture_turn(
+ok  doc:L368  src\opensquilla\memory\flush.py:53  ⇒  class MemoryFlushPlan:
+ok  doc:L368  src\opensquilla\memory\session_flush.py:2052  ⇒  class SessionFlushService:
+OUT-OF-RANGE  L368  config.py:1041-1052  (file has 196 lines)
+ok  doc:L369  src\opensquilla\tools\builtin\memory_tools.py:696  ⇒   name="memory_save",
+OUT-OF-RANGE  L369  config.py:1029-1034  (file has 196 lines)
+ok  doc:L370  src\opensquilla\memory\dream\runner.py:251  ⇒   async def _run_evidence_consolidation(self) -> DreamResult:
+OUT-OF-RANGE  L370  config.py:879-901  (file has 196 lines)
+ok  doc:L372  src\opensquilla\memory\flush.py:166  ⇒  def should_flush(
+ok  doc:L372  src\opensquilla\engine\agent.py:22137  ⇒   if should_flush(
+ok  doc:L372  src\opensquilla\memory\session_flush.py:91  ⇒  FlushMode = Literal["llm", "raw", "skipped", "error"]
+ok  doc:L380  src\opensquilla\memory\retrieval.py:184  ⇒   async def search(
+OUT-OF-RANGE  L384  store.py:905  (file has 873 lines)
+ok  doc:L390  src\opensquilla\memory\types.py:11-14  ⇒  RELAXED_KEYWORD_MATCH_METADATA_KEY = "relaxed_keyword_match" ⏎ RELAXED_KEYWORD_MATCH_METADATA_VALUE = "true" ⏎ LEXICAL_GUARANTEE_METADATA_KEY = "lexic
+ok  doc:L392  src\opensquilla\memory\types.py:9-10  ⇒  DEFAULT_MEMORY_SEARCH_RESULTS = 6 ⏎ DEFAULT_MEMORY_SEARCH_MIN_SCORE = 0.35
+OUT-OF-RANGE  L394  store.py:1309  (file has 873 lines)
+ok  doc:L398  src\opensquilla\memory\retrieval.py:150  ⇒  class MemoryRetriever:
+ok  doc:L407  src\opensquilla\memory\retention.py:67  ⇒  async def prune_expired_memory_files(
+ok  doc:L408  src\opensquilla\memory\sync_manager.py:404  ⇒   result = await prune_expired_memory_files(
+ok  doc:L408  src\opensquilla\tools\builtin\memory_tools.py:100  ⇒   await prune_expired_memory_files(
+ok (amb:2)  doc:L409  src\opensquilla\memory\archive.py:69  ⇒  def write_raw_fallback_archive(
+ok  doc:L409  src\opensquilla\memory\flush.py:13  ⇒  FLUSH_RESERVED_PATH_PREFIXES = ("memory/.raw_fallbacks/", "memory/.checkpoints/")
+ok (amb:3)  doc:L410  src\opensquilla\memory\redaction.py:8  ⇒  def redact_memory_text(text: str) -> str:
+ok  doc:L410  src\opensquilla\memory\session_flush.py:1569  ⇒  _MAX_CONTENT_BYTES = 50_000
+ok  doc:L414  src\opensquilla\memory\dream\runner.py:170  ⇒   """Per-agent Dream runner. Constructed once per cron invocation."""
+ok  doc:L418  src\opensquilla\memory\dream\candidates.py:57  ⇒  def scan_dream_candidates(
+ok  doc:L420  src\opensquilla\memory\dream\ranking.py:58  ⇒  def rank_promotion_candidates(
+OUT-OF-RANGE  L429  config.py:890  (file has 196 lines)
+ok  doc:L430  src\opensquilla\memory\dream\candidates.py:38  ⇒  def classify_signal(text: str) -> str:
+ok  doc:L434  src\opensquilla\memory\embedding_resolver.py:84  ⇒  def resolve_memory_embedding(
+OUT-OF-RANGE  L434  config.py:940-998  (file has 196 lines)
+ok  doc:L434  src\opensquilla\memory\embedding.py:89  ⇒  class OpenAIEmbeddingProvider:
+ok  doc:L436  src\opensquilla\memory\embedding.py:20  ⇒  EMBEDDING_BATCH_MAX_BYTES = 8000
+OUT-OF-RANGE  L442  config.py:974-991  (file has 196 lines)
+ok  doc:L442  src\opensquilla\memory\embedding_resolver.py:201  ⇒  def create_embedding_provider(decision: MemoryEmbeddingDecision) -> EmbeddingProvider:
+ok (amb:3)  doc:L442  src\opensquilla\memory\profile_import\store.py:527-531  ⇒   if os.path.lexists(native_io_path(self.receipt_path(record.batch_id))): ⏎ raise ProfileImportWriteError( ⏎ "a profile import draft with a durable rec
+ok (amb:5)  doc:L443  src\opensquilla\channels\manager.py:289  ⇒   try:
+ok  doc:L443  src\opensquilla\memory\retrieval.py:150  ⇒  class MemoryRetriever:
+ok  doc:L444  src\opensquilla\memory\retrieval.py:184  ⇒   async def search(
+OUT-OF-RANGE  L445  config.py:1034-1038  (file has 196 lines)
+ok  doc:L445  src\opensquilla\memory\retention.py:67  ⇒  async def prune_expired_memory_files(
+OUT-OF-RANGE  L446  config.py:897-899  (file has 196 lines)
+ok  doc:L446  src\opensquilla\memory\dream\ranking.py:58  ⇒  def rank_promotion_candidates(
+ok  doc:L447  src\opensquilla\memory\types.py:42  ⇒  class MemorySource(StrEnum):
+ok (amb:2)  doc:L455  src\opensquilla\recovery\engine.py:51-58  ⇒  from opensquilla.recovery.models import RecoveryOutcome, RecoveryReport, WorkspaceCandidate ⏎ ⏎ SUPPORTED_CONFIG_VERSION = 1 ⏎ _IMPORT_LAYOUT_RECEIPT_
+ok (amb:2)  doc:L455  src\opensquilla\recovery\engine.py:100  ⇒   "source",
+ok  doc:L455  src\opensquilla\scheduler\timer.py:64  ⇒   def register_handler(self, key: str, fn: HandlerFn) -> None:
+ok  doc:L457  src\opensquilla\gateway\boot.py:3616-3626  ⇒   cron_scheduler = SchedulerEngine( ⏎ store=job_store, ⏎ session_store=storage, # SessionStorage instance from session manager boot ⏎ config={ ⏎ "max_c
+ok  doc:L474  src\opensquilla\scheduler\persistence.py:70  ⇒  # New columns added via migration — not in CREATE TABLE to keep backward compat
+ok (amb:3)  doc:L496  src\opensquilla\identity\parser.py:1  ⇒  """Parsers for SOUL.md, IDENTITY.md, and AGENTS.md persona files."""
+OUT-OF-RANGE  L501  jobs.py:202  (file has 131 lines)
+ok  doc:L529  src\opensquilla\gateway\boot.py:5036-5040  ⇒   svc.cron_scheduler.register_handler("agent_run", agent_handler) ⏎ svc.cron_scheduler.register_handler("static_message", static_handler) ⏎ svc.cron_sc
+ok (amb:17)  doc:L539  src\opensquilla\channels\types.py:93  ⇒   """Normalized inbound message from any channel.
+ok  doc:L553  src\opensquilla\scheduler\heartbeat_loop.py:37  ⇒  class HeartbeatLoop:
+ok  doc:L557  src\opensquilla\gateway\boot.py:429  ⇒  async def _register_dream_crons(
+ok  doc:L566  src\opensquilla\gateway\boot.py:5046  ⇒   register_runtime(
+ok (amb:2)  doc:L602  src\opensquilla\recovery\engine.py:100  ⇒   "source",
+ok  doc:L602  src\opensquilla\gateway\boot.py:5036-5040  ⇒   svc.cron_scheduler.register_handler("agent_run", agent_handler) ⏎ svc.cron_scheduler.register_handler("static_message", static_handler) ⏎ svc.cron_sc
+OUT-OF-RANGE  L602  jobs.py:143-149  (file has 131 lines)
+ok  doc:L603  src\opensquilla\gateway\boot.py:3620-3624  ⇒   "max_concurrent_runs": int(os.environ.get("OPENSQUILLA_CRON_MAX_CONCURRENT", "3")), ⏎ "max_catchup_jobs": int(os.environ.get("OPENSQUILLA_CRON_MAX_CA
+ok (amb:2)  doc:L604  src\opensquilla\memory\profile_import\jobs.py:124  ⇒  async def shutdown_current_profile_import_job_runner() -> None:
+ok (amb:2)  doc:L605  src\opensquilla\recovery\engine.py:37  ⇒   AtomicStateUnknownError,
+ok (amb:3)  doc:L606  src\opensquilla\identity\parser.py:10  ⇒   [
+OUT-OF-RANGE  L606  jobs.py:202  (file has 131 lines)
+ok  doc:L607  src\opensquilla\scheduler\heartbeat.py:112  ⇒  class HeartbeatLoopOverrides:
+ok  doc:L620  src\opensquilla\runtime_packs\catalog.py:20  ⇒  _COMPONENT_IDS = ("python", "node", "gitBash")
+ok (amb:5)  doc:L620  src\opensquilla\channels\manager.py:58  ⇒  
+ok  doc:L620  src\opensquilla\runtime_packs\resolver.py:195  ⇒   def resolve_component_binary(
+ok  doc:L623  src\opensquilla\git_runtime.py:132  ⇒   from opensquilla.runtime_packs import resolve_component_binary
+ok  doc:L623  src\opensquilla\sandbox\runtime_launcher.py:112  ⇒   from opensquilla.runtime_packs import apply_runtime_environment, status_snapshot
+ok  doc:L623  src\opensquilla\contrib\codetask\build_verify.py:81  ⇒  def _runtime_pack_node_binary(name: str) -> str | None:
+ok  doc:L623  src\opensquilla\tools\builtin\shell.py:1119  ⇒   from opensquilla.runtime_packs import status_snapshot
+ok  doc:L623  src\opensquilla\skills\eligibility.py:70-82  ⇒   result = shutil.which(name) is not None ⏎ if not result: ⏎ try: ⏎ resolver = ( ⏎ resolve_managed_binary_passive ⏎ if ctx.passive_managed_bins ⏎ else 
+ok  doc:L647  src\opensquilla\artifact_session\repository.py:81  ⇒  class _SessionStorageBinding(Protocol):
+ok  doc:L647  src\opensquilla\artifact_session\lifecycle.py:38  ⇒  async def purge_session_on_connection(
+ok  doc:L653  src\opensquilla\artifact_session\repository.py:2267  ⇒   async def _commit_revision_on_conn(
+ok  doc:L672  src\opensquilla\tools\builtin\artifacts.py:357  ⇒   name="publish_artifact",
+ok  doc:L673  src\opensquilla\tools\builtin\document_editing.py:230  ⇒   name="document_inspect",
+ok  doc:L674  src\opensquilla\tools\builtin\document_browser.py:401  ⇒   name="document_browser_inspect",
+ok  doc:L675  src\opensquilla\artifact_validation.py:225  ⇒  def validate_artifact_for_delivery(
+ok (amb:4)  doc:L681  src\opensquilla\artifacts.py:1239  ⇒   def __init__(self, media_root: str | Path) -> None:
+ok  doc:L683  src\opensquilla\artifact_session\mutation_attempts.py:88  ⇒  class ArtifactCandidateLoopController:
+ok  doc:L683  src\opensquilla\tools\builtin\artifact_editing.py:526  ⇒   "nextAction": "document_browser_inspect",
+ok  doc:L684  src\opensquilla\artifact_session\service.py:131  ⇒  class ArtifactSessionService:
+ok  doc:L692  src\opensquilla\engine\runtime.py:7805  ⇒   return snapshot_for_turn(reason="turn")
+ok  doc:L693  src\opensquilla\skills\capability_runtime.py:859  ⇒   from opensquilla.engine.selector_override import acquire_profile_credential
+ok  doc:L694  src\opensquilla\engine\runtime.py:4899  ⇒   await capture_service.capture_turn(
+ok  doc:L694  src\opensquilla\tools\builtin\memory_tools.py:620  ⇒   name="memory_search",
+ok  doc:L695  src\opensquilla\tools\builtin\artifact_editing.py:426  ⇒   candidate_controller = getattr(scope.ctx, "artifact_candidate_loop_controller", None)
+ok  doc:L695  src\opensquilla\tools\builtin\artifacts.py:357  ⇒   name="publish_artifact",
+ok  doc:L696  src\opensquilla\gateway\boot.py:429  ⇒  async def _register_dream_crons(
+ok  doc:L697  src\opensquilla\gateway\boot.py:5025  ⇒   dream_handler = make_memory_dream_handler(
+ok  doc:L708  src\opensquilla\runtime_packs\catalog.py:20  ⇒  _COMPONENT_IDS = ("python", "node", "gitBash")
+ok (amb:5)  doc:L708  src\opensquilla\channels\manager.py:59-60  ⇒   _channels: dict[str, ManagedChannel] ⏎ _turn_runner: Any # TurnRunner (avoid circular import at module level)
+ok  doc:L708  src\opensquilla\git_runtime.py:132  ⇒   from opensquilla.runtime_packs import resolve_component_binary
+ok  doc:L708  src\opensquilla\sandbox\runtime_launcher.py:112  ⇒   from opensquilla.runtime_packs import apply_runtime_environment, status_snapshot
+ok  doc:L708  src\opensquilla\tools\builtin\shell.py:1119  ⇒   from opensquilla.runtime_packs import status_snapshot
+ok  doc:L708  src\opensquilla\gateway\rpc_sandbox.py:727-871  ⇒   from opensquilla.runtime_packs import load_default_catalog ⏎ from opensquilla.sandbox.runtime_launcher import bundled_runtime_resolver ⏎ from opensqu
+ok  doc:L708  src\opensquilla\engine\runtime.py:5173  ⇒   runtime_pack_state_scope(configured_state_dir),
+ok  doc:L710  src\opensquilla\skills\types.py:33  ⇒  @dataclass
+ok  doc:L722  src\opensquilla\mcp\discovery.py:1  ⇒  """MCP tool discovery and registration into OpenSquilla ToolRegistry."""
+ok  doc:L723  src\opensquilla\gateway\rpc_tools.py:24  ⇒  from opensquilla.tools.registry import get_default_registry
+ok  doc:L723  src\opensquilla\gateway\rpc\registry.py:159  ⇒   tool_registry: Any = None # ToolRegistry instance (injected at boot)
+ok  doc:L723  src\opensquilla\tools\rpc_payload.py:12  ⇒  from opensquilla.tools.registry import ToolRegistry, get_default_registry
+ok  doc:L724  src\opensquilla\tools\registry.py:1  ⇒  """ToolRegistry + @tool decorator."""
+ok  doc:L734  pyproject.toml:120  ⇒   "src/opensquilla/skills/exp/**",
+ok  doc:L734  tests\test_scripts\test_build_wheelhouse_zip.py:306  ⇒   assert "src/opensquilla/skills/exp/**" in excludes
+ok  doc:L735  src\opensquilla\skills\loader.py:628  ⇒   def _get_layer_dirs(self) -> list[tuple[Path, SkillLayer]]:
+ok (amb:2)  doc:L735  src\opensquilla\paths.py:51  ⇒   absolute = os.path.abspath(os.fspath(logical))
+MISSING-FILE  L736  test_skills_provenance_contract.py:10
+OUT-OF-RANGE  L738  config.py:257  (file has 196 lines)
+ok  doc:L738  src\opensquilla\skills\loader.py:628  ⇒   def _get_layer_dirs(self) -> list[tuple[Path, SkillLayer]]:
+ok  doc:L740  tests\test_skills\test_high_value_meta_trigger_coverage.py:10  ⇒  EXP = SKILLS_DIR / "exp"
+MISSING-FILE  L740  test_meta_router_accuracy.py:37
+ok  doc:L747  src\opensquilla\memory\session_flush.py:124  ⇒  RAW_FALLBACK_DEDUPE_MAX_ENTRIES = 256
+ok  doc:L748  src\opensquilla\scheduler\persistence.py:38-48  ⇒  CREATE TABLE IF NOT EXISTS scheduler_runs ( ⏎ id TEXT PRIMARY KEY, ⏎ job_id TEXT NOT NULL, ⏎ started_at TEXT NOT NULL, ⏎ finished_at TEXT, ⏎ success I
+ok (amb:17)  doc:L748  src\opensquilla\channels\types.py:172  ⇒  
+ok  doc:L749  src\opensquilla\skills\creator\proposer.py:897  ⇒  # @tool-decorated async wrappers — registered into the default ToolRegistry
+ok  doc:L751  src\opensquilla\scheduler\heartbeat_loop.py:81  ⇒   """Heartbeat wake hook used by cron.
+ok  doc:L751  src\opensquilla\scheduler\handlers.py:740  ⇒  async def _run_heartbeat_now_with_busy_retry(

@@ -1,0 +1,49 @@
+lines 370
+citation mentions 336
+distinct path:line 288
+distinct files cited 177
+mermaid blocks 0
+files by ext {"py":165,"ts":6,"toml":1,"mjs":1,"rb":1,"json":2,"md":1}
+bullets 0
+table rows 149
+possibly-missing files (40):
+  registry.py
+  types.py
+  channel_dispatch.py
+  hub/github.py
+  hub/clawhub.py
+  hub/installer.py
+  meta/orchestrator.py
+  orchestrator.py
+  train.py
+  v4_phase3.py
+  .../inference/features.py
+  .../inference/artifacts.py
+  config.py
+  boot.py
+  steps/squilla_router.py
+  heuristic.py
+  runtime.py
+  websocket.py
+  rpc.ts
+  protocol.py
+  src/composables/useChatRpcSubscriptions.ts
+  control_ui.py
+  manager.py
+  runtime-pack-catalog.json
+  engine.py
+  heartbeat.py
+  timer.py
+  handlers.py
+  jobs.py
+  .../inference/ensemble.py
+  agent.py
+  finalize.py
+  rpc_sessions.py
+  governance.py
+  store.py
+  retrieval.py
+  plugin.py
+  tokenjuice_adapter.py
+  dispatch.py
+  src/opensquilla/sandbox/approval.py

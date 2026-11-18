@@ -1,0 +1,238 @@
+--- L88 [### 1.2 逐段说明与跳转点] bare=registry.py
+- 收敛点的守序：`src/opensquilla/gateway/rpc/registry.py:320` `async def dispatch(...)` → 入站校验 `:330` → 未注册即 `METHOD_NOT_FOUND` `:341` → guest 策略 `:344` → `authorize_call`（`src/opensquilla/gateway/scopes.py:545`）→ 处理器在 `managed_toolchain_state_scope` / `runtime_pack_state_scope` 内被包裹 `registry.py:365-373`。
+--- L96 [### 1.2 逐段说明与跳转点] bare=runtime.py
+`src/opensquilla/engine/runtime.py:4509 class TurnRunner`、`:5036 async def run`、`:5276 _run_turn`；stage 顺序 `input → provider_and_tools → attachment → prompt_assembler → agent_bootstrap → compaction_and_history → stream_consumer → turn_finalizer`（各 stage 文件首行 docstring 与不变式见 `analysis/10-engine-sessi
+--- L102 [### 1.2 逐段说明与跳转点] bare=agent.py
+- **顺序不变式**：先起 usage 再发请求 —— `agent.py:9197-9201` `if usage_scope is not None and not provider_accounts_physical_usage(self.provider): usage_call = await self._usage_call_start(usage_scope)`；`UsageAccountingUnavailableError` 时 `bind_replay_safety(...)` 后 raise（`:9202-9209`），随后才 `turn_irreversible_ef
+--- L103 [### 1.2 逐段说明与跳转点] bare=agent.py
+- 异常跨界时刻意不链原始异常：`agent.py:9254-9259` 注释「SDK messages may contain response bodies or secrets」。
+--- L104 [### 1.2 逐段说明与跳转点] bare=agent.py
+- 流超时包装 `agent.py:19745-19771`（`finally` 关闭）与 `:19773-19804`（动态 deadline，`:19795-19798` 解释 ensemble 豁免理由）。
+--- L118 [### 1.2 逐段说明与跳转点] bare=finalize.py
+- 派发头尾截断 `src/opensquilla/result_budget.py:605`（`ToolResultBudgetTracker.normalize`，入口 `finalize.py:432`）；截断后回捞：`finalize.py:439-461` 存**截断前**原文并注入 `tool_result_handle` + `retrieve_hint`（提示文案 `finalize.py:47-50`），取回工具 `src/opensquilla/tools/builtin/tool_results.py:412 retrieve_tool_result`；
+--- L123 [### 1.2 逐段说明与跳转点] bare=websocket.py
+`src/opensquilla/gateway/event_bridge.py:48 async def emit(...)`（事件名单一来源 `:21-34`，登记订阅者 `:69-74`）→ `src/opensquilla/gateway/websocket.py:329 WsConnection.send_event` → `src/opensquilla/gateway/protocol.py:198 project_session_event_for_client`；**seq 在出队处赋值 `websocket.py:585-611`**，`_LOSSY_EVENTS = {"
+--- L128 [### 1.2 逐段说明与跳转点] bare=manager.py
+- `token_delta` 仅当 `turn_usage is None` 才累加，否则由 ledger 重建总额：`manager.py:2146` + `src/opensquilla/session/storage.py:3977 reconcile_session_usage_totals_from_ledger`；
+--- L136 [### 1.3 三端入参映射表（`TurnRunner.run` 的三个生产调用点）] bare=boot.py
+| 调用点 | `src/opensquilla/gateway/boot.py:1418`，kwargs 由 `build_task_runtime_run_kwargs` 生成 `boot.py:1563-1628` | `src/opensquilla/gateway/rpc_sessions.py:5414-5428` | `src/opensquilla/cli/chat/turn_stream.py:1358-1365` |
+--- L138 [### 1.3 三端入参映射表（`TurnRunner.run` 的三个生产调用点）] bare=boot.py,rpc_sessions.py
+| `tool_context` | 由 envelope 构造（配方副本 `boot.py:1368-1378`） | 同配方第二副本（`rpc_sessions.py:5403-5413`） | 由 CLI envelope 构造 `src/opensquilla/cli/agent_cmd.py:354-365` |
+--- L150 [### 1.3 三端入参映射表（`TurnRunner.run` 的三个生产调用点）] bare=boot.py
+| 流包装 | `accepted_turn_config_scope`（`boot.py:1417`） | `wrap_stream(idle_timeout, heartbeat_interval, heartbeat_message="Agent run is still active")` `:5436-5442` | `accepted_model_routing_stream` + `_bind_stream_to_turn_context` `:1357`/`:1368` |
+--- L151 [### 1.3 三端入参映射表（`TurnRunner.run` 的三个生产调用点）] bare=runtime.py
+| usage ledger 行 | ✓（sink 注入） | ✓ | **✗ —— 独立进程没有 `_usage_event_sink`，`runtime.py:5533-5549` 只在 sink 非 None 时建 scope** |
+--- L155 [### 1.3 三端入参映射表（`TurnRunner.run` 的三个生产调用点）] bare=boot.py,rpc_sessions.py
+2. **`tool_context` 配方被复制了两份**（`boot.py:1368-1378` 与 `rpc_sessions.py:5403-5413`），改一处必改两处 —— 这是 t5 已列、本文复现的高危重复。
+--- L162 [### 1.4 这一步失败会怎样] bare=registry.py
+| 入站 ingress 非法 | `ERROR_INVALID_REQUEST` / `METHOD_NOT_FOUND`（`registry.py:330`/`:341`）→ HTTP 400/404（`src/opensquilla/gateway/app.py:104 _rpc_status_code`） | 无副作用，客户端可重发；幂等键保证重发不重复执行 |
+--- L163 [### 1.4 这一步失败会怎样] bare=app.py
+| scope 不足 | `UNAUTHORIZED`→403（`scopes.py:545` + `app.py:104`） | 不降级、不部分执行 |
+--- L164 [### 1.4 这一步失败会怎样] bare=registry.py
+| 存储忙 / epoch 过期 | `StorageBusyError`→`WRITE_BUSY`（`registry.py:395`）/ `*_CONFLICT`→409 | 队列路径返回可重试错误；渠道侧文案见 `src/opensquilla/gateway/channel_dispatch.py:853-874` |
+--- L165 [### 1.4 这一步失败会怎样] bare=app.py,channel_dispatch.py
+| 队列满 | `QUEUE_FULL`→429（`app.py:104`）；渠道侧先做入队前容量闸（`channel_dispatch.py:745-765`，注释 `:745-747` "accept-then-drop fix"） | 「先接受后丢弃」被显式禁止；渠道收到 "Server busy, please retry" |
+--- L166 [### 1.4 这一步失败会怎样] bare=selector.py
+| provider 不可用 | 非 retryable ⇒ `decide_recovery_action`（`src/opensquilla/provider/failures.py:438`）→ 换链（`selector.py:749`）；已产出可见内容 ⇒ `provider.retry_suppressed reason=user_visible_output_committed`（`src/opensquilla/engine/agent.py:12256-12269`） | **宁可不重试也不重播已输出的内容** |
+--- L167 [### 1.4 这一步失败会怎样] bare=agent.py
+| usage 起账失败 | `UsageAccountingUnavailableError` ⇒ 请求根本不发出（`agent.py:9202-9209`） | 账本完整性优先于可用性；竞态被取消 ⇒ `mark_unknown('cancelled_before_provider_request')` |
+--- L169 [### 1.4 这一步失败会怎样] bare=runtime.py
+| 回合中被 Stop | 宽限 0.25 s（`src/opensquilla/engine/cancellation.py STOP_CANCEL_GRACE_SECONDS`），已落文本照常写库；零输出 ⇒ 保留入站 user prompt（`runtime.py:12660` 日志 `turn_runner.cancelled_prompt_retained`） | 「Stop 之后还吐了一点」是设计而非 bug |
+--- L170 [### 1.4 这一步失败会怎样] bare=rpc.ts,rpc_sessions.py
+| WebUI 掉线 | 客户端 seq 断档 ⇒ 主动关闭重连（`rpc.ts:791-797`）；重连后按 `sessions.messages.hydrate`（`rpc_sessions.py:11391`）补历史 | 回合不受影响（服务端已 durable accept） |
+--- L171 [### 1.4 这一步失败会怎样] bare=app.py
+| 前端资源缺失 | `src/opensquilla/gateway/control_ui.py:274-289` 仅 warn-once（键 `:283`），页面仍能起，`/` 与 `/control/*` 返回空 | **构建期 fail-closed、运行期 fail-open**（t5 §2.8-A），排查时别看 `/health`（恒 `ok:true`，`app.py:791-792`） |
+--- L220 [### 2.2 三条压缩入口] bare=agent.py
+| (a) | **轮内溢出恢复** `src/opensquilla/engine/agent.py:21850 _check_context_overflow` → `:20297 _recover_live_turn_request_overflow`（消息数维度 `:20466`/`:20545`），重试上限 `max_overflow_retries` 默认 2 | provider 直接报 context 过大 | ✓ 经 `persist_compaction_result` | 最后一次失败原因映射成错误码：`agent.py:3097 _context_overflow_er
+--- L221 [### 2.2 三条压缩入口] bare=runtime.py
+| (b) | **t3 升档压缩** `src/opensquilla/engine/runtime.py:10769-11168 _maybe_compact_on_t3_upgrade` | 档位真实升到 c3（`previous_tier ∈ {0,1,2}`）+ 会话不是 `cron:`/`subagent:` + durable 历史×安全边际 > window + 熔断未开 + 配置接受 | ✓（handled 分支） | 四态 `runtime.py:368-371`：`not_applicable`/`handled`/`flush_failed`/`compact_fail
+--- L222 [### 2.2 三条压缩入口] bare=runtime.py
+| (c) | **轮前 preflight** `src/opensquilla/engine/runtime.py:11433-11853 _maybe_preflight_compact` | `threshold = int(history_window_tokens × ratio)`，ratio 默认 `0.85`（`runtime.py:365 _DEFAULT_PREFLIGHT_COMPACT_RATIO`） | ✓ | 若只有"本次请求"超限而历史没超 ⇒ 跳过并记 `non_history_envelope_pressure`（不为了一个巨型请求拆历史） |
+--- L226 [### 2.2 三条压缩入口] bare=manager.py
+- 前置镜像（preimage）比对 `manager.py:3100`；`expected_epoch` + `context_fingerprint` CAS `:2831`；不匹配 ⇒ **不写库**，记 `persist_compaction.invalid_source_boundary_skipped`（`manager.py:3140-3171`）；
+--- L227 [### 2.2 三条压缩入口] bare=manager.py
+- 提交屏障 `_await_compaction_commit_barrier`（定义 `manager.py:171`，调用 `:3048`/`:3317`）：SQLite 重写一旦开始，**必须等到真实结果**，已提交的摘要永远不被上报为 cancelled（`:3020-3046`）；
+--- L229 [### 2.2 三条压缩入口] bare=runtime.py
+- 落地位置：压缩后条目 `src/opensquilla/session/storage.py:853 compacted_transcript_entries`（经 `:14660 rewrite_compacted_session`）+ `:927 session_summaries.covered_through_id` + `:958 session_context_states`；紧急（emergency）压缩**故意不落库**（`runtime.py:776`，写点 `:12549`）。
+--- L230 [### 2.2 三条压缩入口] bare=manager.py
+- 新压缩不再在头部插 system marker（对缓存不友好）：`manager.py:3203-3205`。
+--- L236 [### 2.3 两条缓存机制] bare=runtime.py
+**(1) 静态 breakpoints（省 token）** —— pipeline Step 4 `src/opensquilla/engine/steps/prompt_cache.py:1-28`：mode=off 直接 no-op；system prompt 为 tuple 时**只有 base 段可缓存**（`cache_base_hash = sha256[:16]`）；工具定义参与时 `cache_last_tool`。组装点 `runtime.py:10174-10192`（`cache_breakpoints=[{text: base, cache: 'true'}]`，动
+--- L240 [### 2.3 两条缓存机制] bare=agent.py
+**(2) 观测器（不决策）** —— `src/opensquilla/engine/cache_break_monitor.py:170 CacheBreakMonitor`（阈值 `min_drop_tokens=2000`、`min_drop_ratio=0.05`、`max_sessions=512`；快照 `:75`/记录 `:210` 排除尾部 2 条；`cache_control_hash` 覆盖 breakpoints/thinking 等；判定 `:240` = 有 `changed_fields` **且**两个降幅同时满足；压缩后 `notify_compaction`
+--- L242 [### 2.3 两条缓存机制] bare=boot.py
+**(3) keepalive 主动探测（保活）** —— 引擎只在"本轮追加了 transcript 且无错误"时发候选：`src/opensquilla/engine/prompt_cache_keepalive.py:1-30 PromptCacheKeepaliveCandidate`；真正执行在 gateway：`src/opensquilla/gateway/prompt_cache_keepalive.py:1-260`（`DEFAULT_TTL_SECONDS=300`，夹在 300–86400；`_PROBE_RATIO=0.8` ⇒ 240 s 触发；`IDLE_TIMEO
+--- L248 [### 2.4 这一步失败会怎样] bare=agent.py
+| 记忆 flush 超时（轮内） | 拒绝压缩并把原因映射为 `compaction_refused_flush_timeout`（`agent.py:3097`） | 保护性默认 `flush_compaction_safety_mode='protect'`（`AgentConfig`）：宁可让本轮失败，不丢未沉淀的记忆 |
+--- L250 [### 2.4 这一步失败会怎样] bare=manager.py
+| 压缩与写入之间有并发写 | preimage/CAS 不符 ⇒ `stale_preimage` | 直接放弃本次持久化并记 warn（`manager.py:3140-3171`），下一轮重来 |
+--- L254 [### 2.4 这一步失败会怎样] bare=runtime.py
+| 紧急压缩 | **不落库**（`runtime.py:776`）⇒ 只在当前进程内有效 | 下一轮重新按 preflight 走一次，避免把应急结果固化成"官方历史" |
+--- L301 [### 3.2 关键跳转] bare=websocket.py
+**入站统一形状**：所有适配器都是「传输回调 → `enqueue()` → `asyncio.Queue` → `receive()`」。`src/opensquilla/channels/telegram.py:379` `def enqueue(self, message: IncomingMessage) -> bool`（**返回 bool：队列满就丢**）、`:393-394 receive`。同款：`discord.py:743`/`:749`、`slack.py:220`/`:226`、`feishu.py:1171`/`:1176`（webhook SDK 注册在 `:51
+--- L307 [### 3.2 关键跳转] bare=manager.py
+**重启预算状态机**：`manager.py:457-502 _dispatch_with_retry` 把生命周期写成 `running → exhausted → restarting → running`，超过 `_max_restart_cycles` 变 `dead`（可由 `restart_channel` 救回，`:553-559` 并记 `dispatch.dead_to_running`）；内层重试 `:369-417`，**`CancelledError` 永远向外传播、不触发重试**（`:375-380` 原文 "CRITICAL: CancelledError alw
+--- L310 [### 3.2 关键跳转] bare=channel_dispatch.py
+1. 入站持久去重 `channel_dispatch.py:515-527` —— `claim_inbound` 返回 None 就直接 `channel.ingress_duplicate_skipped` 丢弃（实现 `src/opensquilla/channels/delivery_store.py:135`/`:534`/`:611`/`:690`/`:723`/`:740`）；
+--- L314 [### 3.2 关键跳转] bare=channel_dispatch.py,delivery_store.py
+**准入**（`src/opensquilla/channels/admission.py`）：`decide_channel_admission` 在 `:175`；群聊判定 `:148`、显式交互判定 `:163`、频道管理员校验 `:42`。未配对 ⇒ 走 pairing 分支（`channel_dispatch.py:543-581`），**注意 `complete_inbound(..., scrub_payload=True)` 会把消息正文抹掉**（`:574-580`）—— 未授权内容不留盘。配对码 TTL 7 天 / 上限 25（`delivery_store.py:47-5
+--- L316 [### 3.2 关键跳转] bare=channel_dispatch.py
+**两阶段落库（渠道侧最硬的一段）**（`channel_dispatch.py:3350-3464`）：
+--- L323 [### 3.2 关键跳转] bare=channel_dispatch.py
+**审批在渠道里的样子**（与 §4 对接）：`src/opensquilla/channels/approval_prompt.py` 提供 4 位短码（字母表去掉易混字符：`_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" :35`，`_CODE_LENGTH = 4 :36`）、`bind_short_code :115` / `resolve_short_code :151` / `release_short_code :170`、`render_approval_prompt :331`、`parse_approval_actio
+--- L325 [### 3.2 关键跳转] bare=channel_dispatch.py
+**流式呈现按渠道能力降级**：`src/opensquilla/channels/stream_policy.py:23-29`/`:40-61` 决定 `adapter_stream | typing_final | final_only`；能力真值来自 `capability_profile`（`src/opensquilla/channels/contract.py:301`，标签 `:346`），**不是**遗留的 `ChannelCapabilities`（`:176`）。实际差异：Telegram 无 `send_streaming`（`telegram.py:120`，故 ty
+--- L332 [### 3.3 这一步失败会怎样] bare=manager.py
+| 传输租约被占 | `RuntimeError("channel transport lease is already held for …")`（`manager.py:284`） | 拒绝双实例，避免两个进程同抢一个 bot 的更新 |
+--- L333 [### 3.3 这一步失败会怎样] bare=manager.py
+| 启动 30 s 内没起来 | `asyncio.wait_for(adapter.start(), timeout=startup_timeout)`（`manager.py:296`）超时 | 回滚：unregister + 释放租约（`:303-305`），渠道保持未启动，不污染 dispatch 循环 |
+--- L334 [### 3.3 这一步失败会怎样] bare=channel_dispatch.py
+| 重复投递 | `claim_inbound` 返回 None ⇒ 跳过（`channel_dispatch.py:515-527`） | 持久去重，跨重启有效 |
+--- L336 [### 3.3 这一步失败会怎样] bare=channel_dispatch.py
+| 存储忙 / epoch 过期 / 幂等冲突 | 三种异常各有专属用户文案：`StorageBusyError`「Session storage is busy. Please retry this message.」`channel_dispatch.py:853-863`；`StaleEpochError`「The session changed while accepting this message…」`:864-874`；`TurnIngressConflictError`「…the duplicate was ignored.」`:875-884` | 全部走 `delivery
+--- L340 [### 3.3 这一步失败会怎样] bare=manager.py
+| 渠道连续崩溃 | 退避到 `exhausted`，重开到 `dead`（`manager.py:457-502`） | 运维面：`channel.status` 事件（`operator.read` 作用域广播，`:437-455`） |
+--- L396 [### 4.2 正路逐跳] bare=governance.py
+3. **指纹与"同一意图反复试"**：`action_fingerprint` = `sha256(json{action_kind, argv, cwd, env(PATH only)})[:32]`（`governance.py:60-85`，理由 `:64-76`）；相同指纹再次被拒 ⇒ `REPEATED_SAME_INTENT` + `NARROWER_APPROVAL` + `retryable=False`（`:500-541`），除非模型显式打上 `LOWER_PRIVILEGE|EXPLAIN|NARROWER_APPROVAL` 标签（`:514-516`：标签即"我自己
+--- L398 [### 4.2 正路逐跳] bare=governance.py
+5. **批准 ≠ 放行**：LOCKED 的 `shell.exec` / `shell.background` / `code.exec` 必须 `consume(approval_id)` 换成一次性 `ApprovedHostExecution`；消费失败 ⇒ `POLICY_DENIED`「The approved L3 execution grant could not be consumed; the action was not executed.」`retryable=False`（`governance.py:417-445`）。续体在派发层被校验：`src/opensqu
+--- L410 [### 4.3 旁路 `POST /api/elevated-mode` 的四宗账（逐行核过）] bare=app.py,config.py
+| 1 | **身份来自网线而不是凭据**：门是 `ctx.principal.is_owner`（`:667-668`），而 owner 的判据是 `is_loopback_bind(config.host) and is_loopback_address(peer_ip)`，原文注释「Owner flag follows proximity, not the token —— a shared token used from a LAN peer should not claim ownership.」（`src/opensquilla/gateway/auth.py:186-188`）。
+--- L412 [### 4.3 旁路 `POST /api/elevated-mode` 的四宗账（逐行核过）] bare=app.py
+| 3 | **批量副作用 + 语义倒置**：`mode ∈ ("bypass","full")` ⇒ `resolve_pending_for_session(session_key, approved=True, elevated_mode=mode)`（`app.py:685-690`），底层 SQL `WHERE resolved = 0 AND claim_token IS NULL AND namespace = 'exec'`（`application/approval_queue.py:1075`）一次批准该会话**全部**未领取的 exec 审批；而 `set_elevate
+--- L418 [### 4.3 旁路 `POST /api/elevated-mode` 的四宗账（逐行核过）] bare=governance.py
+- `DenialLedger` 是纯内存（`governance.py:121-235`，`:124-127` 自陈持久化是 TODO）⇒ **重启即清零**，与 sqlite 里的审批队列不同步；网络类动作与 `POLICY_DENIED|REPEATED_SAME_INTENT|RUNTIME_UNCONFIGURED` 不计入暂停阈值（`:614-621`）。
+--- L420 [### 4.3 旁路 `POST /api/elevated-mode` 的四宗账（逐行核过）] bare=app.py
+**修法建议（引 t4，不改口）**：给 `set_run_mode`/`set_elevated_mode` 加审计；把 `bypass` 映射到 `full` 或从枚举里删掉（`app.py:674`）；批量批准改为逐条显式；长期看删掉这个端点，让 `RunContext` 成为唯一的 run-mode 入口。
+--- L461 [### 5.2 关键实现] bare=timer.py,engine.py,boot.py
+**装配与隔离**：facade `src/opensquilla/scheduler/engine.py:51 SchedulerEngine`（docstring 明确拆成 Ops/Timer/SessionReaper；`register_handler` `:100` → `timer.py:64`，装饰器 `:104`，`run_job_now` `:211`）。构造默认 `max_jitter=30.0`（`engine.py:76`）、`session_retention=86400`（`:85`）、`max_concurrent_runs=3`、`max_catchup_job
+--- L465 [### 5.2 关键实现] bare=timer.py
+**令牌式归属（本流程的设计核心）**：一次作业执行由 `reserve_due_job(...)` 返回的 token 表示所有权；`apply_reserved_result` **要求令牌仍然有效**（`timer.py:273-276`），`_run_single` 被取消时**先** `release_reservation` 再重抛（`:277-281`，注释 `:278-279`：被暂停/删除的作业不得继续持有已持久化的预约）。⇒ 崩溃/暂停/删除都通过"令牌失效"被发现，而不是靠进程内锁 —— 这是单写者语义能跨进程成立的原因。
+--- L471 [### 5.2 关键实现] bare=timer.py
+**循环与追赶**：`timer.py:29 MIN_REFIRE_GAP_SECONDS=2.0`、`:39 MAX_TIMER_DELAY=60.0`、`:40 CATCHUP_STAGGER_SECONDS=10.0`。`_loop:287-315`：`next_due_at()` → delay 夹在 0.1–60 s → `wait_for(nudge)` → `_tick()` → `reaper.maybe_reap()`，**任何异常只记 `scheduler_loop_error` 再睡 5 s ⇒ 循环永不死**。`_tick:179-244`：过期过滤 → 槽位不足就记 
+--- L473 [### 5.2 关键实现] bare=boot.py
+**处理器注册表**（定制点，附录 A）：`boot.py:5036-5040` 注册五个 key `agent_run | static_message | system_event | memory_dream | auto_propose`（成功日志 `gateway.cron_handler_registered` `:5041-5045`）；工厂在 `boot.py:4991-5030`，其中 `make_agent_run_handler(delivery_chain, turn_runner_ref, session_manager_ref, task_runtime_ref, 
+--- L475 [### 5.2 关键实现] bare=handlers.py
+**agent_run 执行体**（`handlers.py:225-439`）：
+--- L487 [### 5.2 关键实现] bare=boot.py
+**调度器自己拥有的两条系统作业**：memory dream `boot.py:429 _register_dream_crons`（作业名 `memory_dream:<agent_id>`、`session_target=ISOLATED`、kill switch `OPENSQUILLA_MEMORY_DREAM_DISABLED=1` `:453`、暂停原因三态 `kill_switch|disabled|auto_schedule_disabled` → `_pause_dream_crons :529`、cron 优先否则 interval_h `:469`、差异修补 + 恢复 
+--- L493 [### 5.3 这一步失败会怎样] bare=timer.py
+| 无 handler 的 key | `finalize_reserved_missing_handler(...)` + 记一条失败执行（`timer.py:252-271`） | 预约令牌被释放，作业不卡死 |
+--- L494 [### 5.3 这一步失败会怎样] bare=handlers.py
+| `agent_run` 无任何 runner ref | warn `agent_run_handler.no_turn_runner` + `RuntimeError("turn_runner not available")`（`handlers.py:228-232`） | 归为瞬态 ⇒ 退避重试，不静默成功 |
+--- L495 [### 5.3 这一步失败会怎样] bare=handlers.py,persistence.py
+| 回合超时 | `task_runtime.wait(timeout=job.timeout_seconds)` 到点 ⇒ 取消 + `Cron job '<name>' timed out after Ns`（`handlers.py:320-331`） | 默认 600 s（`persistence.py:71-100` 列默认值） |
+--- L496 [### 5.3 这一步失败会怎样] bare=handlers.py
+| 交付失败 | `best_effort=False` ⇒ 抛异常（`handlers.py:433-437`）；`_required_delivery_error` 负责判定 | 作业标失败并进退避；可配 `failure_destination` 带外报警 |
+--- L497 [### 5.3 这一步失败会怎样] bare=jobs.py
+| 权限/配置类错误 | 立刻 DISABLED、`next_run_at=None`（`jobs.py:326-330`） | 不烧重试次数，交给人 |
+--- L498 [### 5.3 这一步失败会怎样] bare=jobs.py
+| 连续瞬态失败 5 次 | FAILED + `job_failed_permanently`（`jobs.py:284+`） | 有 `consecutive_errors` 列可查 |
+--- L500 [### 5.3 这一步失败会怎样] bare=timer.py
+| 进程长时间宕机后重启 | `startup_catchup` 只补跑前 `max_catchup` 个，其余快进 | 反雪崩（设计意图见 `timer.py:72-177`） |
+--- L501 [### 5.3 这一步失败会怎样] bare=timer.py
+| 定时器循环内异常 | `scheduler_loop_error` + 睡 5 s 继续（`timer.py:313-315`） | 循环永生；但**没有外部健康信号**，只能靠日志 |
+--- L502 [### 5.3 这一步失败会怎样] bare=boot.py
+| 调度器初始化失败 | 仅 warn（`boot.py:3632-3633`），gateway 继续服务 | **风险**：cron 静默停摆，UI 无红牌（建议接 `doctor.status` 的 collector，见附录 A） |
+--- L551 [### 6.2 发现与刷新（读侧一致性）] bare=loader.py
+- **六层目录**，低→高 `EXTRA, BUNDLED, MANAGED, PERSONAL, PROJECT, WORKSPACE`（`src/opensquilla/skills/loader.py:350 _LAYER_ORDER`；枚举 `src/opensquilla/skills/types.py:11`；路径解析 `src/opensquilla/skills/paths.py:51`（bundled）/`:20`/`:44`（managed，**目录不存在也返回**，长跑网关能看到后装技能）/`:109`（`~/.agents/skills`）/`:113`（项目 `.a
+--- L552 [### 6.2 发现与刷新（读侧一致性）] bare=loader.py
+- **两套摘要，分工明确**（本模块最值得借鉴的一点）：`tree_state`（`src/opensquilla/skills/tree.py:24`，只 stat）用于**决定要不要重扫**；`tree_digest`（`tree.py:52`，读全树）用于**给模型一份可引用的不变量**（`skill_view` 带它去做 `_pinned_resource_tree_matches` 校验，`src/opensquilla/tools/builtin/skill_tools.py:122`）。lockfile 自身的 `mtime_ns` 被钉成 0、身份改用 `sha256(loc
+--- L553 [### 6.2 发现与刷新（读侧一致性）] bare=loader.py
+- **原子性**：计算 `tree_digest` 期间树若被改动 ⇒ `_TreeChangedDuringHashError`（`src/opensquilla/skills/file_hash.py:31`）**故意上抛**（`loader.py:1615`），整次刷新原子失败：冷启动重试、热进程保留 last-known-good。刷新主循环 `loader.py:977 _refresh_impl` 最多重扫 2 次求 manifest 稳定，两次都变则 `OSError("skill sources changed during both catalog scans")`（`:1
+--- L554 [### 6.2 发现与刷新（读侧一致性）] bare=loader.py
+- **读侧是代次快照不是活对象**：`loader.py:447 snapshot()`、`:452 snapshot_for_turn(reason="turn")`、`PinnedSkillLoader :129`。因此**同一回合内技能集合是一致的**，中途装技能不会撕裂本轮。
+--- L555 [### 6.2 发现与刷新（读侧一致性）] bare=loader.py
+- **写侧两个语义不同的守卫**：`mutation_guard()`（`loader.py:600`，**故意不持 refresh lock**，读者继续拿 last-known-good）与 `catalog_publication_barrier()`（`:620`，事务级）；崩溃恢复另有 `freeze_catalog_for_recovery :493` / `clear_catalog_recovery_freeze :528` / `restore_snapshot :539`，且 **managed 层可被单独隔离**，其余五层照常刷新（`:399-406`）。
+--- L569 [### 6.4 注入与 meta 触发] bare=config.py
+- 三闸筛选（`src/opensquilla/engine/steps/skills_filter.py`，Step 3）：确定性闸 `:110 _deterministic_gate`（丢弃 `disable_model_invocation` / 不合格 / `requires_tools` 未命中 / `fallback_for_toolsets` 任一可用 —— **真工具在场时兜底技能隐身**）；pin `:191`（`always` + meta 命中的计划名提升，两处同逻辑 `:199-208`/`:241-250`）；检索开关四枚 `:219-230`（`skills.fil
+--- L577 [### 6.5 编排执行] bare=orchestrator.py
+- 入口 `src/opensquilla/skills/meta/orchestrator.py:1035 run(match)` 只是把 `:1049 iter_events(...)` 抽干取最后一个 `MetaResult`；`iter_events` 是 `src/opensquilla/skills/meta/scheduler.py:470 run_dag(...)` 的薄包装，负责 run 记录（`begin_run_sync`、`_step_persistence_hooks`、`on_step_begin/finish/failover`，`:824`/`:900`/`:1
+--- L578 [### 6.5 编排执行] bare=orchestrator.py
+- **preflight 闸门**：仅当 `plan.request_template` 非空才进（`scheduler.py:596`）；缺项 `:601`、假设 `:605`、`preflight_required` 强制开关 `:609`（`False` 强关 `True` 强开，`:219-228`）；条件成立 ⇒ `MetaResult(ok=False, paused=True, paused_payload=MetaPreflightRequired(...))`（`:629-644`，payload 结构 `src/opensquilla/skills/meta/types.
+--- L590 [### 6.6 这一步失败会怎样] bare=loader.py
+| verifier 拒绝新快照 | `kept_previous=True`，旧目录继续服务（`loader.py:977` 第 6 步） | 坏技能包不会热替换掉好目录 |
+--- L591 [### 6.6 这一步失败会怎样] bare=loader.py
+| managed 层状态可疑 | `freeze_catalog_for_recovery` 只隔离该层（`loader.py:399-406`） | 其余五层照常刷新 |
+--- L598 [### 6.6 这一步失败会怎样] bare=boot.py
+| meta 运行记录半提交 | 启动时 `meta_run_writer.mark_orphans_failed(age_ms=…)` 扫（默认 3600 s，`gateway/config.py:2049`，调用 `boot.py:3812-3813`） | "unknown" 被显式判死而不是当成功 |
+--- L609 [## §7 流程 7 · 产物创建 → 版本 → 回滚 → 分发] bare=repository.py,service.py
+| `src/opensquilla/artifact_session/`（10 文件 / 11,235 行） | **文档版本账本**（revision / change-set / lease / audit） | `schema.py` 14 表、`repository.py:613`、`service.py:131` |
+--- L611 [## §7 流程 7 · 产物创建 → 版本 → 回滚 → 分发] bare=manager.py
+| `src/opensquilla/runtime_packs/` + `src/opensquilla/skills/toolchains/manager.py` | 宿主运行时 / 技能自带二进制（**同构但不同状态根**） | `runtime_packs/catalog.py:20 ("python","node","gitBash")`、`manager.py:1619 start_install`；`toolchains/manager.py:133 toolchains_root`、`:1611 _quarantine_package`、`:1950 rollback_comp
+--- L653 [### 7.2 版本账本的数据不变式] bare=repository.py,lifecycle.py
+**账本不开自己的库**：`repository.py:81 class _SessionStorageBinding(Protocol)` 要求宿主给出 `_write_transaction` / `read_transaction` / `connection_generation()`，`repository.py:644 from_session_storage` 绑定，初始化状态存 `WeakKeyDictionary`（`:108`）⇒ **产物提交与会话消息、回合回执在同一个 SQLite 写事务里**（会话 purge 亦共享：`lifecycle.py:38 purge_s
+--- L661 [### 7.3 候选环与幂等尝试] bare=service.py,repository.py
+- 服务/仓储两半：`service.py:698 commit_revision`、`:1070 commit_draft_change_set_atomically`、`:1134 commit_change_set_atomically`、`:1282 reconcile_mutation_attempt`、`:934 reject_change_set`、`:949 reject_draft_change_set_and_cleanup`、`:977 reject_candidate_draft_and_fail_attempt_for_recovery`（docstring `:98
+--- L665 [### 7.4 回滚是"追加"不是"删除"] bare=repository.py,errors.py
+`repository.py:2451 restore_revision`（把旧内容作为**新 head**）与 `repository.py:2479 revert_revision`（保留历史）都只追加；`generation` 单调、`UNIQUE(document_id, generation)` 让任何"回退到第 N 版"变成"生成第 M 版，内容等于第 N 版"。写冲突由 **fencing token** 挡：`artifact_writer_leases` + `_validate_writer_lease`（`repository.py:2244`），僵尸写入者不可能盖掉新 
+--- L677 [### 7.6 预览租约（跨 Python 与 Electron）] bare=main.ts
+Python 侧 `src/opensquilla/gateway/artifact_preview.py`（`:42`/`:43`/`:44`/`:45` 常量、`:119`、`:684`、`:1031`、`:1207`、`:1215`）；Electron 侧 `desktop/electron/src/artifact-preview-lease-broker.ts:99-105` + IPC 注册 `main.ts:11135-11151`；桥协议 `desktop/electron/src/desktop-artifact-bridge-contract.ts:8-19`/`:21-3
+--- L695 [### 7.10 这一步失败会怎样] bare=html_anchors.py
+| anchor 已过期（文档被改） | `HtmlAnchorChangedError`（`html_anchors.py:197`） | 拒绝改动并要求重新 inspect；**不"就近改一个"** |
+--- L696 [### 7.10 这一步失败会怎样] bare=errors.py
+| writer lease 被抢 | `WriterLeaseConflictError` / `WriterLeaseExpiredError`（`errors.py:22`/`:26`） | fencing token 使僵尸写入者不可能覆盖新 head |
+--- L697 [### 7.10 这一步失败会怎样] bare=mutation_attempts.py
+| 同一 `tool_use_id` 重放且载荷不同 | `is_replay_conflict` / `replay_conflict_attempt`（`mutation_attempts.py:1242`/`:1247`） | 明确报冲突，不静默二次应用 |
+--- L699 [### 7.10 这一步失败会怎样] bare=artifact_editing.py,document_browser.py
+| 预览句柄失效 | `retire_preview` / `_invalidate_candidate_verification`（`artifact_editing.py:716-718`；`document_browser.py:348`） | `nextAction` 把模型导回 `document_browser_inspect`，而不是让它盲改 |
+--- L701 [### 7.10 这一步失败会怎样] bare=channel_dispatch.py
+| 渠道交付失败 | 记 attempted ⇒ 回退 fallback 文本行（`channel_dispatch.py:2494-2522`、`:2614`） | **不会重复发**（delivered/attempted 双键集），也不会静默丢 |
+--- L746 [### 8.2 路由链的关键设计（逐跳）] bare=artifacts.py
+3. **V4 推理核**（带权重时的真实路径）：`features_390` = hc 51 + tfidf/SVD 102 + ctx 10 + hist 16 + bge-PCA 192 + asst_hc 12 + cont 2 + reasoning 5（入口 `.../runtime_src/src/router/inference/features.py:45-52`，维度不符直接 `feature dim mismatch: expected 390`）；主头 LightGBM（`artifacts.py:113`）、辅头 MLP-on-BGE（`:141-145`），按类 α
+--- L748 [### 8.2 路由链的关键设计（逐跳）] bare=config.py
+5. **策略引擎七段**（`src/opensquilla/engine/routing/policy.py:981 run`）：`confidence_gate`（阈值 0.5，`config.py:1274`）→ `complaint_upgrade`（`:1281-1283`）→ `anti_downgrade`（KV cache 保护，`:1279-1280`，窗口 600 s）→ `capability_gate` → `bind` → `floor/artifact` → **`budget_gate` 永远最后**（`:653-723`）。理由写在 t3 §5：省下的钱只可能来
+--- L749 [### 8.2 路由链的关键设计（逐跳）] bare=config.py
+6. **容量复核在策略之后**：`_capacity_safe_tier :1156` + provider 错配否决 `:1650`（默认只警告仍跑，`tier_provider_mismatch="route"`，`config.py:1271`，改 `"veto"` 才重绑）。
+--- L766 [### 8.3 成本结算链（路由的门禁）] bare=config.py,runtime.py
+`estimated_output_savings_pct = 0.03`（`config.py:1304`）只用于**聚合展示**（P0 时把 output 复原成基线 `/(1-0.03)`，runtime.py:836-858），融合回合记 0（`:877-882`）；路由阶段报告的 `savings_pct` 只是 input 单价比（`:779-800`）。⇒ **别把这些数字当财务账**，真正的财务账在 usage ledger。
+--- L772 [### 8.4 降级矩阵（两级）] bare=runtime.py
+**B. 每回合**：分类异常/超时 ⇒ fail-open；未知 tier ⇒ `default_tier` + one-hot 峰值 0.85（`controller.py:14-24`），且 `v4_unavailable/default` 来源的 P0 被强制回 P1（`:2309-2314`）；**大上下文 fail-CLOSED**（`_block_large_context_route :1134-1153`，`routing_applied=False`，t3 特别指出这条是唯一故意穿透 fail-open 的）；附件解析后二次容量检查只升不降（`finalize_squill
+--- L774 [### 8.4 降级矩阵（两级）] bare=runtime.py,schema.py,store.py,boot.py
+**离线自学习**（可选闭环，默认关）：`runtime.py:10628-10663 build_train_sample` ⇒ `squilla_router/self_learning/capture.py:21-29`（要求 `_train_features` 存在且来源 ∉ `{image_route, hold, manual_hold}`）；特征向量在 `steps/squilla_router.py:2275-2280` 被**弹出**，绝不进决策日志与历史；JSONL float16-base64 约 0.78 KB/样本（`schema.py:24-42`）写到 `<hom
+--- L782 [### 8.5 这一步失败会怎样] bare=config.py
+| 分类超时（预算 5 s，`config.py:1278`） | fail-open 到 `default_tier` | **但**大上下文分支 fail-closed |
+--- L784 [### 8.5 这一步失败会怎样] bare=config.py
+| provider 与档位不匹配 | 默认仍跑 + 元数据 `router_tier_provider_mismatch` | 可切 `"veto"` 重绑（`config.py:1271`） |
+--- L787 [### 8.5 这一步失败会怎样] bare=runtime.py
+| fallback 换模型后 | `runtime.py:2340-2383` 回写 executed_provider/model + `router_fallback_hops`，并把节省展示清零 | 防止"用贵模型跑出结果、按便宜模型记账" |
+--- L824 [### A.1 八个注册面（新增能力时真正要动的地方）] bare=squilla_router.py,prompt_cache.py
+| 2 | pipeline step 注册表 | `src/opensquilla/engine/runtime.py:9346-9375`（列表字面量 + `insert(-4, …)` `:9373`）→ `src/opensquilla/engine/pipeline.py:64 run_pipeline` | 写一个 `async def step(ctx)` + 加进列表 | ⚠ 位置耦合：`insert(-4)` 假设尾部固定 4 个 step；`resolve_model.py:1`/`squilla_router.py:1`/`prompt_cache.py:1` 的文件头注
+--- L825 [### A.1 八个注册面（新增能力时真正要动的地方）] bare=protocol.py,failures.py
+| 3 | provider registry | `src/opensquilla/provider/registry.py:68-112 ProviderSpec`（frozen dataclass）、`_spec(...)` 行 `:184-651`（约 44 家）、工厂 `:268-363`、运行时协议 `protocol.py:344 LLMProvider`（refs 59 / fanin 14）、插件位 `protocol.py:386-435 ProviderPlugin` | 协议已存在 ⇒ **一行 `_spec(...)`**；新协议 ⇒ 工厂 + backend 字面量
+--- L827 [### A.1 八个注册面（新增能力时真正要动的地方）] bare=timer.py,boot.py,handlers.py
+| 5 | scheduler handler 表 | `src/opensquilla/scheduler/engine.py:100 register_handler` / `:104 @handler(key)` 装饰器 → `timer.py:64`；现网 5 个 key 在 `boot.py:5036-5040` | 一个 `async def h(job) -> HandlerResult` + 注册一行 | 交付失败必须 `raise`（`handlers.py:433-437`）才会进退避；只返回 `HandlerResult(success=True)` 会被判成功 |
+--- L828 [### A.1 八个注册面（新增能力时真正要动的地方）] bare=registry.py
+| 6 | channel 适配器 | `src/opensquilla/channels/registry.py:163-242 _discover_builtin`、`:139-153 discover_plugins`（entry-point group `opensquilla.channels`）、`:118-136 discover_all`（lru_cache）、`:22-33 _COMMON_ENTRY_FIELDS` / `:34 _INTERNAL` / `:39 _HIDDEN` / `:40-49 _MARKDOWN_RENDER_HINTS`；契约 `channels
+--- L829 [### A.1 八个注册面（新增能力时真正要动的地方）] bare=boot.py,migrator.py
+| 7 | migration 追加位 | `migrations/VNNN__*.py`（当前 V001–V040，**顺序由 `__depends__` 决定，不是文件名**）+ `src/opensquilla/persistence/migrator.py`；调用点 `boot.py:3056-3083` | 一个带 `__depends__` 的模块 | ⚠ 迁移器有 9 条防御（`analysis/60-platform-ops.md` §1.8）；**降版本直接拒绝启动**（`migrator.py:79-87 SchemaAheadError` + `:541-578`）⇒ 灰
+--- L836 [### A.2 四个巨石到底有没有 seam（Q6 逐个回答）] bare=agent_bootstrap_stage.py,stream_consumer_stage.py,turn_finalizer_stage.py,agent.py
+| `src/opensquilla/engine/agent.py`（25,051） | **外围可插入 / 内部需先切分** | 外围已被切成 8 个 stage，`engine/turn_runner` 共 **32 个 Port/Protocol 且没有一个 refs≤2**（例：`agent_bootstrap_stage.py:528 AgentConfigBuilderPort`、`:599 AgentFactoryPort`、`stream_consumer_stage.py:141 AgentRunPort`、`:162 CompactionPersistPort`、`tur
+--- L838 [### A.2 四个巨石到底有没有 seam（Q6 逐个回答）] bare=boot.py
+| `src/opensquilla/gateway/rpc_sessions.py`（12,564） | **加方法容易 / 改现存方法要先切** | 注册面（A.1 第 8 行）让新增方法零风险；但该文件塞了 39 个方法，且**同一方法两种执行语义**（prepared/direct `:6381` vs queued `:6773`，t5 R2），`tool_context` 配方还是 `boot.py:1368-1378` 的第二副本 `:5403-5413` ⇒ 改一处必改两处 |
+--- L839 [### A.2 四个巨石到底有没有 seam（Q6 逐个回答）] bare=main.ts
+| `desktop/electron/src/main.ts`（13,869） | **已有"外抽 module"的成熟套路，照做即可** | 已被抽出去的独立 module：`gateway-lifecycle.ts:34-75`（就绪探针）、`artifact-preview-lease-broker.ts:99-105`（预览租约）、`desktop-artifact-bridge-contract.ts:8-85`（能力契约，**当前全 false**）、`update-channel.ts` / `update-verification.ts:21-159`；但 spawn（`ma
+--- L843 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=runtime.py
+- ✅ **可插入（已接线）**：`session_lock_provider`（`runtime.py:4546`）、8 个 pipeline step、`ProviderSpec` 行、`@tool` + `PolicyCheck`、scheduler handler、channel 适配器（`Channel(Protocol)`）、RPC 注册 + scope 表、`UsageEventSink`（`engine/usage_accounting.py:183` refs 9/fanin 4 —— 不传就没有账本行，见 §2/§8）、`TraceSink`（`observability/
+--- L844 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=stream_consumer_stage.py,boot.py
+- ⚠️ **已布好但空跑（接线成本最低的一类）**：`CompactionHook` 扇出在 `stream_consumer_stage.py:1645/:1656` 与 `compaction_and_history_stage.py:455/:464`，`boot.py:4048` 传的是 `getattr(svc, "compaction_hooks", None)`，而 `ServiceContainer`（`boot.py:661-720`）**没有这个字段** ⇒ 恒为 `()`。要插压缩前后钩子，加一个容器字段即可，不必改引擎。
+--- L846 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=runtime.py,boot.py
+  1. `TurnHook.before_turn / after_turn / on_error` —— 定义在 `engine/hooks/types.py:87/:90/:93`、`engine/hooks/defaults.py:37-46, 86-95, 129-138, 155-164` 有 4 个实现，但全仓 grep `\.before_turn\(|\.after_turn\(|\.on_error\(` **0 个调用点**；唯一活的扇出是 `runtime.py:7054-7056 hook.on_event(...)`。源码自己承认：`engine/turn_runn
+--- L847 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=boot.py
+  2. `ToolHook.before_tool / after_tool` —— 扇出代码**存在**（`tools/dispatch.py:2969-2979`、`:3129-3139`，辅助函数 `:489/:498/:503`），但 4 个生产调用点 `boot.py:280/:2542/:4801` 与 `engine/runtime.py:8019` **都不传 `tool_hooks`**，且 `:2758-2759` 明说默认空是为「bit-for-bit equivalent to the legacy path」⇒ 生产 0 接线。唯一的"意图声明"是 `engine/
+--- L848 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=channel_dispatch.py
+  3. `gateway/session_services.py:14/:19/:25` 三个 Protocol refs=0；`channels/transports.py:34/:51/:60` 三个 refs≤1；`channels/_reactions.py:15 StatusReactor` refs=0（但 `channel_dispatch.py:736` 确实在用 reactor —— 用的是实例属性而非该 Protocol 名，属"名义死、实现活"）；`provider/protocol.py:67 ProviderConnectionConfigProvider` ref
+--- L849 [### A.3 可插入 vs 死协议面（**别推荐错的**）] bare=rpc_approvals.py,pyproject.toml
+  4. 配置层面的死面：`ApprovalSettings.allow_patterns`（对 shell 无牙，`tools/builtin/shell.py:1787-1807` 只处理 `deny`）、`ApprovalSettings.mode` 的 auto 分支只在 RPC 入口生效（`application/approval_rpc.py:110-113`）、`/api/elevated-mode` 的 `bypass` 语义倒置（§4.3）、`exec.approval.resolve` 的 `rememberIntent` 已被显式拒绝（`rpc_approvals.py:
+--- L877 [### B.2 隐式耦合（没有 import 关系但必须同步改）] bare=protocol.py,rpc.ts,websocket.py
+5. **协议版本协商把 v4 变成死码**：`protocol.py:26 PROTOCOL_VERSION=4` vs `rpc.ts:467-468` 与 `cli/gateway_client.py` 都锁 3 ⇒ 所有 v4 分支（含 `sandbox_schema_version=2`，`websocket.py:1352`）**从未被执行过**。改 v4 代码 = 改没有测试覆盖的分支。
+--- L882 [### B.2 隐式耦合（没有 import 关系但必须同步改）] bare=pyproject.toml,hatch_build.py,control_ui.py
+10. **前端产物是包内目录**：`opensquilla-webui/vite.config.ts:56-57` 直接把 `dist` 写进 `src/opensquilla/gateway/static/dist`，`pyproject.toml:112` 把它当 artifact、`:110-111` 注释解释"让已验证的生成产物**不进 Git** 也能进 wheel"，`hatch_build.py:17-62` 构建期 fail-closed，但 `control_ui.py:283` 运行期只 warn-once —— 同一条不变式在两个阶段强度不同。
+--- L914 [## 附录 D · 口径冲突表] bare=manager.py
+| D5 | 渠道会话键构建位置 | `analysis/40-gateway-and-surfaces.md` §3.3（`manager.py:761`） | `src/opensquilla/channels/manager.py:850` | 行号 | **以 `:850` 为定义处**；`:761` 是 `resolve_delivery_target`，t5 引的是邻近函数（近似引用）。**置信度高** |
+--- L920 [## 附录 D · 口径冲突表] bare=manager.py
+| D11 | `runtime_packs` 来源模块是否存在 | `src/opensquilla/runtime_packs/catalog.py:4` docstring 引用 `sources.py` | 文件系统：`src/opensquilla/runtime_packs/` 只有 5 个 .py，**无 `sources.py`** | docstring 指向不存在的模块 | **以文件系统为准**：文档字符串过期（`manager.py:59` 才描述双源 OSS+GitHub）。**置信度高** |
+--- L921 [## 附录 D · 口径冲突表] bare=main.ts
+| D12 | 服务单元模板端口 | `service-units/{systemd,launchd}/*` 用 **18790** | `Dockerfile` / `compose.yaml` / `gateway_cmd.py:175` 默认 **18791**（`main.ts:7987 GATEWAY_PORT_FIRST=18791`） | 同一产品两个默认端口 | **实现口径是 18791**；模板里的 18790 是过期值，已在 `src/opensquilla/migration/opensquilla_home.py:189-190` 被感知（迁移时按端口写配置）。定制时
+--- L925 [## 附录 D · 口径冲突表] bare=registry.py
+| D16 | 渠道能力真值来源 | `src/opensquilla/channels/contract.py:176 ChannelCapabilities`（旧 dataclass，仍在导出） | `contract.py:301 capability_profile`（真值）+ `registry.py:165 CHANNEL_REGISTRATION`（**全仓 0 使用**，t5 Q4） | 三份"能力声明"哪份生效 | **只有 `capability_profile` 影响运行时行为**；旧 dataclass 是导出兼容，`CHANNEL_REGISTRATION` 是死约定

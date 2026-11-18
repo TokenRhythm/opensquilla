@@ -1,0 +1,135 @@
+## src\opensquilla\recovery
+  atomic.py	1: from __future__ import annotations
+  cleanup.py	1: from __future__ import annotations
+  config_patch.py	1: from __future__ import annotations
+  config_recovery.py	1: Offline recovery of a corrupt profile ``config.toml``.
+  consolidate.py	1: from __future__ import annotations
+  engine.py	1: from __future__ import annotations
+  errors.py	1: from __future__ import annotations
+  locking.py	1: from __future__ import annotations
+  models.py	1: Data-only recovery protocol models.
+  restore.py	1: from __future__ import annotations
+  session_merge.py	1: Offline, session-granular consolidation for ``sessions.db``.
+  settings_transaction.py	1: Crash-recoverable Desktop credential/config pair updates.
+  transaction.py	1: from __future__ import annotations
+  __init__.py	1: Public RC4 Desktop recovery contracts.
+## src\opensquilla\migration
+  env_file.py	1: from __future__ import annotations
+  hermes.py	1: from __future__ import annotations
+  legacy_detect.py	1: Read-only discovery of importable OpenSquilla profile homes.
+  openclaw.py	1: OpenClaw to OpenSquilla migration.
+  opensquilla_home.py	1: OpenSquilla self-migration: import a legacy OpenSquilla home into this install.
+  orchestrator.py	1: from __future__ import annotations
+  source_snapshot_windows.py	1: Handle-pinned, no-follow source snapshots for Windows profile imports.
+  __init__.py	
+## src\opensquilla\onboarding
+  audio_specs.py	1: from __future__ import annotations
+  channel_certification.py	1: Environment-only live certification for channel adapters.
+  channel_specs.py	1: from __future__ import annotations
+  config_store.py	1: Config persistence: load/validate/atomic sparse write with backup + 0600 mode.
+  endpoint_identity.py	1: from opensquilla.endpoint_identity import base_url_allows_credential_reuse
+  errors.py	1: from __future__ import annotations
+  flow.py	1: from __future__ import annotations
+  image_generation_model_discovery.py	1: Picker-safe image-generation model discovery for onboarding clients.
+  image_generation_specs.py	1: from __future__ import annotations
+  image_generation_state.py	1: Image-generation ownership, binding, and recommendation contracts.
+  legacy_data.py	1: from __future__ import annotations
+  memory_embedding_specs.py	1: from __future__ import annotations
+  mutations.py	1: from __future__ import annotations
+  next_steps.py	1: from __future__ import annotations
+  probe.py	1: Live credential/model probe + model discovery for LLM providers.
+  probe_history.py	1: Durable per-provider record of the last saved-deployment probe.
+  provider_specs.py	1: from __future__ import annotations
+  redaction.py	1: from __future__ import annotations
+  router_specs.py	1: from __future__ import annotations
+  search_specs.py	1: from __future__ import annotations
+  section_status.py	1: Declarative per-section verifiers for onboarding readiness.
+  setup_engine.py	1: from __future__ import annotations
+  setup_paths.py	1: from __future__ import annotations
+  status.py	1: Derive a structured OnboardingStatus from a GatewayConfig.
+  __init__.py	1: from opensquilla.onboarding.audio_specs import (
+## src\opensquilla\artifact_session
+  errors.py	1: from __future__ import annotations
+  html_anchors.py	1: Pure HTML anchor profiling, deterministic remapping, and candidate validation.
+  lifecycle.py	1: Session-bound ArtifactSession lifecycle cleanup.
+  models.py	1: from __future__ import annotations
+  mutation_attempts.py	1: from __future__ import annotations
+  mutation_outcomes.py	1: from __future__ import annotations
+  repository.py	1: from __future__ import annotations
+  schema.py	1: from __future__ import annotations
+  service.py	1: from __future__ import annotations
+  __init__.py	1: from .errors import (
+## src\opensquilla\session
+  compaction.py	1: from __future__ import annotations
+  compaction_deployment.py	1: from __future__ import annotations
+  compaction_lifecycle.py	1: from __future__ import annotations
+  compaction_state.py	1: Structured compaction state helpers.
+  context_state_selection.py	1: from __future__ import annotations
+  context_view.py	1: from __future__ import annotations
+  cost_rollup.py	1: from __future__ import annotations
+  goals.py	1: Pure domain contracts for durable session Goals.
+  keys.py	1: from __future__ import annotations
+  manager.py	1: from __future__ import annotations
+  material_cleanup.py	1: Filesystem cleanup for session-owned material on session delete.
+  models.py	1: from __future__ import annotations
+  naming.py	1: Session auto-naming — generate a short title from the first user message.
+  openai_responses_state.py	1: from __future__ import annotations
+  plans.py	1: from __future__ import annotations
+  storage.py	1: from __future__ import annotations
+  terminal_reply.py	1: from __future__ import annotations
+  tokenizer.py	1: Compatibility exports for bounded token estimation.
+  turn_context.py	1: Per-turn transcript identity propagated through asynchronous turn execution.
+  usage_ledger.py	1: Typed records and exact money helpers for the durable usage ledger.
+  __init__.py	1: from opensquilla.session.compaction import (
+## src\opensquilla\scheduler
+  auto_propose_handler.py	1: Scheduler handler bridge: drive ``auto_propose`` for one agent.
+  delivery.py	1: from __future__ import annotations
+  dream_handler.py	1: Scheduler handler bridge: run Dream for a given agent.
+  engine.py	1: from __future__ import annotations
+  handlers.py	1: from __future__ import annotations
+  heartbeat.py	1: Heartbeat runner — event coalescing, priority bands, active-hours mask.
+  heartbeat_loop.py	1: from __future__ import annotations
+  heartbeat_service.py	1: from __future__ import annotations
+  jobs.py	1: from __future__ import annotations
+  ops.py	1: from __future__ import annotations
+  parser.py	1: from __future__ import annotations
+  payloads.py	1: Scheduler payload types + cron contract normalization helpers.
+  persistence.py	1: from __future__ import annotations
+  prompt_safety.py	1: from __future__ import annotations
+  reaper.py	1: from __future__ import annotations
+  routing.py	1: from __future__ import annotations
+  schedule_normalizer.py	1: from __future__ import annotations
+  stagger.py	1: from __future__ import annotations
+  timer.py	1: from __future__ import annotations
+  types.py	1: from __future__ import annotations
+  __init__.py	1: from .engine import SchedulerEngine
+## src\opensquilla\observability
+  bundle.py	1: Diagnostics support bundle: one redacted zip a user can attach to a bug report.
+  cli_logging.py	1: Process-wide structlog default for CLI entry points.
+  decision_log.py	1: Per-turn structured decision log.
+  decision_log_aggregate.py	1: Decision-log aggregation primitives.
+  install_telemetry.py	1: Anonymous installation telemetry.
+  network_policy.py	1: from __future__ import annotations
+  prompt_report.py	1: from __future__ import annotations
+  redact.py	1: Text scrubbing for user-shareable diagnostic artifacts.
+  replay.py	1: Read-only replay API for decision-log entries.
+  safety_log.py	1: Independent safety-event log stream.
+  trace.py	1: from __future__ import annotations
+  turn_call_log.py	1: Opt-in raw per-turn call audit log.
+  update_check.py	1: Passive update-availability check.
+  usage_telemetry.py	1: Daily aggregation of conversation and token counters.
+  __init__.py	1: Observability baseline: decision log + safety event log + replay.
+## src\opensquilla\search
+  canonical.py	1: from __future__ import annotations
+  normalize.py	1: from __future__ import annotations
+  registry.py	1: from __future__ import annotations
+  retry_policy.py	1: from __future__ import annotations
+  runtime_config.py	1: from __future__ import annotations
+  types.py	1: from __future__ import annotations
+  __init__.py	1: from opensquilla.search.canonical import run_canonical_web_search
+## src\opensquilla\plugins
+  __init__.py	
+## src\opensquilla\squilla_router
+  controller.py	1: Post-processing controllers: derive thinking mode and prompt policy.
+  v4_phase3.py	1: from __future__ import annotations
+  __init__.py	

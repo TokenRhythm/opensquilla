@@ -1,0 +1,44 @@
+agents	files=4	loc=558	BIG=registry.py:348	BACKING=scope.py:192	INITDOC=src/opensquilla/agents/__init__.py:?	[empty file]
+application	files=5	loc=1772	BIG=approval_queue.py:1149	BACKING=wizard.py:376	INITDOC=src/opensquilla/application/__init__.py:1	Application-owned domain services.
+artifact_session	files=10	loc=11235	BIG=repository.py:5461	BACKING=service.py:1716	INITDOC=src/opensquilla/artifact_session/__init__.py:1	Durable revision, change-set, prompt-annotation, and audit core for artifacts.
+channels	files=28	loc=16594	BIG=feishu.py:1991	BACKING=dingtalk.py:1605	INITDOC=src/opensquilla/channels/__init__.py:1	opensquilla.channels — Channel adapter layer.
+chat	files=5	loc=585	BIG=history.py:373	BACKING=flattened_tool_markers.py:136	INITDOC=src/opensquilla/chat/__init__.py:1	Frontend-neutral chat conversation contracts.
+cli	files=147	loc=38034	BIG=chat/turn_stream.py:1889	BACKING=onboard_cmd.py:1818	INITDOC=src/opensquilla/cli/__init__.py:1	OpenSquilla CLI package.
+compat	files=2	loc=409	BIG=aiosqlite.py:402	BACKING=__init__.py:7	INITDOC=src/opensquilla/compat/__init__.py:1	Compatibility helpers used by runtime-facing modules.
+contracts	files=5	loc=1613	BIG=turn_execution.py:1174	BACKING=attachments.py:213	INITDOC=src/opensquilla/contracts/__init__.py:1	Stable contracts shared by runtime boundaries.
+contrib	files=14	loc=4586	BIG=codetask/runner.py:1009	BACKING=codetask/verification.py:899	INITDOC=src/opensquilla/contrib/__init__.py:1	Reserved namespace; intentionally empty; no public API.
+dist	files=2	loc=164	BIG=workspace_state.py:139	BACKING=__init__.py:25	INITDOC=src/opensquilla/dist/__init__.py:1	opensquilla.dist — distribution artefact builders.
+engine	files=91	loc=74088	BIG=agent.py:25051	BACKING=runtime.py:13490	INITDOC=src/opensquilla/engine/__init__.py:1	opensquilla.engine — Agent core state machine.
+eval	files=4	loc=946	BIG=ensemble_benchmark.py:661	BACKING=scenarios.py:160	INITDOC=src/opensquilla/eval/__init__.py:1	Measurement-only evaluation harnesses.
+gateway	files=108	loc=94350	BIG=rpc_sessions.py:12564	BACKING=task_runtime.py:6915	INITDOC=src/opensquilla/gateway/__init__.py:1	opensquilla.gateway — ASGI Gateway with WebSocket support, middleware, and RPC.
+health	files=4	loc=2387	BIG=evaluator.py:2182	BACKING=model.py:158	INITDOC=src/opensquilla/health/__init__.py:1	Unified OpenSquilla readiness and recovery diagnostics.
+identity	files=6	loc=834	BIG=workspace.py:316	BACKING=bootstrap.py:195	INITDOC=src/opensquilla/identity/__init__.py:1	Identity module: agent persona parsing and system prompt assembly.
+mcp	files=6	loc=676	BIG=sse.py:233	BACKING=stdio.py:198	INITDOC=src/opensquilla/mcp/__init__.py:1	MCP client package — connect to external MCP servers and register their tools.
+mcp_server	files=3	loc=402	BIG=bridge.py:295	BACKING=server.py:95	INITDOC=src/opensquilla/mcp_server/__init__.py:1	Inbound MCP server bridge for OpenSquilla.
+memory	files=44	loc=15584	BIG=session_flush.py:3602	BACKING=profile_import/service.py:1692	INITDOC=src/opensquilla/memory/__init__.py:1	Memory system: long-term persistent memory for opensquilla agents.
+migration	files=8	loc=11589	BIG=opensquilla_home.py:6618	BACKING=openclaw.py:2301	INITDOC=src/opensquilla/migration/__init__.py:1	Migration helpers for importing external agent runtimes into OpenSquilla.
+observability	files=15	loc=3699	BIG=update_check.py:738	BACKING=install_telemetry.py:611	INITDOC=src/opensquilla/observability/__init__.py:1	Observability baseline: decision log + safety event log + replay.
+onboarding	files=25	loc=14687	BIG=flow.py:3464	BACKING=mutations.py:3329	INITDOC=src/opensquilla/onboarding/__init__.py:1	Shared onboarding/configuration core used by CLI, RPC, and WebUI.
+persistence	files=6	loc=3196	BIG=meta_run_writer.py:1400	BACKING=migrator.py:954	INITDOC=src/opensquilla/persistence/__init__.py:1	Persistence layer: schema migration + related primitives.
+plugins	files=8	loc=1076	BIG=tokenjuice/matcher.py:722	BACKING=tokenjuice/reducer.py:113	INITDOC=src/opensquilla/plugins/__init__.py:1	Built-in OpenSquilla plugins.
+provider	files=47	loc=39228	BIG=ensemble.py:7149	BACKING=openai.py:6609	INITDOC=src/opensquilla/provider/__init__.py:1	opensquilla.provider — unified LLM provider abstraction layer.
+recovery	files=14	loc=16916	BIG=consolidate.py:4370	BACKING=engine.py:2547	INITDOC=src/opensquilla/recovery/__init__.py:1	Public RC4 Desktop recovery contracts.
+runtime_packs	files=5	loc=3171	BIG=manager.py:2179	BACKING=catalog.py:320	INITDOC=src/opensquilla/runtime_packs/__init__.py:1	Optional, independently managed developer Runtime Packs.
+safety	files=6	loc=1001	BIG=injection_guard.py:333	BACKING=sandbox.py:268	INITDOC=src/opensquilla/safety/__init__.py:1	Agent safety baseline.
+sandbox	files=85	loc=34868	BIG=backend/windows_default_runner.py:3389	BACKING=integration.py:2329	INITDOC=src/opensquilla/sandbox/__init__.py:1	Sandbox & security-grading package.
+scheduler	files=21	loc=6350	BIG=persistence.py:980	BACKING=handlers.py:794	INITDOC=src/opensquilla/scheduler/__init__.py:1	Scheduler package — cron job management with stagger strategy.
+search	files=14	loc=2736	BIG=canonical.py:630	BACKING=runtime_config.py:408	INITDOC=src/opensquilla/search/__init__.py:1	Web search abstraction layer.
+session	files=21	loc=27665	BIG=storage.py:15265	BACKING=manager.py:3398	INITDOC=src/opensquilla/session/__init__.py:1	opensquilla.session — Session management: lifecycle, storage, key construction, compaction.
+skills	files=143	loc=57209	BIG=hub/management.py:3459	BACKING=meta/orchestrator.py:2664	INITDOC=src/opensquilla/skills/__init__.py:1	Skills system for OpenSquilla.
+squilla_router	files=34	loc=5963	BIG=self_learning/orchestrator.py:582	BACKING=models/v4.2_phase3_inference/runtime_src/src/router/features.py:477	INITDOC=src/opensquilla/squilla_router/__init__.py:?	[empty file]
+tools	files=64	loc=45457	BIG=builtin/shell.py:7831	BACKING=builtin/filesystem.py:4209	INITDOC=src/opensquilla/tools/__init__.py:1	opensquilla.tools — Tool Registry + built-in tools.
+uninstall	files=6	loc=1383	BIG=inventory.py:481	BACKING=actions.py:330	INITDOC=src/opensquilla/uninstall/__init__.py:1	Inventory-driven uninstaller for OpenSquilla.
+--- NON-PYTHON SURFACE ---
+opensquilla-webui/src	files=877 loc=309343
+desktop/electron/src	files=33 loc=26161
+tests	files=1426 loc=679856
+migrations	files=41 loc=4149
+docs	files=62 loc=14666
+scripts	files=58 loc=34239
+src/opensquilla/gateway/static	files=0 loc=0
+packages	files=4 loc=189

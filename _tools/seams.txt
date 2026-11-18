@@ -1,0 +1,226 @@
+# PROTOCOL / ABC DECLARATIONS sorted by refs ASC (dead-ish first)
+refs	fanin	kind	name	file:line	bases
+0	0	Protocol	WebhookInboundTransport	src/opensquilla/channels/transports.py:51	InboundTransport, Protocol
+0	0	Protocol	ReplyRoutingChannel	src/opensquilla/channels/transports.py:60	Protocol
+0	0	Protocol	StatusReactor	src/opensquilla/channels/_reactions.py:15	Protocol
+0	0	Protocol	ChatSessionHandle	src/opensquilla/cli/chat/frontend.py:14	Protocol
+0	0	Protocol	TuiApplication	src/opensquilla/cli/tui/backend/contracts.py:18	Protocol
+0	0	Protocol	TuiRenderer	src/opensquilla/cli/tui/backend/contracts.py:57	Protocol
+0	0	Protocol	UserInputProvider	src/opensquilla/engine/agent_injection.py:58	Protocol
+0	0	Protocol	SessionStorageProvider	src/opensquilla/gateway/session_services.py:14	Protocol
+0	0	Protocol	SessionEpochCache	src/opensquilla/gateway/session_services.py:19	Protocol
+0	0	Protocol	SessionLockProvider	src/opensquilla/gateway/session_services.py:25	Protocol
+0	0	Protocol	DebounceCoordinator	src/opensquilla/gateway/_debounce.py:18	Protocol
+0	0	Protocol	ProviderConnectionConfigProvider	src/opensquilla/provider/protocol.py:67	Protocol
+1	1	Protocol	InboundTransport	src/opensquilla/channels/transports.py:34	Protocol
+1	1	Protocol	StandaloneSessionReplacer	src/opensquilla/cli/tui/adapters/slash_standalone.py:97	Protocol
+1	1	Protocol	StandaloneGetSessionRouting	src/opensquilla/cli/tui/adapters/slash_standalone.py:151	Protocol
+1	1	Protocol	StandaloneSetSessionRouting	src/opensquilla/cli/tui/adapters/slash_standalone.py:156	Protocol
+1	1	Protocol	TuiSignalInstaller	src/opensquilla/cli/tui/backend/contracts.py:164	Protocol
+1	1	Protocol	ProviderCompletionCapability	src/opensquilla/memory/protocols.py:12	Protocol
+1	1	Protocol	ProviderChatCapability	src/opensquilla/memory/protocols.py:16	Protocol
+1	1	Protocol	TraceSink	src/opensquilla/observability/trace.py:160	Protocol
+1	1	Protocol	CompletedTurnUsage	src/opensquilla/observability/usage_telemetry.py:57	Protocol
+1	1	Protocol	_ModelCopyConfig	src/opensquilla/provider/image_generation_credentials.py:37	Protocol
+1	1	Protocol	NetworkPolicyDecider	src/opensquilla/sandbox/network_runtime.py:57	Protocol
+1	1	Protocol	SandboxToolHandler	src/opensquilla/sandbox/operation_runtime.py:670	Protocol
+1	1	Protocol	_Digest	src/opensquilla/skills/file_hash.py:27	Protocol
+2	2	Protocol	GatewayRunInputLoop	src/opensquilla/cli/chat/gateway_runtime.py:145	Protocol
+2	2	Protocol	GatewayHandleSlashCommand	src/opensquilla/cli/chat/gateway_runtime.py:169	Protocol
+2	2	Protocol	CompactWithResult	src/opensquilla/cli/tui/adapters/slash_standalone.py:108	Protocol
+2	2	Protocol	StandaloneCreateSession	src/opensquilla/cli/tui/adapters/slash_standalone.py:117	Protocol
+2	2	Protocol	StandaloneGetSession	src/opensquilla/cli/tui/adapters/slash_standalone.py:125	Protocol
+2	2	Protocol	StandaloneTruncateSession	src/opensquilla/cli/tui/adapters/slash_standalone.py:129	Protocol
+2	2	Protocol	StandaloneCompactSession	src/opensquilla/cli/tui/adapters/slash_standalone.py:133	Protocol
+2	2	Protocol	StandaloneFlushTranscript	src/opensquilla/cli/tui/adapters/slash_standalone.py:142	Protocol
+2	2	Protocol	StandaloneRunConcurrentRepl	src/opensquilla/cli/tui/standalone_runtime.py:35	Protocol
+2	1	Protocol	GatewayStreamingClient	src/opensquilla/cli/chat/turn_stream.py:53	Protocol
+2	1	Protocol	GatewayTerminalReplRunner	src/opensquilla/cli/tui/adapters/runtime_bridge.py:60	Protocol
+2	1	Protocol	GatewayTurnStreamClient	src/opensquilla/cli/tui/adapters/slash_gateway.py:164	Protocol
+2	1	Protocol	CursorContext	src/opensquilla/compat/aiosqlite.py:69	Awaitable[Cursor], AbstractAsyncContextManager[Cursor], Prot
+2	1	Protocol	_FlushReceiptSessionStorage	src/opensquilla/gateway/boot.py:209	Protocol
+2	1	Protocol	MemoryBackend	src/opensquilla/memory/backend.py:21	Protocol
+2	1	Protocol	ProviderMetadataProvider	src/opensquilla/provider/protocol.py:60	Protocol
+2	1	Protocol	ProviderMessageCountProjector	src/opensquilla/provider/protocol.py:74	Protocol
+2	1	Protocol	ProviderFinalRequestProjector	src/opensquilla/provider/protocol.py:89	Protocol
+2	1	Protocol	RuntimePolicyProtocol	src/opensquilla/runtime_packs/resolver.py:17	Protocol
+2	1	Protocol	Trainer	src/opensquilla/squilla_router/self_learning/orchestrator.py:50	Protocol
+2	1	Protocol	_SchedulerProtocol	src/opensquilla/tools/builtin/admin.py:55	Protocol
+3	2	Protocol	UsageTelemetryPort	src/opensquilla/engine/turn_runner/turn_finalizer_stage.py:487	Protocol
+3	2	Protocol	ScopeResolver	src/opensquilla/gateway/auth.py:107	Protocol
+3	2	Protocol	_ApprovalQueueLike	src/opensquilla/sandbox/governance.py:91	Protocol
+3	2	Protocol	_ApprovalQueueLike	src/opensquilla/sandbox/integration.py:169	Protocol
+3	1	Protocol	StandaloneReadTranscript	src/opensquilla/cli/tui/adapters/slash_standalone.py:121	Protocol
+3	1	Protocol	_OpenTuiBridgeLike	src/opensquilla/cli/tui/opentui/surface.py:83	Protocol
+3	1	Protocol	DailyUsageStorage	src/opensquilla/observability/usage_telemetry.py:34	Protocol
+3	1	Protocol	_DAOProto	src/opensquilla/skills/meta/executors/user_input.py:126	Protocol
+3	1	Protocol	_LoaderProtocol	src/opensquilla/skills/meta/sop_compiler.py:658	Protocol
+3	1	Protocol	RangeGrantContext	src/opensquilla/tools/builtin/artifact_range_grants.py:35	Protocol
+4	3	Protocol	StandaloneStreamResponse	src/opensquilla/cli/tui/adapters/slash_standalone.py:65	Protocol
+4	3	Protocol	StandaloneImageCommandHandler	src/opensquilla/cli/tui/adapters/slash_standalone.py:81	Protocol
+4	3	Protocol	StandaloneStreamResponse	src/opensquilla/cli/tui/standalone_runtime.py:45	Protocol
+4	3	Protocol	StandaloneImageCommandHandler	src/opensquilla/cli/tui/standalone_runtime.py:61	Protocol
+4	1	Protocol	TuiPlugin	src/opensquilla/cli/tui/backend/plugins.py:55	Protocol
+4	1	Protocol	SkillCompletionLoader	src/opensquilla/cli/tui/opentui/completion.py:26	Protocol
+5	3	Protocol	AgentConfigBuilderPort	src/opensquilla/engine/turn_runner/agent_bootstrap_stage.py:528	Protocol
+5	3	Protocol	AgentFactoryPort	src/opensquilla/engine/turn_runner/agent_bootstrap_stage.py:599	Protocol
+5	3	Protocol	AttachmentMessageBuilderPort	src/opensquilla/engine/turn_runner/attachment_stage.py:191	Protocol
+5	3	Protocol	ExtraContextResolver	src/opensquilla/engine/turn_runner/input_stage.py:48	Protocol
+5	3	Protocol	PromptAssemblerPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:109	Protocol
+5	3	Protocol	RouterContextPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:148	Protocol
+5	3	Protocol	PromptConfigResolverPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:169	Protocol
+5	3	Protocol	PromptReportBuilderPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:182	Protocol
+5	3	Protocol	SessionIdResolverPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:205	Protocol
+5	3	Protocol	MemoryFingerprintPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:219	Protocol
+5	3	Protocol	ProviderResolverPort	src/opensquilla/engine/turn_runner/provider_and_tools_stage.py:44	Protocol
+5	3	Protocol	SkillCatalogResolverPort	src/opensquilla/engine/turn_runner/provider_and_tools_stage.py:56	Protocol
+5	2	Protocol	_SessionStorageBinding	src/opensquilla/artifact_session/repository.py:81	Protocol
+5	2	Protocol	SessionAppendPort	src/opensquilla/engine/turn_runner/input_stage.py:30	Protocol
+5	1	Protocol	ImageGenerationProvider	src/opensquilla/provider/image_generation.py:90	Protocol
+6	3	Protocol	TimeoutBudgetPort	src/opensquilla/engine/turn_runner/agent_bootstrap_stage.py:484	Protocol
+6	3	Protocol	ModelCatalogPort	src/opensquilla/engine/turn_runner/agent_bootstrap_stage.py:510	Protocol
+6	3	Protocol	MemorySnapshotPort	src/opensquilla/engine/turn_runner/agent_bootstrap_stage.py:569	Protocol
+6	3	Protocol	T3UpgradeCompactionPort	src/opensquilla/engine/turn_runner/compaction_and_history_stage.py:71	Protocol
+6	3	Protocol	PreflightCompactionPort	src/opensquilla/engine/turn_runner/compaction_and_history_stage.py:113	Protocol
+6	3	Protocol	HistoryLoaderPort	src/opensquilla/engine/turn_runner/compaction_and_history_stage.py:146	Protocol
+6	3	Protocol	RequestContextPrependPort	src/opensquilla/engine/turn_runner/compaction_and_history_stage.py:174	Protocol
+6	3	Protocol	PipelineExecutionPort	src/opensquilla/engine/turn_runner/prompt_assembler_stage.py:132	Protocol
+6	3	Protocol	AgentRunPort	src/opensquilla/engine/turn_runner/stream_consumer_stage.py:141	Protocol
+6	3	Protocol	MemorySyncNotifyPort	src/opensquilla/engine/turn_runner/stream_consumer_stage.py:248	Protocol
+6	3	Protocol	ProviderPlugin	src/opensquilla/provider/protocol.py:386	Protocol
+7	4	Protocol	TranscriptAppendPort	src/opensquilla/engine/turn_runner/turn_finalizer_stage.py:185	Protocol
+7	4	Protocol	TurnMemoryCapturePort	src/opensquilla/engine/turn_runner/turn_finalizer_stage.py:214	Protocol
+7	4	Protocol	TurnErrorPersistPort	src/opensquilla/engine/turn_runner/turn_finalizer_stage.py:468	Protocol
+7	3	Protocol	ToolBuilderPort	src/opensquilla/engine/turn_runner/provider_and_tools_stage.py:62	Protocol
+7	3	Protocol	CompactionPersistPort	src/opensquilla/engine/turn_runner/stream_consumer_stage.py:162	Protocol
+7	3	Protocol	MemorySnapshotRefreshPort	src/opensquilla/engine/turn_runner/stream_consumer_stage.py:200	Protocol
+7	3	Protocol	SystemPromptRefreshPort	src/opensquilla/engine/turn_runner/stream_consumer_stage.py:223	Protocol
+7	1	Protocol	TuiRendererBackend	src/opensquilla/cli/tui/renderers/selection.py:72	Protocol
+7	1	Protocol	Cursor	src/opensquilla/compat/aiosqlite.py:45	AbstractAsyncContextManager["Cursor"], Protocol
+7	1	Protocol	RouterStrategy	src/opensquilla/engine/steps/squilla_router.py:84	Protocol
+8	4	Protocol	SessionTotalsPort	src/opensquilla/engine/turn_runner/turn_finalizer_stage.py:442	Protocol
+9	4	Protocol	UsageEventSink	src/opensquilla/engine/usage_accounting.py:183	Protocol
+10	5	Protocol	GatewayStreamResponse	src/opensquilla/cli/chat/gateway_runtime.py:156	Protocol
+10	5	Protocol	GatewayStreamResponse	src/opensquilla/cli/tui/adapters/slash_gateway.py:189	Protocol
+11	4	Protocol	EmbeddingProvider	src/opensquilla/memory/embedding.py:67	Protocol
+11	3	ABC	DocumentFormatAdapter	src/opensquilla/tools/builtin/document_format_adapters.py:127	ABC
+12	5	ABC	MCPClient	src/opensquilla/mcp/client.py:11	ABC
+12	5	Protocol	PolicyCheck	src/opensquilla/tools/policy/types.py:80	Protocol
+12	4	Protocol	SearchProvider	src/opensquilla/search/types.py:224	Protocol
+18	7	ABC	SkillSource	src/opensquilla/skills/hub/source.py:281	ABC
+18	6	Protocol	TuiSurface	src/opensquilla/cli/tui/backend/contracts.py:27	Protocol
+18	3	Protocol	ChatOutputHandle	src/opensquilla/cli/chat/output.py:11	Protocol
+20	7	Protocol	ManagedChannel	src/opensquilla/channels/types.py:170	Channel, Protocol
+20	6	Protocol	ToolHook	src/opensquilla/engine/hooks/types.py:127	Protocol
+25	8	Protocol	CompactionHook	src/opensquilla/engine/hooks/types.py:160	Protocol
+31	6	Protocol	GatewayClientLike	src/opensquilla/cli/chat/gateway_runtime.py:78	Protocol
+31	6	Protocol	GatewayClientLike	src/opensquilla/cli/tui/adapters/slash_gateway.py:71	Protocol
+31	6	Protocol	GatewayClientLike	src/opensquilla/mcp_server/bridge.py:14	Protocol
+32	13	Protocol	TurnHook	src/opensquilla/engine/hooks/types.py:76	Protocol
+35	17	ABC	Backend	src/opensquilla/sandbox/backend/base.py:28	ABC
+37	12	Protocol	PendingInputProvider	src/opensquilla/engine/agent_injection.py:33	Protocol
+59	14	Protocol	LLMProvider	src/opensquilla/provider/protocol.py:344	Protocol
+59	12	Protocol	TuiOutputHandle	src/opensquilla/cli/tui/backend/contracts.py:45	Protocol
+61	19	Protocol	Connection	src/opensquilla/compat/aiosqlite.py:73	AbstractAsyncContextManager["Connection"], Protocol
+131	56	Protocol	Channel	src/opensquilla/channels/types.py:149	Protocol
+
+# SUMMARY by module
+engine/turn_runner	declarations=32	refs<=2=0
+cli/tui	declarations=28	refs<=2=15
+cli/chat	declarations=7	refs<=2=4
+provider/protocol.py	declarations=6	refs<=2=4
+channels/transports.py	declarations=3	refs<=2=3
+gateway/session_services.py	declarations=3	refs<=2=3
+compat/aiosqlite.py	declarations=3	refs<=2=1
+tools/builtin	declarations=3	refs<=2=1
+engine/hooks	declarations=3	refs<=2=0
+engine/agent_injection.py	declarations=2	refs<=2=1
+memory/protocols.py	declarations=2	refs<=2=2
+observability/usage_telemetry.py	declarations=2	refs<=2=1
+skills/meta	declarations=2	refs<=2=0
+channels/types.py	declarations=2	refs<=2=0
+channels/_reactions.py	declarations=1	refs<=2=1
+gateway/_debounce.py	declarations=1	refs<=2=1
+observability/trace.py	declarations=1	refs<=2=1
+provider/image_generation_credentials.py	declarations=1	refs<=2=1
+sandbox/network_runtime.py	declarations=1	refs<=2=1
+sandbox/operation_runtime.py	declarations=1	refs<=2=1
+skills/file_hash.py	declarations=1	refs<=2=1
+gateway/boot.py	declarations=1	refs<=2=1
+memory/backend.py	declarations=1	refs<=2=1
+runtime_packs/resolver.py	declarations=1	refs<=2=1
+squilla_router/self_learning	declarations=1	refs<=2=1
+gateway/auth.py	declarations=1	refs<=2=0
+sandbox/governance.py	declarations=1	refs<=2=0
+sandbox/integration.py	declarations=1	refs<=2=0
+artifact_session/repository.py	declarations=1	refs<=2=0
+provider/image_generation.py	declarations=1	refs<=2=0
+engine/steps	declarations=1	refs<=2=0
+engine/usage_accounting.py	declarations=1	refs<=2=0
+memory/embedding.py	declarations=1	refs<=2=0
+mcp/client.py	declarations=1	refs<=2=0
+tools/policy	declarations=1	refs<=2=0
+search/types.py	declarations=1	refs<=2=0
+skills/hub	declarations=1	refs<=2=0
+mcp_server/bridge.py	declarations=1	refs<=2=0
+sandbox/backend	declarations=1	refs<=2=0
+
+# COMPAT / RE-EXPORT SHELL CANDIDATES (docstring first lines)
+src/opensquilla/cli/repl/chat_cmd_legacy_exports.py:1	"""Compatibility alias for the TUI-owned chat command export resolver."""
+src/opensquilla/cli/repl/chat_compat.py:1	"""Compatibility alias for the TUI-owned chat command export helpers."""
+src/opensquilla/cli/repl/commands.py:1	"""Compatibility alias for the TUI-owned slash-command helpers."""
+src/opensquilla/cli/repl/gateway_runtime.py:1	"""Compatibility alias for the shared gateway chat runtime module."""
+src/opensquilla/cli/repl/input_assets.py:1	"""Compatibility alias for the shared chat input asset helpers."""
+src/opensquilla/cli/repl/input_bridge.py:1	"""Compatibility alias for the TUI-owned input bridge."""
+src/opensquilla/cli/repl/launch_bridge.py:1	"""Compatibility alias for the TUI-owned terminal launch bridge."""
+src/opensquilla/cli/repl/runtime_bridge.py:1	"""Compatibility alias for the TUI-owned runtime bridge module."""
+src/opensquilla/cli/repl/session_context.py:1	"""Compatibility alias for the shared chat session context module."""
+src/opensquilla/cli/repl/session_state.py:1	"""Compatibility alias for the shared chat session state module."""
+src/opensquilla/cli/repl/slash_adapter.py:1	"""Compatibility alias for the TUI-owned gateway slash adapter."""
+src/opensquilla/cli/repl/slash_bridge.py:1	"""Compatibility alias for the TUI-owned slash adapter bridge."""
+src/opensquilla/cli/repl/slash_policy.py:1	"""Compatibility alias for the TUI-owned slash input policy."""
+src/opensquilla/cli/repl/standalone_runtime.py:1	"""Compatibility alias for the TUI-owned standalone runtime module."""
+src/opensquilla/cli/repl/standalone_slash_adapter.py:1	"""Compatibility alias for the TUI-owned standalone slash adapter."""
+src/opensquilla/cli/repl/stream.py:1	"""Compatibility alias for neutral TUI turn-stream helpers."""
+src/opensquilla/cli/repl/turn_bridge.py:1	"""Compatibility alias for the TUI-owned turn bridge module."""
+src/opensquilla/cli/repl/turn_stream.py:1	"""Compatibility alias for the shared chat turn stream module."""
+src/opensquilla/cli/tui/chat_cmd_exports.py:1	"""Compatibility alias for chat command legacy exports."""
+src/opensquilla/cli/tui/chat_compat.py:1	"""Compatibility alias for legacy chat command helpers."""
+src/opensquilla/cli/tui/commands.py:1	"""Compatibility alias for TUI slash command presentation helpers."""
+src/opensquilla/cli/tui/contracts.py:1	"""Compatibility alias for the TUI backend contracts module."""
+src/opensquilla/cli/tui/input_bridge.py:1	"""Compatibility alias for TUI input attachment bridge."""
+src/opensquilla/cli/tui/launch_bridge.py:1	"""Compatibility alias for TUI launch composition."""
+src/opensquilla/cli/tui/output_binding.py:1	"""Compatibility alias for the TUI backend output binding module."""
+src/opensquilla/cli/tui/runtime_bridge.py:1	"""Compatibility alias for TUI runtime composition."""
+src/opensquilla/cli/tui/slash_adapter.py:1	"""Compatibility alias for the gateway slash adapter."""
+src/opensquilla/cli/tui/slash_bridge.py:1	"""Compatibility alias for slash adapter composition."""
+src/opensquilla/cli/tui/slash_policy.py:1	"""Compatibility alias for slash command policy helpers."""
+src/opensquilla/cli/tui/standalone_slash_adapter.py:1	"""Compatibility alias for the standalone slash adapter."""
+src/opensquilla/cli/tui/state.py:1	"""Compatibility alias for the TUI backend state module."""
+src/opensquilla/cli/tui/turn_stream_defaults.py:1	"""Compatibility alias for terminal turn stream defaults."""
+src/opensquilla/cli/ui.py:1	"""CLI compatibility import for shared terminal presentation helpers."""
+src/opensquilla/compat/aiosqlite.py:1	"""Compatibility wrapper around aiosqlite for Python 3.13 runtime reliability.
+src/opensquilla/compat/__init__.py:1	"""Compatibility helpers used by runtime-facing modules."""
+src/opensquilla/engine/silent_reply.py:1	"""Compatibility exports for the package-neutral silent-reply protocol."""
+src/opensquilla/engine/thinking.py:1	"""Thinking/reasoning cleanup for cross-provider compatibility."""
+src/opensquilla/engine/usage_http.py:1	"""Usage accounting for direct OpenAI-compatible JSON requests.
+src/opensquilla/ensemble_plan.py:1	"""Compatibility exports for the canonical router-tier SelectionMode contract."""
+src/opensquilla/gateway/approval_queue.py:1	"""Compatibility exports for the application approval queue service."""
+src/opensquilla/gateway/channel_notices.py:1	"""Backward-compatible imports for shared channel system messages.
+src/opensquilla/gateway/wizard.py:1	"""Backward-compatible imports for the wizard application boundary."""
+src/opensquilla/onboarding/endpoint_identity.py:1	"""Compatibility import for onboarding endpoint identity checks."""
+src/opensquilla/onboarding/legacy_data.py:1	"""Frozen compatibility field for the retired onboarding migration advisory."""
+src/opensquilla/persistence/migrator.py:1	"""Schema migrator — thin wrapper over yoyo-migrations.
+src/opensquilla/provider/compat_policy.py:1	"""Per-provider dialect policy for the OpenAI-compatible backend.
+src/opensquilla/provider/minimax_compat.py:1	"""Compatibility parser for MiniMax native XML tool-call text."""
+src/opensquilla/provider/openrouter_attribution.py:1	"""Backward-compatible OpenRouter application attribution facade."""
+src/opensquilla/provider/reasoning_dialects.py:1	"""Reasoning-dialect registry for OpenAI-compatible thinking payloads.
+src/opensquilla/sandbox/denial_attribution.py:1	"""Narrow Codex-compatible attribution of command failure to the sandbox."""
+src/opensquilla/sandbox/legacy_codec.py:1	"""Compatibility-only translation for pre-Safe/Full sandbox values.
+src/opensquilla/sandbox/run_mode.py:1	"""Compatibility exports for the package-neutral run-mode vocabulary."""
+src/opensquilla/session/tokenizer.py:1	"""Compatibility exports for bounded token estimation.
+src/opensquilla/skills/filter.py:1	"""Backwards-compat shim for opensquilla.skills.filter.
+src/opensquilla/skills/hub/installer.py:1	"""Compatibility facade for the transactional Community Skill manager.
+src/opensquilla/skills/retrieval/local_embedding.py:1	"""Compatibility import for the shared local embedding provider."""
+src/opensquilla/tools/boundary.py:1	"""Tool boundary re-export for callers that import through opensquilla.tools."""
+src/opensquilla/tools/path_aliases.py:1	"""Compatibility import for the sandbox-layer workspace alias helper."""

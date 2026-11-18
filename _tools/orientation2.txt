@@ -1,0 +1,420 @@
+=== src/opensquilla root modules (dirs) ===
+gateway                subdirs/files(108): __init__.py, _debounce.py, agent_tasks.py, app.py, approval_events.py, approval_notify.py, approval_queue.py, artifact_contexts.py, artifact_mutation_recovery.py, artifact_preview.py, artifact_product_errors.py, artifacts.py, attachment_ingest.py, attachments.py, audio_transcription.py, auth.py, auto_propose_bridge.py, background_completion.py, boot.py, bundle_routes.py, channel_dispatch.py, channel_notices.py, channels_bridge.py, compaction_target.py, config.py
+engine                 subdirs/files( 55): __init__.py, agent.py, agent_injection.py, artifact_delivery.py, cache_break_monitor.py, cancellation.py, capacity_admission.py, commands.py, compaction_control.py, context.py, context_budget.py, elevation_triage.py, fallback.py, final_diff_contract.py, finalize_evidence_gate.py, history.py, hooks, outcome.py, patch_evidence_ledger.py, pipeline.py, post_write_convergence.py, pricing.py, progress_watchdog.py, prompt_cache_keepalive.py, reasoning_hint.py
+sandbox                subdirs/files( 52): __init__.py, approval_runtime.py, backend, backup_vault.py, capability_profile.py, capability_service.py, command_policy.py, config.py, default_allowlist.py, denial_attribution.py, destructive_backup.py, destructive_intents.py, directory_listing.py, domain_validation.py, elevation.py, escalation.py, file_mutation_broker.py, file_policy.py, filesystem_worker.py, governance.py, guest_profile.py, integration.py, legacy_codec.py, managed_proxy_env.py, mode_resolver.py
+provider               subdirs/files( 50): __init__.py, anthropic.py, app_attribution.py, audio.py, auxiliary_budget.py, candidate_artifact.py, catalog_overrides.toml, catalog_types.py, codex_auth.py, compat_policy.py, context_capabilities.py, correlation_context.py, credentials.py, deployment.py, ensemble.py, environment.py, error_redaction.py, failures.py, fx.py, image_generation.py, image_generation_catalog.py, image_generation_credentials.py, image_generation_policy.py, live_catalog.py, minimax_compat.py
+cli                    subdirs/files( 47): __init__.py, agent_cmd.py, agent_event_stream.py, agents_cmd.py, attachments.py, bundle_cmd.py, channel_fields.py, channels_cmd.py, chat, chat_cmd.py, codetask_cmd.py, config_cmd.py, cost_cmd.py, cron_cmd.py, diagnostics_cmd.py, dist_cmd.py, doctor_cmd.py, ensemble_cmd.py, gateway_client.py, gateway_cmd.py, gateway_lifecycle.py, gateway_rpc.py, init_cmd.py, main.py, mcp_server_cmd.py
+tools                  subdirs/files( 30): __init__.py, argument_normalization.py, boundary.py, builtin, candidate_patch_checkpoint.py, description_overrides.py, dispatch.py, envelope.py, mutation_receipts.py, patch_classification.py, path_aliases.py, path_policy.py, plan_access.py, policy, policy_config.py, policy_helpers.py, policy_runtime.py, projected_arguments.py, registry.py, rpc_payload.py, run_mode.py, schema_validation.py, source_diff_candidates.py, source_diff_preservation.py, source_edit_contract.py
+channels               subdirs/files( 28): __init__.py, _attachment_io.py, _reactions.py, _util.py, _wecom_crypto.py, admission.py, approval_prompt.py, artifact_delivery.py, command_registry.py, contract.py, delivery_store.py, dingtalk.py, discord.py, feishu.py, manager.py, matrix.py, msteams.py, qq.py, registry.py, slack.py, stream_policy.py, system_messages.py, telegram.py, terminal.py, transports.py
+memory                 subdirs/files( 25): __init__.py, archive.py, backend.py, checkpoint.py, dream, dream_factory.py, embedding.py, embedding_resolver.py, flush.py, flush_config.py, flush_status.py, manager.py, meta.py, profile_import, protocols.py, redaction.py, retention.py, retrieval.py, session_flush.py, session_source.py, source_paths.py, store.py, sync_manager.py, turn_capture.py, types.py
+onboarding             subdirs/files( 25): __init__.py, audio_specs.py, channel_certification.py, channel_specs.py, config_store.py, endpoint_identity.py, errors.py, flow.py, image_generation_model_discovery.py, image_generation_specs.py, image_generation_state.py, legacy_data.py, memory_embedding_specs.py, mutations.py, next_steps.py, probe.py, probe_history.py, provider_specs.py, redaction.py, router_specs.py, search_specs.py, section_status.py, setup_engine.py, setup_paths.py, status.py
+skills                 subdirs/files( 24): __init__.py, bundled, capability_runtime.py, creator, dependency_summary.py, eligibility.py, exp, file_hash.py, filter.py, hub, injector.py, loader.py, manifest.py, meta, paper_visibility.py, paths.py, proposals_lib.py, resources.py, retrieval, runtime_env.py, toolchains, tree.py, types.py, watcher.py
+scheduler              subdirs/files( 22): __init__.py, auto_propose_handler.py, delivery.py, dream_handler.py, engine.py, handlers.py, heartbeat.py, heartbeat_loop.py, heartbeat_service.py, jobs.py, ops.py, parser.py, payloads.py, persistence.py, prompt_safety.py, reaper.py, routing.py, schedule_normalizer.py, stagger.py, templates, timer.py, types.py
+session                subdirs/files( 21): __init__.py, compaction.py, compaction_deployment.py, compaction_lifecycle.py, compaction_state.py, context_state_selection.py, context_view.py, cost_rollup.py, goals.py, keys.py, manager.py, material_cleanup.py, models.py, naming.py, openai_responses_state.py, plans.py, storage.py, terminal_reply.py, tokenizer.py, turn_context.py, usage_ledger.py
+observability          subdirs/files( 15): __init__.py, bundle.py, cli_logging.py, decision_log.py, decision_log_aggregate.py, install_telemetry.py, network_policy.py, prompt_report.py, redact.py, replay.py, safety_log.py, trace.py, turn_call_log.py, update_check.py, usage_telemetry.py
+recovery               subdirs/files( 14): __init__.py, atomic.py, cleanup.py, config_patch.py, config_recovery.py, consolidate.py, engine.py, errors.py, locking.py, models.py, restore.py, session_merge.py, settings_transaction.py, transaction.py
+artifact_session       subdirs/files( 10): __init__.py, errors.py, html_anchors.py, lifecycle.py, models.py, mutation_attempts.py, mutation_outcomes.py, repository.py, schema.py, service.py
+migration              subdirs/files(  8): __init__.py, env_file.py, hermes.py, legacy_detect.py, openclaw.py, opensquilla_home.py, orchestrator.py, source_snapshot_windows.py
+search                 subdirs/files(  8): __init__.py, canonical.py, normalize.py, providers, registry.py, retry_policy.py, runtime_config.py, types.py
+identity               subdirs/files(  7): __init__.py, bootstrap.py, parser.py, prompt.py, templates, types.py, workspace.py
+mcp                    subdirs/files(  6): __init__.py, client.py, discovery.py, sse.py, stdio.py, types.py
+persistence            subdirs/files(  6): __init__.py, meta_run_query.py, meta_run_writer.py, migrator.py, router_decision_writer.py, turn_error_writer.py
+safety                 subdirs/files(  6): __init__.py, injection_guard.py, permission_matrix.py, sandbox.py, secret_redaction.py, tool_tiers.py
+uninstall              subdirs/files(  6): __init__.py, actions.py, inventory.py, plan.py, receipt.py, safety.py
+application            subdirs/files(  5): __init__.py, approval_queue.py, approval_rpc.py, wizard.py, wizard_rpc.py
+chat                   subdirs/files(  5): __init__.py, conversation.py, flattened_tool_markers.py, history.py, source.py
+contracts              subdirs/files(  5): __init__.py, attachment_sniff.py, attachments.py, gateway_transport.py, turn_execution.py
+runtime_packs          subdirs/files(  5): __init__.py, catalog.py, manager.py, models.py, resolver.py
+squilla_router         subdirs/files(  5): __init__.py, controller.py, models, self_learning, v4_phase3.py
+agents                 subdirs/files(  4): __init__.py, limits.py, registry.py, scope.py
+eval                   subdirs/files(  4): __init__.py, ensemble_benchmark.py, scenarios.py, synthetic.py
+health                 subdirs/files(  4): __init__.py, evaluator.py, model.py, recovery_commands.py
+mcp_server             subdirs/files(  3): __init__.py, bridge.py, server.py
+compat                 subdirs/files(  2): __init__.py, aiosqlite.py
+contrib                subdirs/files(  2): __init__.py, codetask
+dist                   subdirs/files(  2): __init__.py, workspace_state.py
+plugins                subdirs/files(  2): __init__.py, tokenjuice
+
+=== src/opensquilla top-level .py files ===
+__init__.py
+agent_ids.py
+artifact_validation.py
+artifacts.py
+asyncio_utils.py
+attachment_refs.py
+attachment_workspace.py
+bootstrap_types.py
+context_budget.py
+diagnostics_sources.py
+endpoint_identity.py
+ensemble_plan.py
+env.py
+execution_status.py
+gateway_client.py
+git_runtime.py
+http_retry.py
+lossless_toml.py
+managed_artifacts.py
+meta_preflight_protocol.py
+paths.py
+permissions.py
+private_paths.py
+process_tree.py
+profile_import_io.py
+profile_operation_lock.py
+project_workspaces.py
+prompt_annotations.py
+redaction.py
+result_budget.py
+router_control.py
+router_runtime_diagnostics.py
+router_tiers.py
+run_mode.py
+runtime_target.py
+search_tool_outcome.py
+secrets.py
+silent_reply.py
+subprocess_encoding.py
+token_estimation.py
+tool_boundary.py
+turn_outcome_projection.py
+ui.py
+usage_reasons.py
+
+=== src/opensquilla non-py files ===
+
+
+=== contracts / packages / service-units / Formula / assets tracked files ===
+Formula/opensquilla.rb
+assets/opensquilla-long-logo.png
+assets/opensquilla-mark.png
+packages/opensquilla-tui-host/build_hook.py
+packages/opensquilla-tui-host/macos-entitlements.plist
+packages/opensquilla-tui-host/pyproject.toml
+packages/opensquilla-tui-host/src/opensquilla_tui_host/__init__.py
+packages/opensquilla-tui-host/src/opensquilla_tui_host/api.py
+packages/opensquilla-tui-host/src/opensquilla_tui_host/py.typed
+service-units/launchd/ai.opensquilla.gateway.plist
+service-units/systemd/opensquilla.service
+service-units/windows/opensquilla-task.xml
+
+=== docs list ===
+docs/README.md
+docs/agents.md
+docs/approvals-and-permissions.md
+docs/artifacts-and-media.md
+docs/authoring/meta-skills.md
+docs/channels.md
+docs/cli.md
+docs/code-signing-policy.md
+docs/configuration.md
+docs/contributing-docs.md
+docs/diagnostics-and-replay.md
+docs/docker.md
+docs/experiments.md
+docs/features.md
+docs/features/LLM-ensemble-design.md
+docs/features/attachment-drag-upload-spec.md
+docs/features/bocha-search-provider-design.md
+docs/features/compaction-and-cache.md
+docs/features/desktop-dmg-startup-window-spec.md
+docs/features/gateway-startup-locking-spec.md
+docs/features/memory.md
+docs/features/meta-skill-user-guide.md
+docs/features/meta-skills.md
+docs/features/prompt-annotation-editing.md
+docs/features/skills.md
+docs/features/squilla-router.md
+docs/features/tool-compression.md
+docs/features/tui-frontend.md
+docs/features/tui-product-contract.md
+docs/gateway.md
+docs/glossary.md
+docs/goal-mode.md
+docs/mcp-server.md
+docs/operations.md
+docs/providers-and-models.md
+docs/quickstart.md
+docs/release-oss-mirror.md
+docs/releases/0.3.0.md
+docs/releases/0.3.1.md
+docs/releases/0.4.0.md
+docs/releases/0.4.1.md
+docs/releases/0.5.0.md
+docs/releases/0.5.0rc1.md
+docs/releases/0.5.0rc2.md
+docs/releases/0.5.0rc3.md
+docs/releases/0.5.0rc4.md
+docs/releases/0.5.1.md
+docs/releases/0.5.2.md
+docs/releases/0.5.3.md
+docs/report/opensquilla-report-en.pdf
+docs/report/opensquilla-report-zh.pdf
+docs/sandbox-deep-dive.html
+docs/sandbox-deep-dive.zh-Hans.md
+docs/sandbox-security.md
+docs/scheduling.md
+docs/search.md
+docs/session-view-contract.md
+docs/sessions.md
+docs/tools-and-sandbox.md
+docs/troubleshooting.md
+docs/tui-real-terminal-harness.md
+docs/tui.md
+docs/usage-and-cost.md
+docs/use-cases.md
+docs/web-ui.md
+
+=== pyproject: scripts/deps ===
+[project]
+name = "opensquilla"
+version = "0.5.3"
+description = "OpenSquilla — microkernel Python agent runtime with MCP-native tools and multi-channel messaging"
+license = "Apache-2.0"
+readme = "README.md"
+authors = [
+    { name = "OpenSquilla contributors" },
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+]
+requires-python = ">=3.12"
+dependencies = [
+    "starlette>=0.40",
+    "python-multipart>=0.0.20",
+    "uvicorn[standard]>=0.30",
+    "watchfiles>=1.1.1",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "sqlmodel>=0.0.20",
+    "sqlalchemy>=2.0",
+    "anyio>=4.0",
+    "httpx>=0.27",
+    "brotli>=1.1",
+    "jinja2>=3.1",
+    "structlog>=24.0",
+    "typer>=0.12",
+    "rich>=13.0",
+    "websockets>=13.0",
+    "aiosqlite>=0.20",
+    "apscheduler>=3.10",
+    "pyyaml>=6.0",
+    "sqlite-vec>=0.1",
+    "html2text>=2024.2",
+    "readability-lxml>=0.8",
+    "beautifulsoup4>=4.12",
+    "cachetools>=5.3",
+    "certifi>=2024.7.4",
+    "pdfplumber>=0.11",
+    "pillow>=10.0",
+    "croniter>=2.0",
+    "tomli-w>=1.0",
+    "yoyo-migrations>=8.2,<10",
+    # >=2.1: the onboarding wizard's provider select relies on
+    # ``use_search_filter`` (type-to-filter), added in questionary 2.1.
+    "questionary>=2.1",
+    "python-docx>=1.1.0",
+    "python-pptx>=1.0.0",
+    "openpyxl>=3.1.0",
+    "pypdf>=4.0.0",
+    "reportlab>=4.0.0",
+    "lark-oapi>=1.5.3,<2",
+    "python-telegram-bot>=20.0",
+    "dingtalk-stream>=0.24.3,<0.25",
+    "qq-botpy>=1.2.1,<1.3",
+    "cryptography>=42",
+    "duckduckgo-search>=8.1.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-xdist>=3.6",
+    "mypy>=1.10",
+    "ruff>=0.5",
+]
+mcp = ["mcp>=1.2.0"]
+# Optional Outlook .msg attachment extraction. Heavy transitive deps
+# (oletools, msoffcrypto-tool, …), so it is opt-in; .msg uploads degrade
+# gracefully with a clear message when this extra is not installed.
+msg = ["extract-msg>=0.48"]
+memory = [
+    "tiktoken>=0.5",
+    "jieba>=0.42",
+]
+recommended = [
+    "tiktoken>=0.5",
+    "jieba>=0.42",
+    "numpy>=1.26",
+    "lightgbm>=4.0",
+    "joblib>=1.3",
+    "scikit-learn>=1.3",
+    "onnxruntime>=1.17",
+    "tokenizers>=0.15",
+]
+matrix = ["matrix-nio>=0.25,<0.26", "markdown>=3.0"]
+matrix-e2e = ["matrix-nio[e2e]>=0.25,<0.26", "markdown>=3.0"]
+document-extras = [
+    "weasyprint>=60.0",
+]
+[project.scripts]
+opensquilla = "opensquilla.cli.main:app"
+gateway = "opensquilla.cli.main:gateway_app"
+
+[build-system]
+requires = ["hatchling>=1.31,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.hooks.custom]
+# Standard wheel/sdist builds fail closed unless the generated WebUI matches
+# the current frontend source. Editable installs intentionally skip this hook.
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opensquilla"]
+# Hatch normally honors .gitignore. This explicit artifact rule lets a
+# verified, generated WebUI bundle enter wheels without tracking it in Git.
+artifacts = ["src/opensquilla/gateway/static/dist/**"]
+exclude = [
+    "src/opensquilla/scheduler/templates/*.md",
+    "src/opensquilla/skills/bundled/**/THIRD_PARTY_NOTICES.md",
+    "src/opensquilla/skills/bundled/**/README.md",
+    "src/opensquilla/skills/bundled/**/LICENSE.md",
+    "src/opensquilla/skills/bundled/**/skill-card.md",
+    "src/opensquilla/skills/bundled/**/references/*.md",
+    "src/opensquilla/skills/exp/**",
+    "src/opensquilla/skills/meta/META_SKILL_AUTHORING.md",
+    # The core distribution may carry the OpenTUI JavaScript sources for
+    # explicit source-development mode, but never local dependency installs or
+    # compiled platform artifacts. Those belong to opensquilla-tui-host.
+    "src/opensquilla/cli/tui/opentui/package/node_modules/**",
+    "src/opensquilla/cli/tui/opentui/package/bin/**",
+    "src/opensquilla/cli/tui/opentui/package/build/**",
+    "src/opensquilla/cli/tui/opentui/package/dist/**",
+]
+
+[tool.hatch.build.targets.wheel.force-include]
+"migrations/" = "opensquilla/_migrations/"
+"desktop/electron/runtime/runtime-pack-catalog.json" = "opensquilla/runtime_packs/runtime-pack-catalog.json"
+"src/opensquilla/skills/bundled/html-coder/references/add-css-style.md" = "opensquilla/skills/bundled/html-coder/references/add-css-style.md"
+"src/opensquilla/skills/bundled/html-coder/references/add-javascript.md" = "opensquilla/skills/bundled/html-coder/references/add-javascript.md"
+"src/opensquilla/skills/bundled/html-coder/references/attributes.md" = "opensquilla/skills/bundled/html-coder/references/attributes.md"
+"src/opensquilla/skills/bundled/html-coder/references/essentials.md" = "opensquilla/skills/bundled/html-coder/references/essentials.md"
+"src/opensquilla/skills/bundled/html-coder/references/global-attributes.md" = "opensquilla/skills/bundled/html-coder/references/global-attributes.md"
+"src/opensquilla/skills/bundled/html-coder/references/glossary.md" = "opensquilla/skills/bundled/html-coder/references/glossary.md"
+"src/opensquilla/skills/bundled/html-coder/references/standards.md" = "opensquilla/skills/bundled/html-coder/references/standards.md"
+"src/opensquilla/skills/bundled/pptx/references/pptxgenjs.md" = "opensquilla/skills/bundled/pptx/references/pptxgenjs.md"
+"src/opensquilla/skills/bundled/pptx/references/python_pptx.md" = "opensquilla/skills/bundled/pptx/references/python_pptx.md"
+
+[tool.hatch.build.targets.sdist]
+# Published sdists remain self-contained: downstream wheel builds do not need
+# Node.js because release CI embeds the already-verified WebUI artifact here.
+# Standard sdists deliberately reject ignored personal BGM so an ordinary
+# source-archive build cannot leak private or copyrighted audio. Developers who
+# need a private customized artifact can build a direct local wheel instead.
+artifacts = ["src/opensquilla/gateway/static/dist/**"]
+
+[tool.hatch.build.targets.sdist.force-include]
+"desktop/electron/runtime/runtime-pack-catalog.json" = "desktop/electron/runtime/runtime-pack-catalog.json"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+norecursedirs = ["tests/_private", "tests/fixtures", ".omx", ".codex", ".claude"]
+markers = [
+    "ci_serial: tests that must run outside the parallel CI pytest worker pool",
+    "llm: marks tests that make real external model/provider API calls (deselect with '-m \"not llm\"')",
+    "llm_smoke: low-cost live LLM smoke tests",
+    "llm_costly: slower or more expensive live model/provider tests",
+    "llm_tools: live model tests that exercise tool calling",
+    "llm_embedding: live embedding/vector-provider tests",
+    "llm_reasoning: live reasoning-capable model tests",
+    "llm_gateway: live gateway/end-to-end runtime tests",
+    "llm_image: live image-generation model API tests",
+    "llm_router_acc: live multi-model routing accuracy tests",
+    "agent_context_boundary: agent context budget and compaction boundary tests",
+    "local_golden: local opt-in synthetic complex-task golden tests",
+    "webui_browser: real browser Web UI tests driven by Playwright",
+    "tui_real_terminal: real terminal TUI integration tests driven through tmux or PTY",
+    "live_channel: marks tests that hit a real channel platform (deselect with '-m \"not live_channel\"')",
+    "live_search: marks opt-in tests that hit real search providers (deselect with '-m \"not live_search\"')",
+    "live_skill_hub: marks opt-in tests that fetch a real Community Skill artifact (deselect with '-m \"not live_skill_hub\"')",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Skill-creator template scripts: long lines carry help strings and
+# example code meant to be copy-pasted verbatim; reformatting would
+# harm readability. E402 imports-after-sys.path-munge is intentional.
+"src/opensquilla/skills/bundled/skill-creator/scripts/*.py" = ["E501", "N806", "E402"]
+"src/opensquilla/skills/bundled/skill-creator-linter/scripts/*.py" = ["E402", "I001"]
+# meta-short-drama subprocess scripts: long lines hold argv arrays,
+# ffmpeg filter graphs, Chinese error strings, and OpenRouter payload
+# field comments meant to stay readable as one unit.
+"src/opensquilla/skills/bundled/ai-video-script/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/AwesomeWebpageMetaSkill/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/nano-banana-pro/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/seedance-2-prompt/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/srt-from-script/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/subtitle-burner/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/text-file-read/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/title-card-image/scripts/*.py" = ["E501"]
+"src/opensquilla/skills/bundled/video-merger/scripts/*.py" = ["E501"]
+# video-merger src/ is vendored from upstream MIT-0 clawhub package; keep
+# its Chinese docstrings + ffmpeg argv lines unwrapped.
+"src/opensquilla/skills/bundled/video-merger/src/*.py" = ["E501", "F401"]
+"src/opensquilla/skills/bundled/video-still-animator/scripts/*.py" = ["E501"]
+# meta-short-drama DAG generator: template strings embed YAML blocks
+# whose original line breaks must be preserved.
+"scripts/_gen_meta_short_drama.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+# Match the canonical full-tree type-check target used by CI on every host.
+platform = "linux"
+warn_return_any = true
+warn_unused_configs = true
+exclude = [
+    "^src/opensquilla/squilla_router/models/",
+    "^src/opensquilla/skills/bundled/.*/scripts/",
+    # video-merger ships an upstream MIT-0 library under src/; same
+    # treatment as the per-skill scripts/ trees.
+    "^src/opensquilla/skills/bundled/video-merger/src/",
+]
+
+[[tool.mypy.overrides]]
+module = [
+    "botbuilder.*",
+    "botpy.*",
+    "cachetools.*",
+    "dingtalk_stream.*",
+    "extract_msg.*",
+    "jieba",
+    "nio.*",
+    "numpy.*",
+    "onnxruntime.*",
+    "readability.*",
+    "src.router.*",
+    "tiktoken.*",
+    "tokenizers.*",
+    "websockets.*",
+    "yaml.*",
+    "yoyo.*",
+]
+ignore_missing_imports = true
+
+[dependency-groups]
+dev = [
+    "laboratory>=1.0.2",
+    "syrupy>=5.1.0",
+]
+

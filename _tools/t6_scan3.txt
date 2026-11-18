@@ -1,0 +1,345 @@
+===== manager.py 
+41:log = structlog.get_logger(__name__)
+44:def _native_io_path(path: str | Path) -> Path:
+59:class MemoryDegradation:
+64:    def as_dict(self) -> dict[str, str]:
+76:_LEGACY_RAW_FALLBACK_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-(reset|compact)-\d+\.md$")
+77:_RAW_FALLBACK_HEADER_PREFIX = "# Raw flush ("
+78:_RAW_FALLBACK_SIDECAR = ".raw_fallbacks"
+79:_RAW_FALLBACK_MIGRATION_MARKER = ".migrated"
+80:_LEGACY_TURN_CAPTURE_REQUIRED_MARKERS = (
+87:def _migrate_legacy_raw_fallbacks(memory_dir: str | Path) -> int:
+159:def _is_legacy_turn_capture_file(path: Path) -> bool:
+172:def _unique_destination(path: Path) -> Path:
+182:def _migrate_legacy_turn_archives(
+239:def _nested_value(obj: Any, name: str, default: Any = "") -> Any:
+243:def memory_config_diagnostics(
+261:def _metadata_value(value: Any) -> str:
+265:def effective_retrieval_metadata(
+289:class MemoryManager:
+306:    def _record_degradation(
+327:    async def search(
+340:    async def sync(self, *, reason: str = "manual", force: bool = False) -> None:
+343:    async def capture_turn(self, **kwargs: Any) -> str | None:
+346:    async def status(self) -> dict[str, Any]:
+389:    def effective_retrieval_metadata(self) -> dict[str, str]:
+397:    async def _best_effort_call(self, component: str, operation: str, obj: Any) -> None:
+410:    async def close(self) -> None:
+420:async def build_memory_managers(
+===== retrieval.py 
+24:_DATED_FILENAME_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:-[a-z0-9][a-z0-9_-]*)?\.md")
+27:def _match_dated_basename(path: str) -> re.Match[str] | None:
+31:def _parse_dated_path(path: str) -> datetime | None:
+42:def _is_evergreen(path: str) -> bool:
+52:def _temporal_decay(
+72:def _jaccard_similarity(a: str, b: str) -> float:
+75:    def tokenize(text: str) -> set[str]:
+92:def _mmr_rerank(
+125:def _copy_result_with_score(result: MemorySearchResult, score: float) -> MemorySearchResult:
+143:def _rank_score(
+150:class MemoryRetriever:
+160:    def __init__(
+184:    async def search(
+266:    async def close(self) -> None:
+269:    def effective_retrieval_metadata(self) -> dict[str, str]:
+===== embedding_resolver.py 
+24:class MemoryEmbeddingDecision:
+38:def _normalise_provider(provider: str | None) -> str:
+43:def _clean_str(value: Any) -> str | None:
+50:def _resolve_user_path(value: Any) -> str | None:
+57:def _fingerprint(parts: dict[str, Any]) -> str:
+62:def _secret_fingerprint(value: str | None) -> str:
+68:def local_bge_available(model: str, onnx_dir: str | None = None) -> bool:
+84:def resolve_memory_embedding(
+201:def create_embedding_provider(decision: MemoryEmbeddingDecision) -> EmbeddingProvider:
+229:def _decision(
+===== embedding.py 
+15:logger = structlog.get_logger(__name__)
+20:EMBEDDING_BATCH_MAX_BYTES = 8000
+21:BATCH_FAILURE_LIMIT = 2
+22:DEFAULT_RETRY_ATTEMPTS = 3
+23:DEFAULT_RETRY_BASE_MS = 500
+24:DEFAULT_RETRY_MAX_MS = 8000
+26:RETRYABLE_ERROR_PATTERNS = [
+38:def _is_retryable(error_msg: str) -> bool:
+43:async def _retry_with_backoff(
+67:class EmbeddingProvider(Protocol):
+71:    def provider_id(self) -> str: ...
+74:    def model(self) -> str: ...
+76:    async def embed_query(self, text: str) -> list[float]:
+80:    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+84:    async def probe(self) -> tuple[bool, str | None]:
+89:class OpenAIEmbeddingProvider:
+94:    def __init__(
+113:    def provider_id(self) -> str:
+117:    def model(self) -> str:
+120:    def _headers(self) -> dict[str, str]:
+126:    def _payload(self, input_value: str | list[str]) -> dict[str, object]:
+132:    async def embed_query(self, text: str) -> list[float]:
+147:    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+164:    async def probe(self) -> tuple[bool, str | None]:
+172:class OllamaEmbeddingProvider:
+177:    def __init__(
+190:    def provider_id(self) -> str:
+194:    def model(self) -> str:
+197:    async def _embed(self, inputs: list[str], timeout: float) -> list[list[float]]:
+210:    async def embed_query(self, text: str) -> list[float]:
+214:    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+221:    async def probe(self) -> tuple[bool, str | None]:
+229:class NullEmbeddingProvider:
+233:    def provider_id(self) -> str:
+237:    def model(self) -> str:
+240:    async def embed_query(self, text: str) -> list[float]:
+243:    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+246:    async def probe(self) -> tuple[bool, str | None]:
+250:class LocalEmbeddingProvider:
+286:    def _bundled_onnx_dir(cls, model_name: str) -> Path | None:
+295:    def __init__(
+332:    def provider_id(self) -> str:
+336:    def model(self) -> str:
+340:    def loaded(self) -> bool:
+344:    def backend(self) -> str | None:
+351:    def dim(self) -> int:
+356:    def _ensure_loaded(self) -> None:
+368:    def _load_onnx(self) -> None:
+419:    def _tokenize_onnx(self, texts: list[str], input_names: list[str]) -> dict[str, Any]:
+434:    def encode_sync(
+444:    def _encode_onnx(self, texts: list[str], *, batch_size: int) -> np.ndarray:  # noqa: F821
+462:    async def embed_query(self, text: str) -> list[float]:
+468:    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+474:    async def probe(self) -> tuple[bool, str | None]:
+482:_CJK_RANGES = (
+492:def _is_cjk(ch: str) -> bool:
+497:def _estimate_tokens(text: str) -> int:
+506:def chunk_hash(text: str) -> str:
+510:def chunk_text(
+===== turn_capture.py 
+12:_SESSION_SLUG_RE = re.compile(r"[^a-z0-9]+")
+13:_TRUNCATION_SUFFIX = "\n... (truncated)"
+16:def _session_slug(session_key: str) -> str:
+21:def _strip_time_prefix(text: str) -> str:
+25:def _truncate(text: str, max_chars: int) -> str:
+32:class TurnCaptureService:
+44:    def __init__(
+60:    def _settings(self) -> Any | None:
+67:    def _enabled(self) -> bool:
+75:    def _capture_max_chars(self) -> int:
+82:    def _capture_user(self) -> bool:
+88:    def _capture_assistant(self) -> bool:
+94:    def _turn_roll_max_chars(self) -> int:
+101:    def _turn_rel_path(self, session_key: str, captured_at: datetime) -> str:
+105:    def _turn_part_rel_path(
+114:    def _file_header(self, session_key: str) -> str:
+126:    def _source_lines(source: dict[str, Any] | None) -> list[str]:
+152:    def _render_entry(
+173:    def _select_turn_target(
+210:    async def capture_turn(
+===== session_flush.py 
+52:_SAVED_PATH_RE = re.compile(
+57:_SOURCE_ANCHOR_RE = re.compile(r"^[A-Za-z0-9._:+-]+$")
+58:_SLUG_KEEP_RE = re.compile(r"[^a-z0-9]+")
+59:_MAX_SLUG_CHARS = 40
+62:def _sanitize_slug(raw: str) -> str:
+70:def _flush_tool_context(agent_id: str, *, source_name: str) -> ToolContext:
+91:FlushMode = Literal["llm", "raw", "skipped", "error"]
+104:SegmentMode = Literal["off", "auto", "always"]
+118:ArchiveWriter = Callable[..., RawArchiveWriteResult]
+119:DEFAULT_SEGMENT_MAX_CHARS = 8_000
+120:DEFAULT_FLUSH_EXTRACTION_MAX_TOKENS = 3072
+121:DEFAULT_SEGMENT_EXTRACTION_CONCURRENCY = 4
+122:DEFAULT_TEMPORAL_SOURCE_BACKFILL_LIMIT = 50
+123:FLUSH_OBLIGATION_POLICY_VERSION = "temporal-source-obligation-v1"
+124:RAW_FALLBACK_DEDUPE_MAX_ENTRIES = 256
+125:_RAW_ERROR_MESSAGE_LIMIT = 2_000
+126:_ALLOWED_CANDIDATE_KINDS: set[str] = {
+135:_CANDIDATE_KIND_ALIASES: dict[str, str] = {
+152:_DATE_RE = re.compile(r"^\d{4}(?:-\d{2}(?:-\d{2})?)?$")
+153:_SOURCE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+154:_COMMENT_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:+-]+$")
+155:_BEARER_TOKEN_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+156:_INLINE_SOURCE_ANCHOR_RE = re.compile(
+160:_EMBEDDED_DIALOGUE_LINE_RE = re.compile(r"^\s*[A-Za-z][^:\n]{0,80}:\s+\S")
+161:_OPENSQUILLA_MESSAGE_PREFIX_RE = re.compile(
+165:_DIALOGUE_SOURCE_LINE_RE = re.compile(
+169:_TEMPORAL_SOURCE_CUE_RE = re.compile(
+189:class _FlushSegment:
+197:class ProviderCompletionError(RuntimeError):
+200:    def __init__(self, message: str, *, code: str = "") -> None:
+206:class FlushCandidate:
+225:def _coerce_int(value: Any) -> int:
+232:def _coerce_float(value: Any) -> float:
+239:def _safe_raw_error_message(exc: BaseException) -> str:
+247:def _raw_error_payload(exc: BaseException | None) -> dict[str, Any]:
+262:def _raw_fallback_result_status(reason: RawReason) -> FlushResultStatus:
+270:def _collapse_ws(value: Any) -> str:
+274:def _optional_text(value: Any, *, max_len: int = 512) -> str | None:
+279:def _normalize_source_anchor(value: Any) -> str | None:
+303:def _infer_granularity_for_date(value: str) -> str:
+311:def _parse_candidate_source_datetime(source_date: str) -> datetime | None:
+318:_WEEKDAY_TO_INDEX = {
+329:def _shift_month(source_dt: datetime, offset: int) -> str:
+336:def _previous_weekday(source_dt: datetime, weekday: int) -> datetime:
+343:def _normalize_candidate_date(
+457:def _stable_candidate_id(
+477:def _parse_flush_candidate(payload: Any) -> FlushCandidate:
+539:def _parse_flush_candidates(value: Any) -> tuple[tuple[FlushCandidate, ...], tuple[str, ...]]:
+554:_CANDIDATE_SECTION_TITLES = {
+565:def _candidate_visible_text(candidate: FlushCandidate) -> str:
+572:def _candidate_source_comment(candidate: FlushCandidate) -> str:
+582:def _candidate_event_comment(candidate: FlushCandidate) -> str:
+595:def _candidate_markdown_bullet(candidate: FlushCandidate) -> str:
+606:def _parse_opensquilla_message_prefix(content: str) -> tuple[dict[str, str], str] | None:
+618:def _first_temporal_source_cue(text: str) -> str | None:
+623:def _candidate_from_temporal_source_line(content: str) -> FlushCandidate | None:
+687:def _extract_flush_obligations(messages: list[Message]) -> tuple[FlushCandidate, ...]:
+716:def _candidate_is_rendered(candidate: FlushCandidate, rendered_content: str) -> bool:
+728:def _obligation_coverage_payload(
+767:def _proposal_markdown_with_obligation_backfill(
+810:def _proposal_markdown_from_candidates(candidates: tuple[FlushCandidate, ...]) -> str:
+821:def _zero_usage(*, model: str = "") -> dict[str, Any]:
+839:def _estimate_cost_usd(
+865:def _usage_from_event(
+925:def _provider_allows_billed_usage(provider: Any) -> bool:
+930:def _usage_from_complete_response(resp: Any, provider: Any) -> dict[str, Any]:
+977:def _merge_usage(*items: dict[str, Any] | None) -> dict[str, Any]:
+1026:def _message_flush_text(message: Message, *, per_message_max_chars: int | None = None) -> str:
+1034:def _build_flush_segments(
+1051:    def emit_current() -> tuple[list[Message], list[int], list[int]]:
+1113:def _segment_receipt_payload(
+1137:def _plan_with_relative_path(plan: Any, relative_path: str) -> Any:
+1148:class _CompletionResult:
+1153:async def _provider_complete(
+1256:async def _provider_complete_text(
+1267:class FlushProposal:
+1286:class _FlushProposalResult:
+1292:class _MemorySaveResult:
+1299:class FlushReceipt:
+1354:    def __post_init__(self) -> None:
+1376:    def to_dict(self) -> dict[str, Any]:
+1380:def _receipt_allows_destructive_flush_ledger(receipt: FlushReceipt) -> bool:
+1400:def _receipt_audit_kwargs(
+1431:def _parse_memory_save_result(text: str) -> _MemorySaveResult | None:
+1443:def _merge_integrity_status(results: list[_MemorySaveResult]) -> str:
+1462:def _prompt_message_source_coverage(messages: list[Message]) -> float:
+1473:def _candidate_coverage_payload(
+1515:def _integrity_with_output_coverage(
+1528:def _merge_output_coverage_status(payloads: list[dict[str, Any]]) -> OutputCoverageStatus:
+1543:def _merge_obligation_status(payloads: list[dict[str, Any]]) -> ObligationStatus:
+1557:def _merge_prompt_message_source_coverage(payloads: list[dict[str, Any]]) -> float:
+1569:_MAX_CONTENT_BYTES = 50_000
+1570:_TRUNCATION_SUFFIX = "\n...[truncated]"
+1573:def _normalize(transcript: list[Any]) -> list[Message]:
+1617:def _source_metadata_prefix(entry: Any, message_number: int, *, content: str = "") -> str:
+1631:def _source_metadata_prefix_from_values(
+1648:def _expand_embedded_dialogue_messages(
+1685:def _source_date_for_entry(entry: Any, *, content: str = "") -> str | None:
+1717:_EMBEDDED_TRANSCRIPT_HEADER_RE = re.compile(
+1728:def _source_date_from_embedded_transcript_header(content: str) -> str | None:
+1752:def _source_anchor_for_entry(entry: Any) -> str | None:
+1763:def _maybe_strip_attachments(content: str) -> str:
+1788:_NON_MEMORY_LEGACY_RESPONSES = {
+1803:logger = logging.getLogger(__name__)
+1806:def _provider_model_id(provider: Any) -> str | None:
+1823:def _provider_pricing_id(provider: Any) -> str:
+1829:def _pure_flush_prompt(messages: list[Message]) -> str:
+1887:def _repair_flush_proposal_prompt(*, broken_text: str, parse_error: BaseException) -> str:
+1902:def _is_non_memory_legacy_markdown(text: str) -> bool:
+1921:def _parse_flush_proposal(text: str) -> FlushProposal:
+1990:def _proposal_items(value: Any) -> tuple[str, ...]:
+2002:def _proposal_markdown(
+2020:def _make_flush_read_only_handler(
+2033:    async def _handler(tc: ToolCall):
+2052:class SessionFlushService:
+2058:    def __init__(
+2088:    async def _archive_workspace_for_agent(self, agent_id: str) -> Path | None:
+2099:    def last_extraction_stats(
+2110:    def _record_flush_done(
+2136:    async def _resolve_session_id(self, session_key: str) -> str | None:
+2144:    async def _resolve_checkpoint_exists(
+2156:    def _with_receipt_identity(
+2183:    def _ledger_receipt_fields(
+2242:    async def _write_receipt_ledger(
+2278:    async def _write_preimage_receipt_ledger(
+2316:    async def execute(
+2351:    async def _execute(
+2622:    def _receipt_from_preimage(
+2638:    def _has_memory_save_tool(self) -> bool:
+2653:    def _flush_tool_definitions(self, *, agent_id: str, source_name: str) -> list[Any]:
+2663:    def _record_extraction_stats(
+2684:    async def _pure_extract_flush_proposal_with_usage(
+2726:    async def _pure_extract_and_apply_flush(
+2751:    async def _pure_extract_and_apply_flush_segments(
+3002:    async def _apply_flush_proposal(
+3128:    def _proposal_part_path(
+3140:    async def _llm_flush(
+3234:    async def _run_llm_flush_sub_agent(
+3281:    async def _llm_flush_segments(
+3417:    async def _generate_slug(
+3430:    async def _generate_slug_with_usage(
+3459:    async def _raw_dump_fallback(
+===== flush.py 
+11:SILENT_REPLY_TOKEN = "[SILENT_REPLY_TOKEN]"
+12:DEFAULT_FLUSH_ARCHIVE_MAX_BYTES = 800_000
+13:FLUSH_RESERVED_PATH_PREFIXES = ("memory/.raw_fallbacks/", "memory/.checkpoints/")
+14:FLUSH_RESERVED_PATHS = frozenset(
+18:FLUSH_SYSTEM_PROMPT_TEMPLATE = """\
+27:FLUSH_USER_PROMPT_TEMPLATE = """\
+53:class MemoryFlushPlan:
+63:def validate_flush_save_arguments(
+83:class TranscriptExcerpt:
+97:class FlushPrompt:
+111:def resolve_flush_plan(
+142:def _select_daily_archive_path(
+166:def should_flush(
+185:def _message_excerpt_line(
+219:def dump_transcript_excerpt_with_audit(
+263:def dump_transcript_excerpt(messages: list[Any], max_chars: int = 4000) -> str:
+272:def build_flush_user_prompt(
+281:def build_flush_user_prompt_with_audit(
+===== retention.py 
+22:logger = structlog.get_logger(__name__)
+29:DEFAULT_EXEMPT_FILES: frozenset[str] = frozenset(
+35:class PruneResult:
+57:def _is_under_dot_prefix_dir(rel_to_memory: Path) -> bool:
+67:async def prune_expired_memory_files(
+===== archive.py 
+15:class RawArchiveWriteResult:
+21:def _safe_path_component(value: str) -> str:
+29:def _validate_sha256_hex(value: str) -> str:
+36:def _fsync_directory(path: Path) -> None:
+54:def raw_fallback_relative_path(
+69:def write_raw_fallback_archive(
+===== redaction.py 
+8:def redact_memory_text(text: str) -> str:
+===== runner.py 
+44:logger = logging.getLogger(__name__)
+47:async def _run_complete(
+118:class DreamCursor:
+125:    def __init__(self, memory_dir: Path) -> None:
+128:    def load(self) -> float:
+136:    def save(self, ts: float) -> None:
+140:    def reset(self) -> None:
+148:class DreamResult:
+169:class Dream:
+172:    def __init__(
+190:    def _emit_log(self, result: DreamResult) -> None:
+220:    def _artifact_id(self) -> str:
+225:    def _workspace_relative(self, path: Path) -> str:
+231:    def _backup_memory_md(self, artifact_id: str) -> str:
+240:    def pending_candidate_count(self) -> int:
+251:    async def _run_evidence_consolidation(self) -> DreamResult:
+467:    async def run(self) -> DreamResult:
+===== candidates.py 
+11:_SNIPPET_MAX_CHARS = 4000
+14:def _workspace_relative(workspace: Path, path: Path) -> str:
+21:def _normalize_snippet(text: str) -> str:
+25:def _sha256(text: str) -> str:
+29:def _source_day(path: Path) -> str | None:
+38:def classify_signal(text: str) -> str:
+57:def scan_dream_candidates(
+===== ranking.py 
+14:def _clamp_score(value: float) -> float:
+20:def _signal_counts(entry: PromotionEvidenceEntry) -> dict[str, int]:
+29:def _is_pure_negative(entry: PromotionEvidenceEntry) -> bool:
+35:def _score(entry: PromotionEvidenceEntry) -> float:
+58:def rank_promotion_candidates(

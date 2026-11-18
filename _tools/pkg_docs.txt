@@ -1,0 +1,142 @@
+.	INIT	from __future__ import annotations
+.	BIG:process_tree.py:2923	Durable ownership and bounded termination for task-owned subprocess trees.
+agents	INIT	
+agents	BIG:registry.py:348	from __future__ import annotations
+application	INIT	
+application	BIG:approval_queue.py:1149	from __future__ import annotations
+artifact_session	INIT	from .errors import (
+artifact_session	BIG:repository.py:5461	from __future__ import annotations
+channels	INIT	opensquilla.channels — Channel adapter layer.
+channels	BIG:feishu.py:1991	from __future__ import annotations
+chat	INIT	
+chat	BIG:history.py:373	from __future__ import annotations
+cli	INIT	
+cli	BIG:onboard_cmd.py:1818	from __future__ import annotations
+cli/chat	INIT	
+cli/chat	BIG:turn_stream.py:1889	Shared turn streaming adapter for chat surfaces.
+cli/repl	INIT	
+cli/repl	BIG:clarify_form.py:382	CLI clarify-form helpers (PR6).
+cli/tui	INIT	Backend contracts and runtime for OpenSquilla OpenTUI surfaces.
+cli/tui	BIG:standalone_runtime.py:511	Standalone chat runtime for the TurnRunner-backed TUI path.
+cli/tui/adapters	INIT	__all__ = [
+cli/tui/adapters	BIG:slash_gateway.py:1604	Gateway slash-command adapter for the chat REPL backend.
+cli/tui/backend	INIT	from __future__ import annotations
+cli/tui/backend	BIG:runtime.py:652	from __future__ import annotations
+cli/tui/native	INIT	
+cli/tui/native	BIG:renderer.py:226	Plain terminal stream renderer for the stable chat backend.
+cli/tui/opentui	INIT	
+cli/tui/opentui	BIG:surface.py:932	from __future__ import annotations
+cli/tui/plugins	INIT	from __future__ import annotations
+cli/tui/plugins	BIG:router_hud.py:214	from __future__ import annotations
+cli/tui/renderers	INIT	from __future__ import annotations
+cli/tui/renderers	BIG:selection.py:187	from __future__ import annotations
+compat	INIT	from . import aiosqlite
+compat	BIG:aiosqlite.py:402	Compatibility wrapper around aiosqlite for Python 3.13 runtime reliability.
+contracts	INIT	from opensquilla.contracts.turn_execution import (
+contracts	BIG:turn_execution.py:1174	Pure, turn-local execution contracts.
+contrib	INIT	Reserved namespace; intentionally empty; no public API.
+contrib/codetask	INIT	Real-repository coding tasks for OpenSquilla (contrib).
+contrib/codetask	BIG:runner.py:1009	Single-task orchestration for code-task (host mode, single-threaded).
+dist	INIT	opensquilla.dist — distribution artefact builders.
+dist	BIG:workspace_state.py:139	workspace-state.json builder.
+engine	INIT	opensquilla.engine — Agent core state machine.
+engine	BIG:agent.py:25051	Agent core — explicit state machine + tool loop.
+engine/hooks	INIT	Engine-level hook protocols.
+engine/hooks	BIG:defaults.py:211	Default hook implementations that reproduce the original inline behavior.
+engine/routing	INIT	Routing policy: pure post-classifier heuristic stages.
+engine/routing	BIG:policy.py:1181	Post-classifier routing policy: named heuristic stages over one decision.
+engine/steps	INIT	from opensquilla.engine.pipeline import TurnContext
+engine/steps	BIG:squilla_router.py:2552	Step 2: Squilla router — classify message complexity and route to appropriate model.
+engine/turn_runner	INIT	TurnRunner stage decomposition — public exports.
+engine/turn_runner	BIG:stream_consumer_stage.py:2294	Stage object for the agent stream consumer loop.
+eval	INIT	Measurement-only evaluation harnesses.
+eval	BIG:ensemble_benchmark.py:661	Measurement-only ensemble benchmark harness.
+gateway	INIT	from opensquilla.gateway.app import create_gateway_app
+gateway	BIG:rpc_sessions.py:12564	from __future__ import annotations
+gateway/rpc	INIT	Gateway RPC package.
+gateway/rpc	BIG:registry.py:650	RPC method registry and dispatcher.
+health	INIT	from opensquilla.health.model import FixStep, HealthFinding, build_report
+health	BIG:evaluator.py:2182	
+identity	INIT	from .bootstrap import AgentWorkspaceBootstrapResult, ensure_agent_workspace
+identity	BIG:workspace.py:316	import asyncio
+mcp	INIT	from __future__ import annotations
+mcp	BIG:sse.py:233	from __future__ import annotations
+mcp_server	INIT	Inbound MCP server bridge for OpenSquilla.
+mcp_server	BIG:bridge.py:295	from __future__ import annotations
+memory	INIT	from .backend import MemoryBackend
+memory	BIG:session_flush.py:3602	Synchronous session-end memory flush service.
+memory/dream	INIT	from __future__ import annotations
+memory/dream	BIG:runner.py:470	from __future__ import annotations
+memory/profile_import	INIT	from opensquilla.memory.profile_import.errors import (
+memory/profile_import	BIG:service.py:1692	from __future__ import annotations
+migration	INIT	
+migration	BIG:opensquilla_home.py:6618	OpenSquilla self-migration: import a legacy OpenSquilla home into this install.
+observability	INIT	Observability baseline: decision log + safety event log + replay.
+observability	BIG:update_check.py:738	Passive update-availability check.
+onboarding	INIT	from opensquilla.onboarding.audio_specs import (
+onboarding	BIG:flow.py:3464	from __future__ import annotations
+persistence	INIT	Persistence layer: schema migration + related primitives.
+persistence	BIG:meta_run_writer.py:1400	MetaRunWriter — persistence facade for meta-skill execution traces.
+plugins	INIT	
+plugins/tokenjuice	INIT	from .plugin import reduce_tool_result
+plugins/tokenjuice	BIG:matcher.py:722	
+provider	INIT	from .anthropic import AnthropicProvider
+provider	BIG:ensemble.py:7149	from __future__ import annotations
+recovery	INIT	Public RC4 Desktop recovery contracts.
+recovery	BIG:consolidate.py:4370	from __future__ import annotations
+runtime_packs	INIT	from __future__ import annotations
+runtime_packs	BIG:manager.py:2179	from __future__ import annotations
+safety	INIT	Agent safety baseline.
+safety	BIG:injection_guard.py:333	Prompt-injection defense primitives.
+sandbox	INIT	Sandbox & security-grading package.
+sandbox	BIG:integration.py:2329	Runtime facade for the sandbox subsystem.
+sandbox/backend	INIT	Sandbox backend implementations and selection helper.
+sandbox/backend	BIG:windows_default_runner.py:3389	# ruff: noqa: N801, N806
+scheduler	INIT	from .engine import SchedulerEngine
+scheduler	BIG:persistence.py:980	from __future__ import annotations
+search	INIT	from opensquilla.search.canonical import run_canonical_web_search
+search	BIG:canonical.py:630	from __future__ import annotations
+search/providers	INIT	
+search/providers	BIG:bocha.py:258	from __future__ import annotations
+session	INIT	from opensquilla.session.compaction import (
+session	BIG:storage.py:15265	from __future__ import annotations
+skills	INIT	Skills system for OpenSquilla.
+skills	BIG:loader.py:1681	from __future__ import annotations
+skills/bundled	INIT	from __future__ import annotations
+skills/bundled	BIG:_provider_http.py:352	Security boundaries shared by bundled provider media adapters.
+skills/bundled/AwesomeWebpageMetaSkill	INIT	
+skills/bundled/AwesomeWebpageMetaSkill/scripts	INIT	
+skills/bundled/AwesomeWebpageMetaSkill/scripts	BIG:media_bind_validate.py:429	
+skills/bundled/video-merger/src	INIT	Video Merger Library
+skills/bundled/video-merger/src	BIG:video_merger.py:325	Video Merger Core Library
+skills/creator	INIT	Meta-skill creator library.
+skills/creator	BIG:proposer.py:1172	from __future__ import annotations
+skills/creator/patterns	INIT	from pydantic import BaseModel
+skills/creator/patterns	BIG:schemas.py:124	from __future__ import annotations
+skills/hub	INIT	from opensquilla.skills.hub.source import SkillBundle, SkillMeta, SkillSource
+skills/hub	BIG:management.py:3459	from __future__ import annotations
+skills/meta	INIT	Meta-Skill subsystem — orchestrates fixed compositions of regular Skills.
+skills/meta	BIG:orchestrator.py:2664	MetaOrchestrator facade — run a MetaPlan as a fleet of one-shot sub-Agents.
+skills/meta/executors	INIT	Per-step executors for MetaOrchestrator.
+skills/meta/executors	BIG:skill_exec.py:908	Executor for ``skill_exec`` meta-steps.
+skills/retrieval	INIT	from __future__ import annotations
+skills/retrieval	BIG:lexical.py:155	Lexical (FTS5 + substring fallback) ranking layer for skill retrieval.
+skills/toolchains	INIT	from opensquilla.skills.toolchains.manager import (
+skills/toolchains	BIG:manager.py:2293	from __future__ import annotations
+squilla_router	INIT	
+squilla_router	BIG:v4_phase3.py:396	from __future__ import annotations
+squilla_router/models/v4.2_phase3_inference/runtime_src/src	INIT	
+squilla_router/models/v4.2_phase3_inference/runtime_src/src/router	INIT	
+squilla_router/models/v4.2_phase3_inference/runtime_src/src/router	BIG:features.py:477	Feature extraction for the squilla-router.
+squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference	INIT	
+squilla_router/models/v4.2_phase3_inference/runtime_src/src/router/inference	BIG:postprocess.py:214	
+squilla_router/self_learning	INIT	Squilla Router self-learning loop.
+squilla_router/self_learning	BIG:orchestrator.py:582	``maybe_run_update_router`` — the offline training entry point.
+tools	INIT	from opensquilla.tools import builtin as _builtin  # noqa: F401 — side-effect: register tools
+tools	BIG:dispatch.py:3239	Tool dispatch orchestrator.
+tools/builtin	INIT	from __future__ import annotations
+tools/builtin	BIG:shell.py:7831	from __future__ import annotations
+tools/policy	INIT	Tool dispatch policy pipeline.
+tools/policy	BIG:finalize.py:489	Single execution-status finalisation point.
+uninstall	INIT	Inventory-driven uninstaller for OpenSquilla.
+uninstall	BIG:inventory.py:481	Discovery: how OpenSquilla was installed and what it left on disk.

@@ -1,0 +1,361 @@
+===== mutation_attempts.py 
+27:class ArtifactMutationCleanupAmbiguousError(RuntimeError):
+36:_CANDIDATE_WRITER_METADATA_KEY = "_candidate_writer"
+39:def _candidate_proposal_digest(value: str | None) -> str | None:
+57:class MutationAttemptReservation:
+65:class MutationIntentObservation:
+74:class CandidateLoopState:
+88:class ArtifactCandidateLoopController:
+98:    def __init__(
+152:    def state(self) -> CandidateLoopState:
+167:    def candidate_epoch(self) -> int:
+171:    def candidate_sha256(self) -> str | None:
+175:    def candidate_artifact(self) -> ArtifactBlobRef | None:
+183:    def verification_token(self) -> str | None:
+187:    def change_set(self) -> ChangeSet | None:
+193:    def preview_handle(self) -> str:
+199:    def discard_blocked_by_other_finish(self) -> bool:
+209:    def _restore_candidate_writer_metadata(self, change_set: ChangeSet) -> None:
+233:    async def replay_candidate(
+260:    async def _replay_candidate_locked(
+316:    async def _ensure_document_state_revision(self) -> int:
+326:    async def ensure_draft(
+436:    async def stage_candidate(
+544:    async def record_verification(
+571:    async def invalidate_verification(self, *, reason: str | None = None) -> CandidateLoopState:
+585:    async def mark_verification_failed(self, reason: str | None = None) -> CandidateLoopState:
+590:    async def _recover_mutation_attempt_identity(self) -> MutationAttempt | None:
+627:    async def _ensure_discard_owner(self) -> None:
+690:    async def commit(
+925:    async def reconcile(self) -> tuple[CommitResult, ChangeSet] | None:
+1001:    async def _reject_draft_with_recovery(
+1088:    async def discard(self, *, actor: Actor, reason: str | None = None) -> ChangeSet:
+1132:    async def discard_without_candidate(self) -> None:
+1162:    async def reject(self, *, actor: Actor, reason: str | None = None) -> ChangeSet:
+1167:    async def finish(
+1201:class ArtifactMutationAttemptController:
+1204:    def __init__(
+1225:    def owns_commit(self, tool_use_id: str) -> bool:
+1233:    def _claim_commit(self, tool_use_id: str, proposal_sha256: str) -> None:
+1242:    def is_replay_conflict(self, tool_use_id: str) -> bool:
+1247:    async def replay_conflict_attempt(self, tool_use_id: str) -> MutationAttempt:
+1258:    async def replay_commit(
+1294:    def proposal_rejection_count(self) -> int:
+1299:    async def observe_intent(self, tool_use_id: str) -> MutationIntentObservation:
+1338:    async def reject_proposal(self, tool_use_id: str) -> None:
+1351:    async def reserve_commit(
+1436:    async def reconcile(self, tool_use_id: str) -> MutationAttempt:
+1473:    async def mark_failed(
+1488:    async def mark_applied(
+1502:    async def mark_ambiguous(
+1519:    async def mark_active_ambiguous(self, failure_code: str) -> MutationAttempt:
+===== mutation_outcomes.py 
+10:def document_mutation_outcome_from_attempt(
+===== service.py 
+43:_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+44:_FAILURE_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
+45:_MAX_PROMPT_ANNOTATION_BODY_BYTES = 16_384
+48:def _required(value: str, field: str) -> str:
+57:def _bounded_text(value: str, field: str, *, max_bytes: int) -> str:
+64:def _positive(value: int, field: str) -> int:
+70:def _nonnegative(value: int, field: str) -> int:
+76:def _bounded_limit(value: int) -> int:
+82:def _actor(actor: Actor) -> Actor:
+86:def _blob(blob: ArtifactBlobRef) -> ArtifactBlobRef:
+100:def _json_value(value: object, field: str) -> None:
+107:def _prompt_annotation_body(value: str) -> str:
+115:def _failure_code(value: str) -> str:
+122:def _lease_fields(lease: WriterLease | None) -> tuple[str | None, int | None]:
+131:class ArtifactSessionService:
+134:    def __init__(self, repository: ArtifactSessionRepository) -> None:
+138:    async def from_session_storage(
+154:    async def open(
+169:    async def close(self) -> None:
+172:    def allocate_id(self, prefix: str) -> str:
+177:    async def __aenter__(self) -> ArtifactSessionService:
+180:    async def __aexit__(self, *_: object) -> None:
+183:    async def create_document(
+206:    async def get_document(self, document_id: str) -> Document:
+209:    async def get_document_head(
+226:    async def adopt_document(
+245:    async def adopt_generated_deliverable(
+272:    async def reserve_document_import_attempt(
+332:    async def get_document_import_attempt(
+347:    async def list_document_import_attempts_for_recovery(
+362:    async def mark_document_import_candidate_cleaned(
+377:    async def get_document_source_binding(
+385:    async def get_document_source_binding_for_resource(
+402:    async def list_document_source_bindings(
+413:    async def apply_document_import_attempt(
+436:    async def fail_document_import_attempt(
+455:    async def reserve_document_publish_attempt(
+484:    async def get_document_publish_attempt(
+499:    async def list_document_publish_attempts_for_recovery(
+514:    async def mark_document_publish_promoted(
+529:    async def apply_document_publish_attempt(
+546:    async def fail_document_publish_attempt(
+565:    async def get_document_publication(
+573:    async def list_document_publications(
+590:    async def rename_document(
+605:    async def list_documents(
+618:    async def list_rejected_candidate_artifacts(
+629:    async def list_applied_candidate_artifacts(
+640:    async def mark_candidate_artifact_cleaned(
+662:    async def snapshot_session_heads(self, *, session_id: str) -> tuple[CommitResult, ...]:
+667:    async def fork_session_heads(
+684:    async def get_revision(self, revision_id: str) -> Revision:
+687:    async def list_revisions(
+698:    async def commit_revision(
+725:    async def restore_revision(
+750:    async def revert_revision(
+775:    async def acquire_writer_lease(
+790:    async def get_writer_lease(self, document_id: str) -> WriterLease | None:
+793:    async def renew_writer_lease(
+810:    async def release_writer_lease(self, *, lease: WriterLease, actor: Actor) -> None:
+820:    async def create_change_set(
+855:    async def get_change_set(self, change_set_id: str) -> ChangeSet:
+858:    async def is_candidate_loop_change_set(self, change_set_id: str) -> bool:
+865:    async def get_change_set_by_turn(
+876:    async def list_change_sets(
+889:    async def ready_change_set(
+908:    async def update_draft_change_set_candidate(
+934:    async def reject_change_set(
+949:    async def reject_draft_change_set_and_cleanup(
+977:    async def reject_candidate_draft_and_fail_attempt_for_recovery(
+1013:    async def list_draft_change_sets(
+1028:    async def list_applied_candidate_change_sets(
+1039:    async def apply_change_set(
+1070:    async def commit_draft_change_set_atomically(
+1134:    async def commit_change_set_atomically(
+1215:    async def reserve_mutation_attempt(
+1239:    async def reserve_mutation_attempt_with_status(
+1282:    async def reconcile_mutation_attempt(
+1295:    async def get_mutation_attempt_for_resolution(
+1308:    async def register_mutation_candidate(
+1330:    async def list_unresolved_mutation_attempts(
+1345:    async def list_mutation_attempts_by_turn_ids(
+1363:    async def mark_mutation_attempt_applied(
+1380:    async def mark_mutation_attempt_failed(
+1399:    async def mark_mutation_attempt_ambiguous(
+1420:    async def create_anchor(
+1456:    async def get_anchor(self, anchor_id: str) -> Anchor:
+1459:    async def create_prompt_annotation_with_anchor(
+1497:    async def create_prompt_annotation(
+1520:    async def get_prompt_annotation(self, annotation_id: str) -> PromptAnnotation:
+1525:    async def list_prompt_annotations(
+1544:    async def update_prompt_annotation(
+1560:    async def discard_prompt_annotation(
+1574:    async def preflight_prompt_annotations(
+1592:    async def get_edit_session(self, edit_session_id: str) -> EditSession:
+1595:    async def start_edit_session(
+1612:    async def validate_edit_session_for_save(
+1635:    async def heartbeat_edit_session(
+1655:    async def close_edit_session(
+1673:    async def list_audit_events(
+1686:    async def latest_audit_event(self, document_id: str) -> AuditEvent | None:
+1689:    async def audit_event_for_mutation(
+===== lifecycle.py 
+22:class ArtifactSessionPurgeResult:
+30:async def _table_exists(conn: Any, table: str) -> bool:
+38:async def purge_session_on_connection(
+===== models.py 
+10:class ArtifactKind(StrEnum):
+20:class ActorKind(StrEnum):
+28:class RevisionSource(StrEnum):
+38:class ChangeSetStatus(StrEnum):
+49:class AnchorKind(StrEnum):
+59:class AnchorState(StrEnum):
+66:class PromptAnnotationStatus(StrEnum):
+74:class MutationAttemptStatus(StrEnum):
+83:class DocumentSourceType(StrEnum):
+90:class DocumentImportMode(StrEnum):
+96:class EditSessionMode(StrEnum):
+102:class EditSessionStatus(StrEnum):
+112:class Actor:
+120:class ArtifactBlobRef:
+131:class Document:
+149:class Revision:
+170:    def artifact(self) -> ArtifactBlobRef:
+181:class ChangeSet:
+206:    def candidate_artifact(self) -> ArtifactBlobRef | None:
+230:class Anchor:
+247:class PromptAnnotation:
+269:class PreparedPromptAnnotationTarget:
+293:class MutationAttempt:
+317:class DocumentSourceBinding:
+336:class DocumentImportAttempt:
+365:class DocumentPublication:
+385:class DocumentPublishAttempt:
+411:class DocumentImportResult:
+420:class DocumentPublishResult:
+428:class EditSession:
+447:class WriterLease:
+461:class AuditEvent:
+481:class CommitResult:
+===== repository.py 
+61:Clock = Callable[[], int]
+64:MAX_PROMPT_ANNOTATIONS_PER_BATCH = 16
+65:MAX_PROMPT_ANNOTATION_BODY_BYTES = 16_384
+66:_MUTATION_ATTEMPT_TURN_QUERY_CHUNK_SIZE = 400
+71:_DURABLE_MUTATION_AUDIT_EVENT_TYPES = (
+81:class _SessionStorageBinding(Protocol):
+84:    def _write_transaction(
+91:    def read_transaction(
+97:    def connection_generation(self) -> int: ...
+100:class _StorageInitializationState:
+103:    def __init__(self) -> None:
+108:_STORAGE_INITIALIZATION: weakref.WeakKeyDictionary[
+113:def _storage_initialization_state(
+123:def _now_ms() -> int:
+127:def _new_id(prefix: str) -> str:
+131:def _json_dumps(value: object) -> str:
+135:def _json_object(raw: Any) -> dict[str, Any]:
+142:def _json_object_or_none(raw: Any) -> dict[str, Any] | None:
+148:def _json_operations(raw: Any) -> tuple[dict[str, Any], ...]:
+155:async def _fetchone(conn: Any, sql: str, params: Sequence[Any] = ()) -> Any | None:
+163:async def _fetchall(conn: Any, sql: str, params: Sequence[Any] = ()) -> list[Any]:
+171:def _document_from_row(row: Any) -> Document:
+177:def _revision_from_row(row: Any) -> Revision:
+184:def _change_set_from_row(row: Any) -> ChangeSet:
+193:def _anchor_from_row(row: Any) -> Anchor:
+202:def _prompt_annotation_from_row(row: Any) -> PromptAnnotation:
+208:def _mutation_attempt_from_row(row: Any) -> MutationAttempt:
+214:def _document_source_binding_from_row(row: Any) -> DocumentSourceBinding:
+221:def _document_import_attempt_from_row(row: Any) -> DocumentImportAttempt:
+229:def _document_publication_from_row(row: Any) -> DocumentPublication:
+235:def _document_publish_attempt_from_row(row: Any) -> DocumentPublishAttempt:
+241:async def get_prompt_annotation_on_conn(conn: Any, annotation_id: str) -> PromptAnnotation:
+254:async def preflight_prompt_annotations_on_conn(
+339:async def consume_prepared_prompt_annotations_on_conn(
+526:async def consume_prompt_annotations_on_conn(
+595:def _edit_session_from_row(row: Any) -> EditSession:
+602:def _writer_lease_from_row(row: Any) -> WriterLease:
+606:def _audit_event_from_row(row: Any) -> AuditEvent:
+613:class ArtifactSessionRepository:
+622:    def __init__(
+638:    def allocate_id(self, prefix: str) -> str:
+644:    async def from_session_storage(
+674:    async def open(
+714:    async def __aenter__(self) -> ArtifactSessionRepository:
+717:    async def __aexit__(self, *_: object) -> None:
+720:    async def close(self) -> None:
+729:    def _transaction(self, operation: str) -> AbstractAsyncContextManager[Any]:
+734:    def _read_transaction(self, operation: str) -> AbstractAsyncContextManager[Any]:
+739:    async def initialize(self) -> None:
+746:    async def _get_document_on_conn(self, conn: Any, document_id: str) -> Document:
+756:    async def _get_revision_on_conn(self, conn: Any, revision_id: str) -> Revision:
+766:    async def _get_change_set_on_conn(self, conn: Any, change_set_id: str) -> ChangeSet:
+776:    async def _get_anchor_on_conn(self, conn: Any, anchor_id: str) -> Anchor:
+786:    async def _get_prompt_annotation_on_conn(
+793:    async def _get_mutation_attempt_on_conn(
+814:    async def _get_document_source_binding_on_conn(
+828:    async def _get_document_import_attempt_on_conn(
+849:    async def _get_document_publication_on_conn(
+863:    async def _get_document_publish_attempt_on_conn(
+884:    async def _get_edit_session_on_conn(self, conn: Any, edit_session_id: str) -> EditSession:
+894:    async def _append_audit(
+933:    async def create_document(
+964:    async def _create_document_on_conn(
+1033:    async def adopt_document(
+1090:    async def adopt_generated_deliverable(
+1232:    async def get_document(self, document_id: str) -> Document:
+1236:    async def get_document_head(
+1256:    async def reserve_document_import_attempt(
+1353:    async def get_document_import_attempt(
+1366:    async def list_document_import_attempts_for_recovery(
+1405:    async def mark_document_import_candidate_cleaned(
+1446:    async def get_document_source_binding(
+1453:    async def get_document_source_binding_for_resource(
+1471:    async def list_document_source_bindings(
+1490:    async def apply_document_import_attempt(
+1633:    async def fail_document_import_attempt(
+1669:    async def reserve_document_publish_attempt(
+1765:    async def get_document_publish_attempt(
+1778:    async def list_document_publish_attempts_for_recovery(
+1807:    async def mark_document_publish_promoted(
+1847:    async def apply_document_publish_attempt(
+1953:    async def fail_document_publish_attempt(
+1989:    async def get_document_publication(
+1996:    async def list_document_publications(
+2021:    async def rename_document(
+2060:    async def list_documents(
+2085:    async def snapshot_session_heads(
+2111:    async def fork_session_heads(
+2220:    async def get_revision(self, revision_id: str) -> Revision:
+2224:    async def list_revisions(
+2244:    async def _validate_writer_lease(
+2267:    async def _commit_revision_on_conn(
+2386:    async def commit_revision(
+2417:    async def _copy_revision_as_new_head(
+2451:    async def restore_revision(
+2479:    async def revert_revision(
+2507:    async def acquire_writer_lease(
+2581:    async def get_writer_lease(self, document_id: str) -> WriterLease | None:
+2594:    async def renew_writer_lease(
+2641:    async def release_writer_lease(
+2675:    async def create_change_set(
+2742:    async def get_change_set(self, change_set_id: str) -> ChangeSet:
+2746:    async def get_change_set_by_turn(
+2766:    async def _is_candidate_loop_change_set_on_conn(
+2795:    async def is_candidate_loop_change_set(self, change_set_id: str) -> bool:
+2811:    async def list_change_sets(
+2844:    async def list_draft_change_sets(
+2901:    async def list_applied_candidate_change_sets(
+2972:    async def list_rejected_candidate_artifacts(
+3102:    async def list_applied_candidate_artifacts(
+3207:    async def mark_candidate_artifact_cleaned(
+3251:    async def ready_change_set(
+3309:    async def update_draft_change_set_candidate(
+3386:    async def reject_change_set(
+3435:    async def _reject_draft_change_set_and_cleanup_on_conn(
+3546:    async def reject_draft_change_set_and_cleanup(
+3575:    async def reject_candidate_draft_and_fail_attempt_for_recovery(
+3609:    async def apply_change_set(
+3682:    async def commit_draft_change_set_atomically(
+3798:    async def commit_change_set_atomically(
+4015:    async def reserve_mutation_attempt_with_status(
+4176:    async def reserve_mutation_attempt(
+4200:    async def register_mutation_candidate(
+4272:    async def list_unresolved_mutation_attempts(
+4300:    async def list_mutation_attempts_by_turn_ids(
+4341:    async def reconcile_mutation_attempt(
+4360:    async def get_mutation_attempt_for_resolution(
+4381:    async def _mutation_result_refs_on_conn(
+4430:    async def _mark_mutation_attempt_applied_on_conn(
+4501:    async def _mark_mutation_attempt_failed_on_conn(
+4559:    async def _mark_mutation_attempt(
+4635:    async def mark_mutation_attempt_applied(
+4654:    async def mark_mutation_attempt_failed(
+4673:    async def mark_mutation_attempt_ambiguous(
+4693:    async def create_anchor(
+4755:    async def get_anchor(self, anchor_id: str) -> Anchor:
+4759:    async def _insert_prompt_annotation_on_conn(
+4798:    async def create_prompt_annotation_with_anchor(
+4925:    async def create_prompt_annotation(
+5020:    async def get_prompt_annotation(self, annotation_id: str) -> PromptAnnotation:
+5024:    async def list_prompt_annotations(
+5056:    async def update_prompt_annotation(
+5091:    async def discard_prompt_annotation(
+5125:    async def preflight_prompt_annotations(
+5144:    async def start_edit_session(
+5220:    async def get_edit_session(self, edit_session_id: str) -> EditSession:
+5224:    async def validate_edit_session_for_save(
+5255:    async def heartbeat_edit_session(
+5312:    async def close_edit_session(
+5369:    async def list_audit_events(
+5392:    async def latest_audit_event(self, document_id: str) -> AuditEvent | None:
+5409:    async def audit_event_for_mutation(
+===== artifact_mutation_recovery.py 
+25:class ArtifactMutationRecoverySummary:
+34:class ArtifactDraftRecoverySummary:
+43:async def _cleanup_rejected_candidate_journal(
+60:async def _cleanup_candidate_artifact_records(
+128:async def _cleanup_applied_candidate_journal(
+175:def _merge(
+190:async def _mark_ambiguous(
+205:async def _delete_journaled_candidate(
+220:async def _reject_candidate_draft_with_retry(
+272:def _verify_candidate_bucket(
+287:async def _reconcile_one(
+455:async def reconcile_pending_artifact_mutations(
+478:async def reject_orphaned_artifact_drafts(

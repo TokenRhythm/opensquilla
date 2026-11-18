@@ -1,0 +1,23 @@
+=== src/opensquilla/engine/steps/squilla_router.py exists=true
+  L1: """Step 2: Squilla router — classify message complexity and route to appropriate model.
+=== src/opensquilla/engine/steps/resolve_model.py exists=true
+  L1: """Step 1: Resolve model from config."""
+=== src/opensquilla/engine/steps/prompt_cache.py exists=true
+  L1: """Step 4: annotate system prompt with provider cache breakpoints."""
+=== src/opensquilla/engine/router_tiers.py exists=false
+=== src/opensquilla/router_tiers.py exists=true
+  L1: """Canonical router tier identifiers, legacy aliases, and the typed tier view."""
+  :12 TEXT_TIERS: tuple[str, str, str, str] = ("c0", "c1", "c2", "c3")
+=== src/opensquilla/channels/registry.py exists=true
+  L1: """Discovery-backed registry for gateway-managed channel entry models/builders."""
+  :34 _INTERNAL = frozenset({"manager", "registry", "transports", "types"})
+  :39 _HIDDEN = frozenset({"msteams"})
+  :46 "whatsapp": _PLAIN_TEXT_MARKDOWN_HINT,
+  :47 "signal": _PLAIN_TEXT_MARKDOWN_HINT,
+  :48 "sms": _PLAIN_TEXT_MARKDOWN_HINT,
+  :76 and name not in _INTERNAL
+  :77 and name not in _HIDDEN
+=== src/opensquilla/sandbox/integration.py exists=true
+  L1: """Runtime facade for the sandbox subsystem.
+=== src/opensquilla/engine/agent.py exists=true
+  L1: """Agent core — explicit state machine + tool loop.

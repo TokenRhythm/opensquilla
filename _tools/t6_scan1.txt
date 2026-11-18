@@ -1,0 +1,244 @@
+===== orchestrator.py 
+123:def _persistence_safe_step_inputs(value: Any) -> Any:
+144:def _safe_meta_run_id(value: Any = "") -> str:
+162:def _seed_fresh_meta_run_id(inputs: dict[str, Any]) -> str:
+170:def _preserve_meta_run_id(
+184:def _persisted_meta_run_id(record: Any) -> str:
+196:async def _to_thread(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+235:def _preflight_confirmation_run_id(inputs: dict[str, Any]) -> str:
+251:def _is_confirmable_preflight_run(
+303:def _meta_artifact_event(payload: dict[str, Any]) -> ArtifactEvent:
+330:def _contract_items(raw: Any) -> list[str]:
+351:def _format_contract_list(items: list[str], *, none_label: str = "无") -> str:
+357:def _required_section_presence(text: str, sections: list[str]) -> tuple[list[str], list[str]]:
+369:def _audit_output_contract(text: str, output_contract: dict[str, Any]) -> dict[str, Any]:
+396:def _format_presence_line(label: str, items: list[str], *, none_label: str = "无") -> str:
+402:def _contract_labels(language: str | None) -> dict[str, str]:
+430:def _append_output_contract_block(
+476:def _last_non_empty_step_output(step_outputs: dict[str, str]) -> str:
+483:def _empty_final_text_fallback(plan: MetaPlan, inputs: dict[str, Any]) -> str:
+499:def _verify_declared_artifacts(
+571:def _append_artifact_verification_notice(text: str, report: dict[str, Any]) -> str:
+588:def _step_usage_from_tracker(
+623:def _metadata_for_meta_subagent(base_config: AgentConfig) -> dict[str, Any]:
+705:def _derive_meta_subagent_config(
+736:class MetaOrchestrator:
+750:    def __init__(
+824:    def _step_persistence_hooks(
+900:    async def _persist_seed_outputs(
+1017:    async def _finish_resumed_awaiting_step(
+1035:    async def run(self, match: MetaMatch) -> MetaResult:
+1049:    async def iter_events(
+1327:    async def _yield_skill_view_preface(
+1338:    def _is_memory_step(step: MetaStep, effective_skill: str) -> bool:
+1356:    async def _dispatch_step_stream(
+1540:    async def _dispatch_one_step(
+1587:    async def run_once(
+1613:    async def resume(
+1654:    async def resume_with_payload(
+1772:    async def iter_resume_events(
+1919:    async def _resolve_final_text(
+1982:    async def _summarize_step_outputs(
+2036:    async def _repair_final_text_language(
+2069:def _merge_clarify_defaults(
+2110:def _format_clarify_reply_for_autofill(filled_fields: dict[str, Any]) -> str:
+2123:def _inject_additional_notes_into_inputs(
+2156:def make_agent_runner_from_parent(
+2222:    async def _runner(system_prompt: str, user_message: str) -> AsyncIterator[AgentEvent]:
+2417:def make_llm_chat_from_provider(
+2475:    async def _chat(system_prompt: str, user_message: str) -> str:
+2595:def make_tool_invoker_from_handler(
+2616:    async def _invoke(tool_name: str, arguments: dict[str, Any]) -> str:
+===== readiness.py 
+46:def configured_meta_readiness_env_aliases(
+81:def configured_meta_skill_runtime_env(
+120:def meta_readiness_context(
+178:class MetaSetupAction:
+201:    def to_dict(self) -> dict[str, Any]:
+221:class MetaManualSetupAction:
+234:    def to_dict(self) -> dict[str, Any]:
+249:class MetaSkillReadiness:
+264:    def status(self) -> str:
+267:    def to_dict(self) -> dict[str, Any]:
+288:class _ReadinessCollector:
+300:def assess_meta_skill_readiness(
+378:    def lookup(name: str) -> SkillSpec | None:
+386:    def visit(current: SkillSpec) -> None:
+481:def _collect_provider_readiness(
+532:def _collect_setup_actions(
+667:def format_meta_setup_error(name: str, readiness: MetaSkillReadiness) -> str:
+681:def _referenced_skill_names(spec: SkillSpec) -> list[str]:
+692:    def append(raw: object) -> None:
+===== meta_preflight_protocol.py 
+32:def decode_preflight_fields(value: str) -> dict[str, Any]:
+50:def display_text_from_preflight_confirmation(user_message: str) -> str | None:
+60:def strip_preflight_confirmation_protocol_text(text: str) -> str | None:
+===== skill_tools.py 
+49:def _reject_guest_skill_tool(tool_name: str) -> None:
+57:class _NoCatalogMutationError(Exception):
+60:    def __init__(self, result: Any) -> None:
+65:def _skill_available(name: str) -> bool:
+77:def _active_catalog() -> Any | None:
+83:def _active_skills() -> list[Any]:
+94:def _active_skill(name: str) -> Any | None:
+107:def _expanded_skill_body(skill: Any) -> str:
+122:async def _pinned_resource_tree_matches(skill: Any) -> bool:
+145:def _resource_generation_mismatch(name: str) -> str:
+152:def _managed_resource_manifest(
+208:def _sanitize_yaml_value(value: str) -> str:
+213:def _render_skill_md(
+240:def _cap_output(value: bytes | str, limit: int = _INSTALL_OUTPUT_LIMIT) -> str:
+251:def _validate_install_value(value: str, pattern: re.Pattern[str], label: str) -> str:
+259:def _argv_for_install_spec(spec: SkillInstallSpec) -> list[str]:
+296:def _find_install_spec(skill_name: str, install_id: str) -> SkillInstallSpec:
+317:def _community_result_to_dict(row: Any, installed: Any) -> dict[str, Any]:
+333:async def _run_install_argv(argv: list[str]) -> tuple[int, str, str, bool]:
+364:def create_skill_tools(
+400:    async def skill_list() -> str:
+461:    async def skill_view(name: str, file_path: str | None = None) -> str:
+541:    async def skill_search_community(
+633:    async def skill_install_community(
+772:    async def install_skill_deps(
+844:    async def skill_create(
+919:    async def skill_edit(
+973:    async def skill_delete(name: str) -> str:
+===== capability_runtime.py 
+82:class CapabilityProviderCandidate:
+97:class CapabilityRequirement:
+107:    def provider_id(self) -> str:
+113:    def model(self) -> str:
+120:class CapabilityConnectionStatus:
+134:    def provider_id(self) -> str:
+140:class CapabilityConnectionLease:
+150:    def ready(self) -> bool:
+155:class _ActiveProviderResolution:
+236:def _trusted_paid_step_contracts() -> dict[str, tuple[str, str]]:
+261:def _validate_short_drama_capability_contract(
+334:def _validate_awesome_webpage_capability_contract(
+438:def trusted_capability_consumers_for_meta_plan(
+485:    def resolve_skill(name: str) -> Any | None:
+549:def capability_requirements_for_consumers(
+566:def capability_manifest_env_aliases_for_consumers(
+583:def capability_registered_consumers() -> tuple[str, ...]:
+589:def capability_supported_readiness_env_aliases() -> tuple[str, ...]:
+609:def capability_ambient_credential_env_names() -> tuple[str, ...]:
+639:def capability_provider_display_name(provider_id: str) -> str:
+656:def _text(value: Any) -> str:
+660:def _valid_http_base_url(value: str) -> bool:
+681:def _valid_http_proxy_url(value: str) -> bool:
+702:def _copy_config(config: Any) -> Any:
+709:def _active_provider_config(
+795:def _active_credential_endpoint_mismatch(
+814:def _connection_source(credential_source: str) -> str:
+826:def _status_from_resolution(
+857:def _profile_pool_acquirer(*, acquire: bool):
+867:def _legacy_openrouter_connection(
+923:def _resolve_capability_candidate(
+1033:def _resolve_capability_connection(
+1074:def resolve_capability_status(
+1088:def lease_capability_connection(
+1104:def capability_runtime_env_for_consumers(
+===== tree.py 
+15:def _tree_entries(directory: Path) -> list[Path]:
+24:def compute_tree_state(directory: Path) -> str:
+52:def compute_tree_sha256(directory: Path) -> str:
+===== manifest.py 
+76:class SkillCompileProfile(StrEnum):
+84:class SkillManifestValidation:
+98:    def ok(self) -> bool:
+102:class _UniqueKeySafeLoader(yaml.SafeLoader):
+105:    def __init__(self, stream: Any) -> None:
+109:    def compose_node(
+139:def _construct_unique_mapping(
+173:def _string_list(value: object) -> list[str]:
+181:def _explicit_bool(value: object, *, default: bool) -> bool:
+202:def _is_explicit_bool(value: object) -> bool:
+219:def _community_string_list(value: object) -> list[str]:
+230:def _community_platform_mapping(frontmatter: dict) -> dict[object, object]:
+260:def _community_install_specs(raw: object) -> list[SkillInstallSpec]:
+297:def resolve_community_skill_metadata(frontmatter: dict) -> SkillPlatformMeta | None:
+317:    def text(field: str) -> str:
+337:def _validated_skill_name(value: object) -> str:
+344:def parse_skill_frontmatter(text: str) -> tuple[dict, str]:
+369:def _parse_skill_frontmatter_strict(text: str) -> tuple[dict, str]:
+384:def resolve_skill_metadata(frontmatter: dict) -> SkillPlatformMeta | None:
+472:def resolve_skill_provenance(frontmatter: dict) -> SkillProvenance:
+486:def skill_instance_id(*, layer: SkillLayer, file_path: str) -> str:
+494:def _compile_community_instruction_manifest(
+557:def compile_skill_manifest(
+689:def _diagnostic(
+704:def _validate_string_list(
+722:def _validate_platform_metadata_mapping(
+823:def _validate_known_manifest_types(
+971:def _validate_unsupported_dialect_fields(
+978:    def inspect(
+1008:    def inspect_platform(mapping: dict[object, object], *, prefix: str) -> None:
+1035:def _validate_degraded_dialect_fields(
+1049:    def inspect(mapping: dict[object, object], *, prefix: str = "") -> None:
+1069:    def inspect_platform(mapping: dict[object, object], *, prefix: str) -> None:
+1089:def _validate_degraded_body_features(
+1109:def validate_hub_candidate(
+===== manager.py 
+68:class UnsupportedToolchainError(ToolchainError):
+72:class ToolchainProbeError(ToolchainError):
+77:class ActivationReceipt:
+94:class CapabilityReport:
+118:def managed_toolchain_state_scope(configured_state_dir: str | Path | None):
+133:def toolchains_root(root: Path | None = None) -> Path:
+146:def _ensure_root(root: Path) -> None:
+162:def _notify(progress_cb: ProgressCallback | None, current: int, total: int) -> None:
+167:def _download(
+188:def _download_pinned(
+246:def _relocate_cataloged_archive_member(
+278:def _install_auxiliary_assets(
+343:def _find_payload_bins(payload: Path, descriptor: ToolchainDescriptor) -> tuple[Path, ...]:
+356:def _find_in_bins(name: str, bin_dirs: tuple[Path, ...]) -> Path | None:
+368:def _run_probes(
+400:def _run_checked(
+430:def _validate_paper_probe_quality(
+478:def _validate_paper_probe_source(source: str) -> None:
+488:def _paper_probe_source() -> str:
+515:def _capability_resource_path(
+539:def _paper_capability(
+630:def _prepare_macos_media_payload(
+685:def _ffmpeg_media_capability(
+887:def _run_post_install(
+902:def _run_capability_only(
+925:def _atomic_json(path: Path, value: Mapping[str, Any]) -> None:
+944:def _read_json(path: Path) -> dict[str, Any] | None:
+952:def _receipt_payload(
+980:def _external_receipt_payload(
+1008:def _write_activation(root: Path, receipt: dict[str, Any]) -> None:
+1020:def _valid_existing_package(package: Path, descriptor: ToolchainDescriptor) -> bool:
+1072:def _backfill_package_marker_layout(
+1106:def _canonical_receipt_relative_path(value: object) -> str | None:
+1119:def _historical_receipt_attests_layout(
+1153:def _contained_existing_package_path(
+1169:def backfill_legacy_historical_marker_layout(
+1305:def _manifest_entry(path: Path, *, package: Path) -> dict[str, Any]:
+1327:def _manifest_tree_candidates(package: Path, root: Path) -> list[Path]:
+1376:def _payload_manifest(
+1407:def package_payload_matches(
+1432:def _package_marker(
+1465:def _component_package(root: Path, descriptor: ToolchainDescriptor) -> Path:
+1475:def _descriptor_resources(descriptor: ToolchainDescriptor) -> dict[str, str]:
+1482:def _activation_receipt_from_mapping(value: Mapping[str, Any]) -> ActivationReceipt:
+1506:def _current_activation_receipt(
+1541:def _activate_existing_package(
+1580:def _reuse_existing_package(
+1611:def _quarantine_package(package: Path) -> Path:
+1617:def _promote_package_payload(payload: Path, package: Path) -> None:
+1640:def _restore_quarantined_package(package: Path, quarantine: Path) -> None:
+1649:def _discard_quarantined_package(quarantine: Path | None) -> None:
+1658:def install_component(
+1684:def _install_component_unlocked(
+1816:def _brew_prefix(brew: str, formula: str) -> Path | None:
+1835:def _install_brew_component(
+1950:def rollback_component(component_id: str, *, root: Path | None = None) -> bool:
+1967:def _rollback_component_unlocked(
+2050:def _package_from_receipt(root: Path, receipt: Mapping[str, Any]) -> Path:
+2063:def invalidate_probe_cache(component_id: str | None = None) -> None:
+2075:def _probe_cache_key(
+2099:def _cached_probe(key: str) -> CapabilityReport | None:
+2111:def _store_probe(key: str, report: CapabilityReport) -> CapabilityReport:
+2117:def probe_component(

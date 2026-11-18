@@ -1,0 +1,10 @@
+analysis/00-repo-map.md :: lines=530 cites=481 distinct=393 files=200 suffix=8 prose=30 selfref=0 HARD=23 SOFT=10
+analysis/10-engine-session-context.md :: lines=712 cites=293 distinct=250 files=73 suffix=119 prose=44 selfref=6 HARD=14 SOFT=12
+analysis/20-router-provider-cost.md :: lines=337 cites=204 distinct=188 files=53 suffix=76 prose=16 selfref=1 HARD=18 SOFT=3
+analysis/30-tools-sandbox-safety.md :: lines=936 cites=447 distinct=398 files=109 suffix=89 prose=42 selfref=4 HARD=37 SOFT=7
+analysis/40-gateway-and-surfaces.md :: lines=643 cites=248 distinct=225 files=75 suffix=39 prose=53 selfref=2 HARD=23 SOFT=9
+analysis/50-skills-memory-scheduler-artifacts.md :: lines=766 cites=285 distinct=260 files=124 suffix=69 prose=22 selfref=1 HARD=4 SOFT=9
+analysis/60-platform-ops.md :: lines=1112 cites=376 distinct=325 files=120 suffix=100 prose=176 selfref=4 HARD=113 SOFT=17
+analysis/70-cross-module-flows.md :: lines=947 cites=683 distinct=564 files=233 suffix=0 prose=50 selfref=38 HARD=6 SOFT=20
+analysis/80-customization-and-borrowing.md :: lines=378 cites=463 distinct=375 files=182 suffix=6 prose=16 selfref=32 HARD=15 SOFT=4
+TOTAL hard=253 soft=91

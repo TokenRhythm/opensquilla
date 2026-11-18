@@ -1,0 +1,14 @@
+desktop/electron/runtime/runtime-pack-catalog.json:13 => total=147 :: 13: "trustedArchiveSha256": [],
+packages/opensquilla-tui-host/pyproject.toml:96-133 => total=28 :: 
+pyproject.toml:96-133 => total=252 :: 96: [project.scripts] | 97: opensquilla = "opensquilla.cli.main:app" | 98: gateway = "opensquilla.cli.main:gateway_app" | 99:  | 100: [build-system] | 101: requires = ["hatchling>=1.31,<2"] | 102: build-backend = "hatchling.build" | 103:  | 104: [tool.hatch.build.hooks.custom] | 105: # Standard wheel/sdist builds fail closed unless the generated WebUI matches | 106: # the current frontend source. Editable installs intentionally skip this hook. | 107:  | 108: [tool.hatch.build.targets.wheel] | 109: packages = ["src/opensquilla"] | 110: # Hatch normally honors .gitignore. This explicit artifact 
+Formula/opensquilla.rb:13 => total=69 :: 13: sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+Formula/opensquilla.rb:60 => total=69 :: 60: See service-units/README.md for the per-platform install + opt-in
+src/opensquilla/runtime_packs/catalog.py:4 => total=320 :: 4: Download origins are fixed in :mod:`opensquilla.runtime_packs.sources` so a remotely
+src/opensquilla/gateway/config.py:1284 => total=3502 :: 1284: require_router_runtime: bool = True
+src/opensquilla/gateway/config.py:1305 => total=3502 :: 1305: upgrade_to_c3_compaction_enabled: bool = True
+src/opensquilla/engine/pricing.py:143 => total=748 :: 143: def estimate_cost(
+src/opensquilla/usage_reasons.py:12-77 => total=117 :: 12: _INTERNAL_USAGE_UNKNOWN_REASONS = frozenset( | 13: { | 14: "cancelled", | 15: "cancelled_before_provider_request", | 16: "direct_request_failed", | 17: "iteration_timeout", | 18: "missing_or_invalid_usage_receipt", | 19: "model_repetition_loop_detected", | 20: "process_restarted", | 21: "provider_error", | 22: "provider_exception", | 23: "provider_stream_ended_without_usage", | 24: "total_timeout", | 25: "usage_unknown", | 26: } | 27: ) | 28:  | 29: # Exact provider values only.  Never retain a merely well-formed third-party | 30: # string: its apparent code may still embed customer- or re
+src/opensquilla/engine/routing/artifact_policy.py:17 => total=118 :: 17: class ArtifactRoutingUnavailableError(RuntimeError):
+src/opensquilla/sandbox/policy_store.py:147 => total=169 :: 147: def pin_sandbox_policy(context: Any, config: Any) -> Any:
+src/opensquilla/gateway/routing.py:489 => total=796 :: 489: def tool_context_from_envelope(
+service-units/systemd/opensquilla.service:1 => total=37 :: 1: # OpenSquilla Linux systemd --user unit — user-scope only.

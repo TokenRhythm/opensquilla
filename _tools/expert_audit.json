@@ -1,0 +1,513 @@
+{
+ "base": "D:\\Harness专用\\专家市场",
+ "top_level": {
+  "avatars": {
+   "files": 792,
+   "bytes": 329352676
+  },
+  "experts.csv": {
+   "file": true,
+   "bytes": 556585
+  },
+  "expert_center.json": {
+   "file": true,
+   "bytes": 1158100
+  },
+  "externalExpert.json": {
+   "file": true,
+   "bytes": 38592
+  },
+  "featuredScenes.csv": {
+   "file": true,
+   "bytes": 303
+  },
+  "featuredScenes.json": {
+   "file": true,
+   "bytes": 14567
+  },
+  "internalExpert.json": {
+   "file": true,
+   "bytes": 50800
+  },
+  "manifest_downloaded.json": {
+   "file": true,
+   "bytes": 536767
+  },
+  "plugins": {
+   "files": 714,
+   "bytes": 7404107
+  },
+  "README.md": {
+   "file": true,
+   "bytes": 2083
+  },
+  "skills": {
+   "files": 433,
+   "bytes": 46063445
+  },
+  "teams.csv": {
+   "file": true,
+   "bytes": 124062
+  },
+  "_failed_final.txt": {
+   "file": true,
+   "bytes": 18629
+  },
+  "_failed_plugins_report.txt": {
+   "file": true,
+   "bytes": 34120
+  },
+  "_meta": {
+   "files": 4,
+   "bytes": 67062
+  },
+  "_web": {
+   "files": 5,
+   "bytes": 139977611
+  }
+ },
+ "counts": {
+  "experts": 465,
+  "teams": 55
+ },
+ "id_patterns": {
+  "other:#ont#nt#r##tion#xp#rtPro": 4,
+  "other:#lou#OpsT##m": 2,
+  "other:G#m###sign#r": 2,
+  "other:So#tw#r##omp#ny": 2,
+  "other:Tr##ing#g#ntT##m": 2,
+  "other:Op#nSp###o#T##m": 2,
+  "other:GPTR#s##r#h#rT##m": 2,
+  "other:Sto#kP#rtn#rT##m": 2,
+  "other:Inv#stm#ntM#st#rsT##m": 2,
+  "other:#ngin##ring#ssur#n##T##m": 2,
+  "other:HrOp#r#tionsT##m": 2,
+  "other:M#rk#ting##mp#ignT##m": 2,
+  "other:Pro#u#tStr#t#gyT##m": 2,
+  "other:S#l#s##ttl#T##m": 2,
+  "other:#h#tL#wT##m": 2,
+  "other:So#tw#r#Workshop": 2,
+  "other:#Sh#r##n#lysis": 2,
+  "other:Rum#ullst##kT##m": 2,
+  "other:##sign#ngin#T##m": 2,
+  "other:#i##t##opilot": 2
+ },
+ "id_dupes": [
+  "GameDesigner",
+  "ContentCreationExpertProd",
+  "Nuwa",
+  "BiddingStrategist",
+  "FortuneMaster",
+  "LazyTravelPlanner",
+  "NewsBriefingExpert",
+  "NovelCreator",
+  "PersonalFitnessCoach",
+  "PersonalKnowledgeArchitect",
+  "PromptEngineer",
+  "StudyPlanner",
+  "WorldcupBuddy",
+  "CareerBroker",
+  "TideriderSentiment",
+  "PanshiCustomerVisitAgent",
+  "HrDigitalExpert"
+ ],
+ "promptFile_ext": {
+  ".md": 464,
+  "": 1
+ },
+ "promptFile_topdirs": {
+  "\\plugins\\game-designer\\agents": 2,
+  "\\plugins\\content-creation-expert-prod\\agents": 2,
+  "\\plugins\\nuwa\\agents": 2,
+  "\\plugins\\bidding-strategist\\agents": 2,
+  "\\plugins\\fortune-master\\agents": 2,
+  "\\plugins\\lazy-travel-planner\\agents": 2,
+  "\\plugins\\news-briefing-expert\\agents": 2,
+  "\\plugins\\novel-creator\\agents": 2,
+  "\\plugins\\personal-fitness-coach\\agents": 2,
+  "\\plugins\\personal-knowledge-architect\\agents": 2
+ },
+ "prompt_meta": {
+  "unique_prompt_files": 447,
+  "present": 0,
+  "missing": 447,
+  "missing_sample": [
+   "/plugins/a-share-analysis/agents/a-share-advisor.md",
+   "/plugins/ab-experiment-analyst/agents/ab-experiment-analyst.md",
+   "/plugins/academic-journal-selector/agents/academic-journal-selector-team-lead.md",
+   "/plugins/accessibility-auditor/agents/accessibility-auditor.md",
+   "/plugins/accounts-payable-agent/agents/accounts-payable-agent.md",
+   "/plugins/ad-creative-strategist/agents/ad-creative-strategist.md",
+   "/plugins/ad-tracking-expert/agents/ad-tracking-expert.md",
+   "/plugins/adort-design-expert/agents/adort-design-expert.md",
+   "/plugins/agent-identity-trust-expert/agents/agent-identity-trust-expert.md",
+   "/plugins/agent-orchestrator/agents/agent-orchestrator.md"
+  ],
+  "with_frontmatter": 0,
+  "frontmatter_keys": {},
+  "trace_token_freq": {}
+ },
+ "json_fields": {
+  "expert_center.json": {
+   "shape": "dict",
+   "sample_keys": [
+    "$schema",
+    "author",
+    "categories",
+    "experts",
+    "lastUpdated",
+    "paths",
+    "version"
+   ]
+  },
+  "manifest_downloaded.json": {
+   "shape": "dict",
+   "sample_keys": [
+    "base",
+    "experts",
+    "generated",
+    "totalEntries"
+   ]
+  },
+  "externalExpert.json": {
+   "shape": "dict",
+   "sample_keys": [
+    "$schema",
+    "author",
+    "categories",
+    "description",
+    "experts",
+    "lastUpdated",
+    "paths",
+    "version"
+   ]
+  },
+  "internalExpert.json": {
+   "shape": "dict",
+   "sample_keys": [
+    "$schema",
+    "author",
+    "categories",
+    "description",
+    "experts",
+    "lastUpdated",
+    "paths",
+    "version"
+   ]
+  }
+ },
+ "brand_hits": {
+  "workbuddy": 82,
+  "tencent": 78,
+  "腾讯": 64,
+  "腾讯云": 36,
+  "文档": 24,
+  "ima": 19,
+  "微信": 7,
+  "CODING": 6,
+  "wechat": 4,
+  "wecom": 2
+ },
+ "brand_sample_ids": {
+  "ima": [
+   "AiContentCreatorTeam",
+   "AiContentCreatorTeam",
+   "AiImagePromptEngineer",
+   "BrandGuardian",
+   "ChatcutVideoEditor",
+   "CorpCreditDueDiligence"
+  ],
+  "文档": [
+   "ApiDev",
+   "DesignMdArchitect",
+   "DocumentGenerationExpert",
+   "DocumentProcessingExpert",
+   "EngineeringAssuranceTeam",
+   "EngineeringAssuranceTeam"
+  ],
+  "微信": [
+   "ContentDistributionTeam",
+   "ContentDistributionTeam",
+   "DeepResearchExpert",
+   "PrivateDomainOperationsExpert",
+   "WeChatMiniProgramDeveloper",
+   "WechatChannelsStrategist"
+  ],
+  "wechat": [
+   "PrivateDomainOperationsExpert",
+   "WeChatMiniProgramDeveloper",
+   "WechatChannelsStrategist",
+   "WechatOfficialAccountExpert"
+  ],
+  "腾讯": [
+   "APMPerformanceExpert",
+   "AladinTestDesign",
+   "AndonQExpert",
+   "AntiScamAgent",
+   "CapacityExpert",
+   "ChaosExpert"
+  ],
+  "tencent": [
+   "APMPerformanceExpert",
+   "AbExperimentAnalyst",
+   "AladinTestDesign",
+   "AndonQExpert",
+   "AntiScamAgent",
+   "CapacityExpert"
+  ],
+  "腾讯云": [
+   "APMPerformanceExpert",
+   "AladinTestDesign",
+   "AndonQExpert",
+   "AntiScamAgent",
+   "CapacityExpert",
+   "ChaosExpert"
+  ],
+  "workbuddy": [
+   "AShareAnalysis",
+   "AShareAnalysis",
+   "AiContentCreatorTeam",
+   "AiContentCreatorTeam",
+   "AiDataCopilot",
+   "AiDataCopilot"
+  ],
+  "CODING": [
+   "AicodingArchitectureExpertTeam",
+   "AicodingArchitectureExpertTeam",
+   "Code",
+   "MvpDevExpertTeam",
+   "MvpDevExpertTeam",
+   "SuperpowersZh"
+  ],
+  "wecom": [
+   "PanshiCustomerVisitAgent",
+   "PanshiCustomerVisitAgent"
+  ]
+ },
+ "prompt_body_brand_files": {},
+ "signal_fields": {
+  "visibility": {
+   "": 419,
+   "all": 19,
+   "internal_only": 13,
+   "external_only": 14
+  },
+  "isOPC": {
+   "True": 98,
+   "": 315,
+   "False": 52
+  },
+  "source": {
+   "expert_center.json": 429,
+   "internalExpert.json": 21,
+   "externalExpert.json": 15
+  },
+  "expertType": {
+   "agent": 410,
+   "team": 55
+  },
+  "plugin": {
+   "game-designer": 2,
+   "ppt-creation-expert": 2,
+   "content-creation-expert-prod": 2,
+   "nuwa": 2,
+   "bidding-strategist": 2,
+   "fortune-master": 2,
+   "lazy-travel-planner": 2,
+   "news-briefing-expert": 2,
+   "novel-creator": 2,
+   "personal-fitness-coach": 2,
+   "personal-knowledge-architect": 2,
+   "prompt-engineer": 2,
+   "study-planner": 2,
+   "worldcup-buddy": 2,
+   "career-broker": 2
+  },
+  "category_top20": {
+   "06-ContentCreative": 51,
+   "04-DataAI": 47,
+   "02-Engineering": 46,
+   "12-IndustryConsultant": 41,
+   "08-FinanceInvestment": 39,
+   "13-TencentZone": 38,
+   "05-MarketingGrowth": 37,
+   "11-SecurityCompliance": 27,
+   "03-GameSpatial": 26,
+   "10-ProjectQuality": 25,
+   "14-GlobalDevelopment": 21,
+   "01-ProductDesign": 20,
+   "07-SalesCommerce": 18,
+   "09-OperationsHR": 18,
+   "15-BackToSchool": 11
+  },
+  "createdAt_range": [
+   "2025/7/18 0:00:00",
+   "2026/9/3 6:16:27"
+  ],
+  "updatedAt_range": [
+   "2026/3/18 17:42:23",
+   "2026/9/4 9:47:22"
+  ]
+ },
+ "prompt_missing_rate": {
+  "total_rows": 465,
+  "distinct_promptfiles": 447,
+  "missing": 447
+ },
+ "exact_dupes": {
+  "same_id_rows": [
+   "GameDesigner",
+   "ContentCreationExpertProd",
+   "Nuwa",
+   "BiddingStrategist",
+   "FortuneMaster",
+   "LazyTravelPlanner",
+   "NewsBriefingExpert",
+   "NovelCreator",
+   "PersonalFitnessCoach",
+   "PersonalKnowledgeArchitect",
+   "PromptEngineer",
+   "StudyPlanner",
+   "WorldcupBuddy",
+   "CareerBroker",
+   "TideriderSentiment",
+   "PanshiCustomerVisitAgent",
+   "HrDigitalExpert"
+  ],
+  "same_body_files": 0,
+  "same_body_clusters": 0,
+  "sample_clusters": []
+ },
+ "name_dupes": {
+  "小益": 2,
+  "cloudq": 10,
+  "腾讯云知(乐享)": 3,
+  "ai师傅": 2,
+  "福帮手": 7,
+  "汽车行业内容创作专家团": 2,
+  "鹏城信息ai专家": 19,
+  "组小学": 9,
+  "女娲": 2,
+  "投标策略师": 2,
+  "生辰命理大师": 2,
+  "懒人出游规划师": 2,
+  "新闻资讯专家": 2,
+  "小说故事创作专家": 2,
+  "私人健身教练": 2,
+  "个人知识库架构师": 2,
+  "提示词工程师": 2,
+  "学习规划师": 2,
+  "看球搭子": 2,
+  "鹅厂职业经纪人": 2,
+  "databrain x tiderider": 2,
+  "磐石crm跟进拜访助手": 2,
+  "hr数智专家": 2,
+  "migraq": 2
+ },
+ "profession_top30": {
+  "ai师傅课程制作专家": 2,
+  "汽车行业内容创作专家团": 2,
+  "思维蒸馏师": 2,
+  "投标与方案策略师": 2,
+  "严谨专业的命理咨询师": 2,
+  "懒人出游规划师": 2,
+  "私人新闻主编": 2,
+  "世界观架构师 / 连续性编辑": 2,
+  "私人健身营养教练": 2,
+  "个人知识库架构师": 2,
+  "大语言模型提示词架构师": 2,
+  "学习规划师": 2,
+  "世界杯看球搭子": 2,
+  "鹅厂职业经纪人": 2,
+  "游戏舆情分析师": 2,
+  "跟进拜访助手": 2,
+  "腾讯hr数智专家": 2,
+  "腾讯云迁移服务专家": 2,
+  "内容创作专家": 1,
+  "数据分析报告师": 1,
+  "中国电商运营专家": 1,
+  "抖音策略师": 1,
+  "ui设计师": 1,
+  "销售教练": 1,
+  "品牌策略师": 1,
+  "小红书运营专家": 1,
+  "招聘专家": 1,
+  "增长黑客": 1,
+  "广告创意策略师": 1,
+  "直播电商教练": 1
+ },
+ "near_dupes_head2": {
+  "clusters": 0,
+  "files_involved": 0,
+  "sample": []
+ },
+ "team_fields": [
+  "author_en",
+  "author_zh",
+  "avatar",
+  "category",
+  "createdAt",
+  "defaultInitPrompt_zh",
+  "desc_en",
+  "desc_zh",
+  "displayName_en",
+  "displayName_zh",
+  "expertType",
+  "id",
+  "isOPC",
+  "memberCount",
+  "members",
+  "plugin",
+  "profession_en",
+  "profession_zh",
+  "promptFile",
+  "quickPrompts_zh",
+  "source",
+  "tags_en",
+  "tags_zh",
+  "updatedAt",
+  "visibility"
+ ],
+ "team_membercount": [
+  [
+   3,
+   2
+  ],
+  [
+   4,
+   5
+  ],
+  [
+   5,
+   15
+  ],
+  [
+   6,
+   11
+  ],
+  [
+   7,
+   10
+  ],
+  [
+   8,
+   4
+  ],
+  [
+   9,
+   4
+  ],
+  [
+   11,
+   1
+  ],
+  [
+   13,
+   2
+  ],
+  [
+   22,
+   1
+  ]
+ ]
+}

@@ -1,0 +1,13 @@
+experts=465 teams=55 distinct_prompt_files=447 present=0 missing=447
+id patterns: {'other:#ont#nt#r##tion#xp#rtPro': 4, 'other:#lou#OpsT##m': 2, 'other:G#m###sign#r': 2, 'other:So#tw#r##omp#ny': 2, 'other:Tr##ing#g#ntT##m': 2, 'other:Op#nSp###o#T##m': 2}
+id dupes: ['GameDesigner', 'ContentCreationExpertProd', 'Nuwa', 'BiddingStrategist', 'FortuneMaster', 'LazyTravelPlanner', 'NewsBriefingExpert', 'NovelCreator', 'PersonalFitnessCoach', 'PersonalKnowledgeArchitect', 'PromptEngineer', 'StudyPlanner', 'WorldcupBuddy', 'CareerBroker', 'TideriderSentiment', 'PanshiCustomerVisitAgent', 'HrDigitalExpert']
+frontmatter keys top: {}
+trace token freq: {}
+brand rows: {'workbuddy': 82, 'tencent': 78, '腾讯': 64, '腾讯云': 36, '文档': 24, 'ima': 19, '微信': 7, 'CODING': 6, 'wechat': 4, 'wecom': 2}
+body brand files: {}
+exact body dupes: clusters=0 extra_files=0
+near dupes(head2): clusters=0 files=0
+name dupes: 24 e.g. {'小益': 2, 'cloudq': 10, '腾讯云知(乐享)': 3, 'ai师傅': 2, '福帮手': 7, '汽车行业内容创作专家团': 2, '鹏城信息ai专家': 19, '组小学': 9}
+visibility: {'': 419, 'all': 19, 'internal_only': 13, 'external_only': 14}
+category top10: {'06-ContentCreative': 51, '04-DataAI': 47, '02-Engineering': 46, '12-IndustryConsultant': 41, '08-FinanceInvestment': 39, '13-TencentZone': 38, '05-MarketingGrowth': 37, '11-SecurityCompliance': 27, '03-GameSpatial': 26, '10-ProjectQuality': 25}
+createdAt ['2025/7/18 0:00:00', '2026/9/3 6:16:27'] updatedAt ['2026/3/18 17:42:23', '2026/9/4 9:47:22']
