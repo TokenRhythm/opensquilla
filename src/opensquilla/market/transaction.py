@@ -1,0 +1,2505 @@
+"""SPEC-004 install transaction: the market write path (cite-only).
+
+This module is the sanctioned route from a catalog listing to installed bytes
+(specs/SPEC-004-install-transaction.md §3).  It owns *no* storage machinery of
+its own: every managed-directory mutation and every lockfile write goes
+through the existing hub transaction service (:class:`SkillManagementService`
+in ``hub/management.py``), which is journal-wrapped (``hub/transaction.py``),
+serialises writers through ``mutation_lock_for()``, and stamps the hub-truth
+fields (``install_id`` / ``artifact_sha256`` / ``tree_sha256``) on the lock
+entry.  The market layer adds exactly three things on top:
+
+1. **cite verification** (T2) -- a cite listing pins its artifact with a git
+   tree digest (SPEC-001 §5 S-A).  The fetched, path-normalized in-memory
+   tree is hashed with the same algorithm and compared *before* the hub
+   transaction starts; a mismatch is refused with zero mutations and audited.
+2. **install-time name-conflict check** (SPEC-005 T8) -- a plugin listing
+   whose ``plugin.json`` declares tool or command names colliding with
+   built-ins or with names already claimed by installed plugins is refused
+   with ``code=NAME_CONFLICT`` and no lock entry is created.
+3. **the market audit line** (SPEC-005 §2) -- every terminal operation
+   appends exactly one JSONL record to the shared channel
+   ``<state home>/market/audit.log`` (same append convention as
+   ``observability/safety_log.py``; this is the only market audit channel),
+   carrying the ``listing.id ↔ resolution`` mapping, the digest, and the
+   diagnostic codes.
+
+SPEC-004 §2 lockfile extension: entries gain the optional fields ``kind``,
+``entry``, ``permissions_granted`` and ``loaded``.  They are written as a
+*loss-aware annotation* into ``LockEntry.extra`` (which the hub lockfile
+round-trips verbatim), so no schema bump happens and older hub builds keep
+reading the same file.  A crash inside the annotation window is re-converged
+by :meth:`MarketInstallService.reconcile_lockfile`, which never touches the
+hub journal.
+
+Ban list honoured (SPEC-004 §1): no direct writes into the managed skills
+directory, no bypassing ``mutation_lock_for``, no edits to ``hub/transaction``
+or ``hub/management`` internals, no second lock or audit channel.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import threading
+import uuid
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+from opensquilla.market.contracts import (
+    ArtifactMode,
+    CITE_REF_RE,
+    Listing,
+    ListingKind,
+    RiskLevel,
+    SourceAdapter,
+    is_installable,
+    parse_catalog,
+    parse_listing,
+)
+from opensquilla.market.plugin_contract import (
+    MANIFEST_FILENAME,
+    PluginManifest,
+    validate_manifest,
+)
+from opensquilla.paths import default_opensquilla_home
+from opensquilla.skills.hub.archive import normalize_relative_path
+from opensquilla.skills.hub.contracts import (
+    DiagnosticPhase,
+    DiagnosticSeverity,
+)
+from opensquilla.skills.hub.contracts import SkillDiagnostic as HubSkillDiagnostic
+from opensquilla.skills.hub.lockfile import LockEntry, Lockfile
+from opensquilla.skills.hub.management import (
+    SkillManagementService,
+    build_management_service,
+)
+from opensquilla.skills.hub.scanner import scan_skill_bundle
+from opensquilla.skills.hub.source import SkillSourceFetchError
+from opensquilla.skills.hub.transaction import (
+    cleanup_orphan_staging_reservations,
+    inspect_pending_skill_transaction,
+    path_is_occupied,
+)
+from opensquilla.skills.manifest import parse_skill_frontmatter
+
+__all__ = [
+    "AUDIT_FILENAME",
+    "MARKET_UNAVAILABLE_CODE",
+    "SkillDiagnostic",
+    "MarketOperationResult",
+    "MarketInstallService",
+    "build_market_install_service",
+    "compute_bundle_tree_sha256",
+    "market_audit_path",
+    "market_home",
+    "market_index_path",
+    "parse_skill_diagnostic",
+    "risk_confirmation_token",
+    "write_market_audit_line",
+]
+
+#: SPEC-004 §2 keeps the hub diagnostic shape as the market diagnostic shape.
+SkillDiagnostic = HubSkillDiagnostic
+
+#: Returned by surfaces when this build ships no market index.
+MARKET_UNAVAILABLE_CODE = "MARKET_INDEX_UNAVAILABLE"
+
+#: File name of the shared market audit channel (one line per terminal op).
+AUDIT_FILENAME = "audit.log"
+
+from opensquilla.market.home import market_home as _market_home_from_domain
+
+_SCAN_CONFIRMATION_VERSION = "skill-scan-confirmation-v1"
+
+
+# ---------------------------------------------------------------------------
+# Small shared helpers (also used by the SPEC-006 surfaces)
+# ---------------------------------------------------------------------------
+
+
+def market_home() -> Path:
+    """Return the market home directory (``<market home>/market``).
+
+    F6/SPEC-004 §2 dual-domain law: resolution lives in
+    :mod:`opensquilla.market.home` -- ``OPEN_SQUILLA_HOME`` wins, else the
+    state home (``OPENSQUILLA_STATE_DIR`` / profile / legacy).  The hub
+    lockfile and gateway config deliberately stay on the state domain.
+    """
+
+    return _market_home_from_domain()
+
+
+def market_index_path() -> Path:
+    """Default location of the built market index (SPEC-006 §1)."""
+
+    return market_home() / "index" / "catalog.json"
+
+
+def market_audit_path() -> Path:
+    """Return the shared market audit channel path (SPEC-005 §2)."""
+
+    return market_home() / AUDIT_FILENAME
+
+
+# ---------------------------------------------------------------------------
+# Gateway disable-list helpers (captain t17 ruling, guard 1 + guard 3)
+# ---------------------------------------------------------------------------
+#
+# The durable laziness guarantee for a synthetic plugin wrapper is the
+# ``disable-model-invocation: true`` frontmatter (selection state HIDDEN). The
+# gateway-config ``skills.disabled`` list is the operator-facing second layer:
+# the market registers the inert ``sqplug-*`` name there so the control UI and
+# every eligibility path agree. These helpers only run INSIDE the gateway
+# process (or against an explicitly supplied config object); a pure-CLI
+# offline install simply skips them -- documented, not a defect.
+
+
+def gateway_config_path() -> Path | None:
+    """Where the gateway persists ``config.toml`` (None when unresolvable)."""
+
+    candidate = default_opensquilla_home() / "config.toml"
+    return candidate if candidate.exists() else None
+
+
+def _live_skills_cfg_getter() -> Any:
+    """Late-read the eligibility module global (never cache the getter itself)."""
+
+    from opensquilla.skills import eligibility as _eligibility
+
+    return getattr(_eligibility, "_live_skills_cfg_getter", None)  # noqa: SLF001
+
+
+def resolve_gateway_disabled_config(fallback: Any = None) -> Any:
+    """The single object the disable list is written through (guards 1+3).
+
+    ``install`` registers and ``uninstall`` removes through THIS entry point
+    so the two can never disagree. Preference order:
+
+    1. the live skills-config getter registered at boot
+       (``skill_tools.create_skill_tools`` -> ``eligibility``): the same
+       object ``is_skill_available_live`` reads, so a mutation here is
+       guaranteed visible to eligibility;
+    2. the service-supplied config (gateway RPC context);
+    3. None -> the helpers fall back to the TOML file path.
+    """
+
+    getter = _live_skills_cfg_getter()
+    if callable(getter):
+        with suppress(Exception):
+            live = getter()
+            if live is not None:
+                return live
+    return fallback
+
+
+def _disabled_lists(config: Any) -> "list[list[str]]":
+    """Every live ``disabled`` list a config object exposes to eligibility.
+
+    ``is_skill_available_live`` (eligibility.py:357) reads ``cfg.disabled``
+    FLAT off whatever the registered live getter returns -- and the gateway
+    boot (``skill_tools.create_skill_tools``) registers the SKILLS SECTION,
+    not the root config. A caller may hand us either shape, or a root whose
+    ``.skills`` child is the section the getter would return; we keep every
+    list in sync so the registration is visible to eligibility no matter
+    which object identity it reads, and no half-disabled state exists.
+    """
+
+    lists: list[list[str]] = []
+
+    def _collect(obj: Any) -> None:
+        if obj is None:
+            return
+        disabled = getattr(obj, "disabled", None)
+        if isinstance(disabled, list):
+            lists.append(disabled)
+        _collect(getattr(obj, "skills", None))
+
+    _collect(config)
+    return lists
+
+
+def add_to_gateway_disabled(name: str, *, config: Any = None) -> bool:
+    """Append ``name`` to ``skills.disabled`` through the config's own write.
+
+    Returns True when the list changed. Accepts either an in-memory object
+    with a ``skills.disabled`` attribute (gateway process) or operates on the
+    TOML file at the default home (single-instance dev layout). Never creates
+    a second config channel: file writes go through
+    ``config_migration.atomic_write_config`` (tmp + fsync + replace, 0600).
+
+    IMPORTANT — the eligibility path reads ``cfg.disabled`` (the live getter
+    registered by ``skill_tools.create_skill_tools`` hands
+    ``is_skill_available_live`` the *skills section* itself, not the root
+    config: ``getattr(cfg, "disabled")`` in eligibility.py). So a root
+    config object passed here is flattened to its ``.skills`` section before
+    mutation; mutating ``root.skills.disabled`` while the getter returns the
+    root would silently miss the disable list (codex: layer-(b) laziness).
+    """
+
+    if config is not None and not isinstance(config, (str, Path)):
+        lists = _disabled_lists(config)
+        if not lists:
+            return False
+        changed = False
+        for disabled in lists:
+            if name not in disabled:
+                disabled.append(name)
+                changed = True
+        return changed
+    path = Path(config) if isinstance(config, (str, Path)) else gateway_config_path()
+    if path is None or not path.is_file():
+        return False
+    import tomllib
+
+    from opensquilla.gateway.config_migration import atomic_write_config
+
+    with open(path, "rb") as handle:
+        payload = tomllib.load(handle)
+    skills = payload.setdefault("skills", {})
+    disabled = skills.get("disabled")
+    if not isinstance(disabled, list):
+        disabled = []
+    if name in disabled:
+        return False
+    skills["disabled"] = [*disabled, name]
+    atomic_write_config(path, payload)
+    return True
+
+
+def remove_from_gateway_disabled(name: str, *, config: Any = None) -> bool:
+    """Symmetric cleanup for :func:`add_to_gateway_disabled` (guard 3)."""
+
+    if config is not None and not isinstance(config, (str, Path)):
+        changed = False
+        for disabled in _disabled_lists(config):
+            if name in disabled:
+                disabled.remove(name)
+                changed = True
+        return changed
+    path = Path(config) if isinstance(config, (str, Path)) else gateway_config_path()
+    if path is None or not path.is_file():
+        return False
+    import tomllib
+
+    from opensquilla.gateway.config_migration import atomic_write_config
+
+    with open(path, "rb") as handle:
+        payload = tomllib.load(handle)
+    skills = payload.get("skills")
+    if not isinstance(skills, dict):
+        return False
+    disabled = skills.get("disabled")
+    if not isinstance(disabled, list) or name not in disabled:
+        return False
+    skills["disabled"] = [item for item in disabled if item != name]
+    atomic_write_config(path, payload)
+    return True
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _diagnostic(
+    code: str,
+    message: str,
+    *,
+    phase: DiagnosticPhase,
+    blocking: bool = False,
+    severity: DiagnosticSeverity | None = None,
+    hint: str = "",
+    details: Mapping[str, Any] | None = None,
+    path: str = "",
+    field_name: str = "",
+) -> SkillDiagnostic:
+    """Build one diagnostic in the hub shape (same fields; hub code untouched)."""
+
+    return SkillDiagnostic(
+        code=code,
+        severity=severity
+        or (DiagnosticSeverity.ERROR if blocking else DiagnosticSeverity.WARNING),
+        phase=phase,
+        message=message,
+        blocking=blocking,
+        hint=hint,
+        details=dict(details or {}),
+        path=path,
+        field_name=field_name,
+    )
+
+
+def parse_skill_diagnostic(raw: object) -> SkillDiagnostic:
+    """Rebuild one hub diagnostic from its serialized dict (loss-aware)."""
+
+    if not isinstance(raw, Mapping):
+        raise ValueError("diagnostic must be an object")
+    severity = str(raw.get("severity", "warning"))
+    try:
+        severity_value = DiagnosticSeverity(severity)
+    except ValueError as exc:
+        raise ValueError(f"unknown diagnostic severity: {severity!r}") from exc
+    phase = str(raw.get("phase", "store"))
+    try:
+        phase_value = DiagnosticPhase(phase)
+    except ValueError as exc:
+        raise ValueError(f"unknown diagnostic phase: {phase!r}") from exc
+    details = raw.get("details", {})
+    return SkillDiagnostic(
+        code=str(raw.get("code", "")),
+        severity=severity_value,
+        phase=phase_value,
+        message=str(raw.get("message", "")),
+        blocking=bool(raw.get("blocking", False)),
+        path=str(raw.get("path", "")),
+        field_name=str(raw.get("field_name", "")),
+        hint=str(raw.get("hint", "")),
+        details=dict(details) if isinstance(details, Mapping) else {},
+    )
+
+
+def compute_bundle_tree_sha256(files: Mapping[str, Any]) -> str:
+    """Hash a fetched in-memory file tree with the *exact* hub algorithm.
+
+    ``skills/tree.py::compute_tree_sha256`` folds, per regular file in POSIX
+    path order: relative path bytes, ``b"\0"``, ``b"file\0"``, the 8-byte
+    big-endian size, then the content.  A cite listing pins its tree with
+    this digest (SPEC-001 §5 S-A), so the market verifies it before trusting
+    any byte -- including for artifacts that never pass through the hub write
+    path (plugins).
+    """
+
+    hasher = hashlib.sha256()
+    for name in sorted(files):
+        data = files[name]
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        elif not isinstance(data, bytes):
+            raise ValueError(f"bundle file {name!r} must be str or bytes")
+        hasher.update(str(name).encode("utf-8", errors="surrogateescape"))
+        hasher.update(b"\0")
+        hasher.update(b"file\0")
+        hasher.update(len(data).to_bytes(8, "big"))
+        hasher.update(data)
+    return hasher.hexdigest()
+
+
+def risk_confirmation_token(
+    *,
+    source_id: str,
+    resolved_identifier: str,
+    revision: str,
+    artifact_digest: str,
+    tree_digest: str,
+) -> str:
+    """Reproduce the hub's dangerous-scan acknowledgement token.
+
+    Mirrors ``hub/management.py::_risk_confirmation_details``: sha256 over
+    ``("skill-scan-confirmation-v1", source_id, resolved_identifier,
+    immutable_revision, artifact_digest, tree_digest)`` joined with ``\x00``.
+    The market re-computes it when the hub refuses an unconfirmed dangerous
+    scan so ``--confirm-risk`` can echo the exact token; hub internals stay
+    zero-diff.
+    """
+
+    fields = (
+        _SCAN_CONFIRMATION_VERSION,
+        source_id,
+        resolved_identifier,
+        revision,
+        artifact_digest,
+        tree_digest,
+    )
+    return hashlib.sha256("\x00".join(fields).encode("utf-8")).hexdigest()
+
+
+def _append_jsonl(path: Path, payload: Mapping[str, Any]) -> None:
+    """Append one JSONL record, creating the parent directory on demand.
+
+    Same append-then-flush pattern as ``observability/safety_log.py``.  One
+    short line keeps the write effectively atomic on every supported platform;
+    a crash mid-append leaves at most an unparseable tail, which readers skip
+    (never a record that looks complete but isn't).
+    """
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def write_market_audit_line(
+    *,
+    op: str,
+    listing: Listing | None,
+    result: str,
+    actor: str = "",
+    resolution: Mapping[str, Any] | None = None,
+    sha256: str = "",
+    diagnostics: Sequence[SkillDiagnostic] = (),
+    extra: Mapping[str, Any] | None = None,
+    listing_id: str = "",
+) -> dict[str, Any]:
+    """Append one SPEC-005 §2 audit record and return it.
+
+    ``resolution`` is the ``listing.id ↔ resolution`` mapping (source,
+    identifier, revision, digest, digestMode) -- present whenever a source
+    resolution happened, even when the operation then failed.  ``listing_id``
+    is the fallback identity for refusals raised BEFORE a listing was found
+    (LISTING_NOT_FOUND, broken links): the audit line must still name the
+    listing the actor asked about. This is the only audit channel for market
+    operations (SPEC-004 §1: no second audit subsystem).
+    """
+
+    line: dict[str, Any] = {
+        "ts": _utc_stamp(),
+        "actor": actor or os.environ.get("USER") or os.environ.get("USERNAME") or "local",
+        "op": op,
+        "listing_id": (listing.id if listing is not None else listing_id) or "",
+        "source": (
+            listing.source.identifier
+            if listing is not None
+            else str((resolution or {}).get("source", "") or "")
+        ),
+        "sha256": sha256,
+        "result": result,
+        "diagnostics_codes": [item.code for item in diagnostics],
+    }
+    if resolution is not None:
+        line["resolution"] = dict(resolution)
+    if extra:
+        for key, value in extra.items():
+            if key not in line:
+                line[key] = value
+    _append_jsonl(market_audit_path(), line)
+    return line
+
+
+def _run_coroutine_sync(coro: Any) -> Any:
+    """Run a coroutine from sync code, tolerating an already-running loop."""
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    # Embedded in a live loop (gateway handler threads): run on a throwaway
+    # loop in a worker thread instead of dead-locking the caller.
+    box: dict[str, Any] = {}
+
+    def runner() -> None:
+        try:
+            box["value"] = asyncio.run(coro)
+        except BaseException as exc:  # noqa: BLE001 - re-raised below
+            box["error"] = exc
+
+    thread = threading.Thread(target=runner, name="market-lock-sync", daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
+
+
+# ---------------------------------------------------------------------------
+# Result type
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class MarketOperationResult:
+    """Additive outcome for one market operation (SPEC-004 §3, SPEC-006 §3)."""
+
+    success: bool
+    operation: str
+    listing_id: str = ""
+    kind: str = ""
+    name: str = ""
+    install_id: str = ""
+    path: str = ""
+    unchanged: bool = False
+    #: True when the refusal is the risk gate: the caller must re-run with
+    #: --confirm-risk (SPEC-006 exit code 3).
+    needs_confirmation: bool = False
+    #: The hub scan-acknowledgement token, when the dangerous-scan gate fired.
+    confirmation_token: str = ""
+    message: str = ""
+    #: listing.id ↔ resolution mapping (audit payload).
+    resolution: dict[str, Any] = field(default_factory=dict)
+    diagnostics: list[SkillDiagnostic] = field(default_factory=list)
+    #: The audit line written for this operation (empty for read-only ops).
+    audit: dict[str, Any] = field(default_factory=dict)
+    #: List payload for read operations (outdated).
+    data: list[dict[str, Any]] = field(default_factory=list)
+    #: The hub InstallResult when one ran.
+    hub_result: Any = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "success": self.success,
+            "operation": self.operation,
+            "listingId": self.listing_id,
+            "kind": self.kind,
+            "name": self.name,
+            "installId": self.install_id,
+            "path": self.path,
+            "unchanged": self.unchanged,
+            "needsConfirmation": self.needs_confirmation,
+            "confirmationToken": self.confirmation_token,
+            "message": self.message,
+            "resolution": dict(self.resolution),
+            "diagnostics": [item.to_dict() for item in self.diagnostics],
+            "audit": dict(self.audit),
+            "data": list(self.data),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Risk gate (SPEC-005 §3)
+# ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Plugin packaging rules (captain t17 ruling 2026-11-17, guards 1/2/3)
+# ---------------------------------------------------------------------------
+
+#: Deterministic prefix for the hub-visible package name of a plugin listing.
+PLUGIN_PACKAGE_PREFIX = "sqplug-"
+
+#: The hub store format requires exactly one root SKILL.md (management.py:571),
+#: so a plugin package ships this generated wrapper next to plugin.json. It
+#: carries ``disable-model-invocation: true`` -- the durable lazy form of the
+#: captain's guard 1: the selection chain maps that flag to
+#: SkillSelectionState.HIDDEN (management.py:263-274), which keeps the
+#: synthetic entry out of fresh-run prompt discovery and skill invocation.
+#: The frontmatter parser is strict about booleans (_explicit_bool), so the
+#: value is written as an unquoted ``true``.
+SKILL_WRAPPER_TEMPLATE = (
+    "---\n"
+    "name: {package}\n"
+    "description: {description}\n"
+    "disable-model-invocation: true\n"
+    "---\n\n"
+    "{summary}\n"
+)
+
+
+def plugin_stub_name(listing_id: str) -> str:
+    """Hub storage/package name for a plugin.
+
+    The hub's portable-name normalisation (management._portable_install_base)
+    folds non ``[a-z0-9-]`` characters, so the deterministic package name is
+    built in its FINAL form: dots in the listing id become hyphens
+    (``demo.weather`` -> ``sqplug-demo-weather``). Market lock/mirror keys and
+    the published listing id keep the original dotted form.
+    """
+
+    slug = re.sub(r"[^a-z0-9]+", "-", listing_id.casefold()).strip("-")
+    return f"{PLUGIN_PACKAGE_PREFIX}{slug}"
+
+
+#: Hub portable-name normalisation (management._portable_install_base): the
+#: last path segment of the install ref, dots folded to hyphens, and the
+#: result must satisfy _SAFE_NAME_RE = ^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$.
+def _portable_package_name(package: str) -> str:
+    """Hub-safe directory/package name derived from a plugin listing id."""
+
+    candidate = package.strip("/")
+    candidate = candidate.rsplit("/", 1)[-1]
+    candidate = re.sub(r"[^a-z0-9]+", "-", candidate.casefold()).strip("-")
+    return candidate or "skill"
+
+
+def _plugin_install_ref(ref: str, package: str) -> str:
+    """Rewrite the cite ref's path to the deterministic hub package name.
+
+    The digest checks ran against the PUBLISHED ref (SPEC-004 §3); the hub
+    install must run under the package name so that the storage key and the
+    lock identity are the same sqplug- value (captain guard 2).
+    """
+
+    if not ref or "@" not in ref:
+        return ref
+    prefix, _, path = ref.partition("@")
+    _commit, _sep, _old_path = path.partition(":")
+    return f"{prefix}@{_commit}:{package}"
+
+
+def skill_stub_wrapper(name: str, description: str, summary: str = "") -> str:
+    """Generate the synthetic root SKILL.md for a plugin package."""
+
+    safe_description = " ".join((description or name).split())[:200] or name
+    return SKILL_WRAPPER_TEMPLATE.format(
+        package=name,
+        description=safe_description,
+        summary=(summary or safe_description).strip() or name,
+    )
+
+
+def skill_stub_name_from_text(text: str) -> str:
+    """Extract the frontmatter ``name`` from a wrapper (mirror of the loader)."""
+
+    import re as _re
+
+    match = _re.search(r"(?m)^name:\s*(\S+)\s*$", text)
+    return match.group(1) if match else ""
+
+
+#: SPEC-003 §3.1 lint ①: plugin code may only touch the registration surface,
+#: never the engine monolith or hub internals (Q7 / ADR 0007). The import
+#: statement may be wrapped in parentheses / aliases / relative forms, so the
+#: patterns below cover the realistic shapes without trying to be a parser --
+#: this is deliberately fail-closed lint, not an exhaustive analysis (v2 owns
+#: the real sandbox boundary, SPEC-003 §5).
+PLUGIN_FORBIDDEN_IMPORT_RE = re.compile(
+    r"(?:^|\n)\s*(?:from|import)\s+(?:\.{0,2}opensquilla\.)?"
+    r"(?:engine|skills\.hub|skills\.loader)\b"
+    r"|(?:^|\n)\s*from\s+opensquilla\.(?:engine|skills)\b"
+    r"|(?:^|\n)\s*from\s+\.{1,2}(?:engine|skills\.hub|skills\.loader)\b"
+)
+
+
+def _plugin_import_diagnostics(
+    files: Mapping[str, Any], package: str
+) -> list[SkillDiagnostic]:
+    """SPEC-003 §3.1 forbidden-import lint over python payloads."""
+
+    diagnostics: list[SkillDiagnostic] = []
+    for path, data in files.items():
+        if not path.endswith(".py"):
+            continue
+        try:
+            text = data.decode("utf-8") if isinstance(data, bytes) else str(data)
+        except UnicodeDecodeError:
+            continue
+        for line_no, line in enumerate(text.splitlines(), start=1):
+            if PLUGIN_FORBIDDEN_IMPORT_RE.search("\n" + line):
+                diagnostics.append(
+                    _diagnostic(
+                        "PLUGIN_FORBIDDEN_IMPORT",
+                        f"{path}:{line_no} imports a protected OpenSquilla "
+                        "namespace (engine / skills.hub internals). Plugins mount "
+                        "only through the registration surface (SPEC-003 §3.1, "
+                        "Q7/ADR 0007).",
+                        phase=DiagnosticPhase.MANIFEST,
+                        blocking=True,
+                        path=path,
+                    )
+                )
+    if diagnostics:
+        diagnostics.append(
+            _diagnostic(
+                "PLUGIN_FORBIDDEN_IMPORT",
+                f"Plugin package {package!r} references protected namespaces and "
+                "cannot be installed.",
+                phase=DiagnosticPhase.MANIFEST,
+                blocking=True,
+            )
+        )
+    return diagnostics
+
+
+def _manifest_from_files(
+    files: Mapping[str, Any],
+) -> tuple[PluginManifest | None, list[SkillDiagnostic]]:
+    """Parse + validate the plugin.json payload from fetched files."""
+
+    manifest_raw: Any = None
+    for path, data in files.items():
+        if path == MANIFEST_FILENAME or path.endswith("/" + MANIFEST_FILENAME):
+            manifest_raw = data
+            break
+    if manifest_raw is None:
+        return None, [
+            _diagnostic(
+                "PLUGIN_MANIFEST_MISSING",
+                f"The plugin package does not carry {MANIFEST_FILENAME} at its root.",
+                phase=DiagnosticPhase.MANIFEST,
+                blocking=True,
+            )
+        ]
+    try:
+        text = manifest_raw.decode("utf-8") if isinstance(manifest_raw, bytes) else str(manifest_raw)
+        payload = json.loads(text)
+    except Exception as exc:
+        return None, [
+            _diagnostic(
+                "PLUGIN_MANIFEST_INVALID_JSON",
+                f"{MANIFEST_FILENAME} is not valid JSON: {exc}",
+                phase=DiagnosticPhase.MANIFEST,
+                blocking=True,
+            )
+        ]
+    manifest, plugin_diags = validate_manifest(payload)
+    diagnostics = [
+        _diagnostic(
+            item.code,
+            item.message,
+            phase=DiagnosticPhase.MANIFEST,
+            blocking=item.severity == "error",
+            severity=(
+                DiagnosticSeverity.ERROR
+                if item.severity == "error"
+                else DiagnosticSeverity.WARNING
+            ),
+            field_name=item.field_name,
+        )
+        for item in plugin_diags
+    ]
+    if manifest is None or any(item.blocking for item in diagnostics):
+        return None, diagnostics
+    return manifest, diagnostics
+
+
+#: SPEC-005 §3 triggers that make an install require an explicit
+#: ``--confirm-risk`` acknowledgement (CLI exit code 3 / needs_confirmation).
+RISK_GATE_VISIBILITIES = frozenset({"private", "unlisted", "internal"})
+
+
+def _risk_gate_hits(listing: Listing) -> list[str]:
+    """Return the SPEC-005 §3 confirmation triggers for a listing.
+
+    - ``T1:visibility`` — the listing is not public (extra.visibility).
+    - ``T1:risk-level-high`` — the index declares a high risk level.
+    - ``T3:download-install`` — a bundle artifact must be downloaded and
+      unpacked (cite refs stream a pinned tree instead).
+    - ``T3:requires-download`` — the install spec requests a download step.
+    """
+
+    hits: list[str] = []
+    visibility = str((listing.extra or {}).get("visibility") or "public").lower()
+    if visibility not in ("", "public"):
+        hits.append("T1:visibility")
+    if listing.risk is not None and listing.risk.level is RiskLevel.HIGH:
+        hits.append("T1:risk-level-high")
+    artifact = listing.artifact
+    if artifact is not None and artifact.mode is ArtifactMode.BUNDLE:
+        hits.append("T3:download-install")
+    install = listing.install or ()
+    if isinstance(install, Mapping):
+        install = (install,)
+    for step in install:
+        if isinstance(step, Mapping) and (
+            step.get("requires_download") or step.get("kind") == "download"
+        ):
+            hits.append("T3:requires-download")
+            break
+    return sorted(set(hits))
+
+
+def _plugin_package_skill_name(files: Mapping[str, Any]) -> str:
+    """The hub-visible skill name a package carries (root SKILL.md frontmatter).
+
+    Reads the raw frontmatter name exactly as the loader would; returns ""
+    when no parseable root wrapper exists (the hub rejects those anyway).
+    """
+
+    for path, data in files.items():
+        if PurePosixPath(path).as_posix().lower() != "skill.md":
+            continue
+        try:
+            text = data.decode("utf-8") if isinstance(data, bytes) else str(data)
+            frontmatter, _body = parse_skill_frontmatter(text)
+        except Exception:
+            return ""
+        return str(frontmatter.get("name") or "").strip()
+    return ""
+
+
+class MarketCrash(BaseException):
+    """Marker for an injected process death; BaseException so no hub
+    ``except Exception`` recovery path can swallow it (SPEC-004 §4)."""
+
+    def __init__(self, phase: str = "") -> None:
+        super().__init__(f"market crash injected at {phase or 'unknown'}")
+        self.phase = phase
+
+
+def _journal_phase_on_disk(path: Path) -> str | None:
+    """Current persisted journal phase, or None when no journal is on disk.
+
+    Every hub journal mutation goes through the SINGLE management-service
+    asyncio lock (taken before the install starts, so no racing writer), which
+    keeps the file atomic: partial reads retry, a truly unreadable journal is
+    reported (the hub would fail closed on it too) instead of being mistaken
+    for "absent" -- silently skipping a pending journal would corrupt the
+    crash-injection model.
+    """
+
+    for _attempt in range(3):
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError:
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            import sys
+
+            print(
+                f"WARNING: market journal at {path} is unreadable JSON; crash "
+                "watchdog cannot observe its phase.",
+                file=sys.stderr,
+            )
+            return None
+        phase = data.get("phase") if isinstance(data, dict) else None
+        return str(phase) if isinstance(phase, str) else None
+    import sys
+
+    print(
+        f"WARNING: market journal at {path} could not be read; crash watchdog "
+        "cannot observe its phase.",
+        file=sys.stderr,
+    )
+    return None
+
+
+# Hub-internal phases a market crash injection may target (SPEC-004 §4).
+JOURNAL_INJECTION_PHASES = frozenset({"old_moved", "new_moved", "lock_written"})
+
+
+def _force_journal_pending(
+    journal_path: Path, crashed_phase: str | None, snapshot: "dict[str, Any] | None"
+) -> None:
+    """Re-create the on-disk pending journal a hub rollback swallowed.
+
+    The hub's own recovery may converge the injected crash in place (one
+    valid recovery semantics, SPEC-004 §4). When it did, restore the exact
+    bytes of the journal as it stood at the recorded marker -- the snapshot
+    taken while the file still existed, before recovery rewrote or removed
+    it -- so the next operation performs the REAL
+    ``recover_pending_skill_transaction`` on a genuinely pending journal
+    instead of an already-clean state. The injected advance is one-shot, so
+    the snapshot is guaranteed to be the crash byte-state (phase ==
+    crashed_phase); anything else is ignored rather than resurrected.
+    """
+
+    if not crashed_phase or snapshot is None:
+        return
+    if not isinstance(snapshot, dict) or snapshot.get("phase") != crashed_phase:
+        return
+    with suppress(OSError):
+        journal_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = journal_path.with_name(journal_path.name + ".crash-restore")
+        tmp.write_text(json.dumps(snapshot, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, journal_path)
+
+
+def _install_journal_injection(crash_hook: Any) -> tuple[Any, Any]:
+    """Arm a journal-phase crash injection around one hub transaction.
+
+    The hub advances its journal synchronously inside the awaited install and
+    removes it on commit, so polling can never observe an intermediate phase
+    -- and its journal object is function-local. The one honest in-process
+    seam is the journal ``advance`` primitive itself: the wrapped advance
+    persists the marker phase normally and then raises a BaseException
+    WITHOUT returning -- exactly the on-disk state of a process death right
+    after that advance (the filesystem side effect of the step already
+    happened; the journal is pending at the marker; the hub's own
+    ``recover_pending_skill_transaction`` converges it on the next
+    operation). Returns ``(install_fn, uninstall_fn)``.
+
+    Phase map (fresh install, no prior target):
+    - ``prepared``      -> journal removed by the hub's finally-cleanup; the
+      transaction was fully rolled back (recovery deletes target + restores
+      the old lock) -> next op installs from scratch.
+    - ``old_moved``     -> journal pending at old_moved, target parked in the
+      rollback area; recovery restores it. Only reachable when the target was
+      occupied (management.py:2612-2618).
+    - ``new_moved``     -> journal pending at new_moved, target live, lock
+      NOT yet written; recovery removes the target and restores the prior
+      lock.
+    - ``lock_written``  -> journal pending at lock_written, target live AND
+      lock entry written (the hub save precedes the advance); recovery keeps
+      the committed state and finalizes the journal.
+    """
+
+    from opensquilla.skills.hub import transaction as hub_transaction
+
+    marker = getattr(crash_hook, "phase", None)
+    if marker not in JOURNAL_INJECTION_PHASES:
+        marker = None
+    original = hub_transaction.SkillTransactionJournal.advance
+    armed = {"on": True}
+
+    def injected(self: Any, phase: str, path: Any) -> None:
+        if marker is not None and phase == marker and armed["on"]:
+            # One-shot: disarm BEFORE dying. If the hub swallows the crash
+            # and converges the transaction in place, its recovery advances
+            # must not be mistaken for another injection point.
+            armed["on"] = False
+            # Die at the marker boundary: persist the marker phase exactly as
+            # the hub would (advance = set phase, then write), then raise a
+            # BaseException WITHOUT returning -- so no hub ``except
+            # Exception`` rollback can convert the injection into a normal
+            # result, and the journal stays pending AT the marker with this
+            # step's filesystem effect already applied (e.g. crash at
+            # new_moved = target live + journal 'new_moved'). That is exactly
+            # the byte-state of a process death right after the advance. The
+            # hub's finally-cleanup path for BaseException re-raises without
+            # recovering, so recovery runs on the NEXT operation -- the
+            # honest restart semantics SPEC-004 §4 tests.
+            self.phase = phase
+            self.write(path)
+            crash_hook(marker)  # test seam: normally raises the marker crash
+            # A non-raising hook must still model the injected death.
+            raise MarketCrash(marker)
+        return original(self, phase, path)
+
+    def install() -> None:
+        hub_transaction.SkillTransactionJournal.advance = injected  # type: ignore[method-assign]
+
+    def uninstall() -> None:
+        hub_transaction.SkillTransactionJournal.advance = original  # type: ignore[method-assign]
+
+    return install, uninstall
+
+
+class MarketInstallService:
+    """Market write path layered on the hub transaction machinery.
+
+    Construct via :func:`build_market_install_service`.  ``router`` may be any
+    object exposing ``get_source(source_id)`` -- tests inject a fake so the
+    whole protocol runs with no network.  ``builtin_names`` is a zero-argument
+    callable returning the built-in tool/command names for the T8 conflict
+    check (the gateway wires it to the live ``ToolRegistry``; the CLI leaves
+    it empty -- documented deviation, the check still covers installed
+    plugins).  ``crash_hook`` is the test seam: called with the phase name
+    (``prepared`` / ``old_moved`` / ``new_moved`` / ``lock_written`` /
+    ``committed``) around the hub mutation; raising from it simulates a crash
+    *inside* the hub journal window, which the hub's own recovery converges on
+    the next operation.
+    """
+
+    def __init__(
+        self,
+        *,
+        management: SkillManagementService,
+        router: Any,
+        catalog_path: Path | None = None,
+        builtin_names: Callable[[], Iterable[str]] | None = None,
+        actor: str = "",
+        crash_hook: Callable[[str], None] | None = None,
+        gateway_config: Any = None,
+    ) -> None:
+        self._management = management
+        self._router = router
+        self._catalog_path = catalog_path
+        self._builtin_names = builtin_names
+        self._actor = actor
+        self._crash_hook = crash_hook
+        # In-memory GatewayConfig when the service runs inside the gateway
+        # process (rpc_market passes ctx.config); None for the offline CLI.
+        self._gateway_config = gateway_config
+
+    # -- properties ---------------------------------------------------------
+
+    @property
+    def managed_dir(self) -> Path:
+        return self._management._managed_dir
+
+    @property
+    def lockfile_path(self) -> Path:
+        return self._management._lockfile_path
+
+    @property
+    def catalog_path(self) -> Path | None:
+        return self._catalog_path
+
+    @property
+    def management(self) -> SkillManagementService:
+        return self._management
+
+    # -- catalog access -------------------------------------------------------
+
+    def find_listing(
+        self, listing_id: str
+    ) -> tuple[Listing | None, list[SkillDiagnostic]]:
+        """Locate one listing in the built index (inline + shard readers)."""
+
+        if self._catalog_path is None or not self._catalog_path.is_file():
+            return None, [
+                _diagnostic(
+                    MARKET_UNAVAILABLE_CODE,
+                    "No market index is present; build one or add a source first.",
+                    phase=DiagnosticPhase.CATALOG,
+                    blocking=True,
+                    hint="sq market index build",
+                )
+            ]
+        try:
+            payload = json.loads(self._catalog_path.read_text(encoding="utf-8"))
+            catalog = parse_catalog(payload)
+        except Exception as exc:
+            return None, [
+                _diagnostic(
+                    "MARKET_INDEX_INVALID",
+                    f"Market index failed SPEC-001 parsing: {exc}",
+                    phase=DiagnosticPhase.CATALOG,
+                    blocking=True,
+                )
+            ]
+        for listing in catalog.listings_inline:
+            if listing.id == listing_id:
+                return listing, []
+        for shard in catalog.shards:
+            shard_path = self._catalog_path.parent / shard.path
+            listing = self._read_shard_listing(shard_path, listing_id)
+            if listing is not None:
+                return listing, []
+        return None, [
+            _diagnostic(
+                "LISTING_NOT_FOUND",
+                f"No listing {listing_id!r} in the market index.",
+                phase=DiagnosticPhase.CATALOG,
+                blocking=True,
+            )
+        ]
+
+    @staticmethod
+    def _read_shard_listing(shard_path: Path, listing_id: str) -> Listing | None:
+        if not shard_path.is_file():
+            return None
+        try:
+            payload = json.loads(shard_path.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        raw_items: Any = None
+        if isinstance(payload, Mapping):
+            raw_items = payload.get("listings")
+        elif isinstance(payload, Sequence) and not isinstance(payload, (str, bytes)):
+            raw_items = payload
+        if not isinstance(raw_items, Sequence) or isinstance(raw_items, (str, bytes)):
+            return None
+        for item in raw_items:
+            try:
+                candidate = parse_listing(item)
+            except Exception:
+                continue
+            if candidate.id == listing_id:
+                return candidate
+        return None
+
+    def _lockfile(self) -> Lockfile:
+        # Lockfile.load never raises: malformed or version-incompatible files
+        # come back fail-closed with mutation_blocked + diagnostics, which
+        # every caller below checks before touching entries.
+        return Lockfile.load(self.lockfile_path)
+
+    # -- install ----------------------------------------------------------------
+
+    async def install(
+        self,
+        listing_id: str,
+        *,
+        confirm_risk: bool = False,
+    ) -> MarketOperationResult:
+        """Install one listing through the market protocol (SPEC-004 §3).
+
+        Flow: index lookup → installability gate → risk gate → (cite:
+        pre-flight pin check) → resolve → [crash prepared] → fetch → digest
+        verify (T2) → plugin manifest + T8 name-conflict gate → hub
+        journal-wrapped install (scan + staging + target move + lock write) →
+        [crash per phase] → loss-aware annotation → audit line.
+        Every terminal refusal and success writes exactly one audit line.
+        """
+
+        listing, diagnostics = self.find_listing(listing_id)
+        if listing is None:
+            return self._refused("install", listing_id, None, diagnostics)
+
+        if not is_installable(listing):
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "LISTING_NOT_INSTALLABLE",
+                        f"Listing {listing.id!r} is not installable (SPEC-001 §4: kind must be "
+                        "skill/plugin and the artifact must carry a valid pinned digest).",
+                        phase=DiagnosticPhase.CATALOG,
+                        blocking=True,
+                    )
+                ],
+            )
+        artifact = listing.artifact
+        assert artifact is not None
+        is_cite = artifact.mode is ArtifactMode.CITE
+        if is_cite and not CITE_REF_RE.match(artifact.ref or ""):
+            # Parser enforces this, but the write path double-checks (fail closed).
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        MARKET_UNAVAILABLE_CODE,
+                        f"Listing {listing.id!r} declares a cite artifact without a well-formed "
+                        "owner/repo@40-hex-commit:path ref.",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                    )
+                ],
+            )
+
+        # -- risk gate (SPEC-005 §3) ----------------------------------------
+        hits = _risk_gate_hits(listing)
+        if hits and not confirm_risk:
+            refused = self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "CONFIRM_RISK_REQUIRED",
+                        "This listing needs an explicit acknowledgement (--confirm-risk): "
+                        + ", ".join(hits),
+                        phase=DiagnosticPhase.SECURITY,
+                        blocking=True,
+                        hint=(
+                            "Review the listing's visibility, risk level and required "
+                            "capabilities, then re-run with --confirm-risk."
+                        ),
+                        details={"triggers": list(hits)},
+                    )
+                ],
+            )
+            # Exit-code-3 semantics (SPEC-006 §3): a risk-gate refusal is a
+            # CONFIRMATION request, not a hard failure.
+            refused.needs_confirmation = True
+            return refused
+
+        # -- source selection + pre-flight pin check --------------------------
+        # Convergence first (SPEC-004 §4): an interrupted market transaction
+        # is a hub-pending journal; the hub recovery is the ONLY legitimate
+        # way to fold it back to a deterministic state, and it must run
+        # BEFORE this operation reads or resolves anything, so every market
+        # entry point inherits the same converge-then-act behaviour as the
+        # hub's own install/uninstall prologue.
+        await self._recover_hub_transaction()
+        source_id = "github" if is_cite else self._source_id_for(listing)
+        identifier = (artifact.ref or "") if is_cite else (artifact.url or artifact.ref)
+        resolution_map: dict[str, Any] = {
+            "listing_id": listing.id,
+            "source": source_id,
+            "identifier": identifier,
+            "digest": artifact.sha256,
+            "digestMode": "tree" if is_cite else "artifact",
+        }
+        if is_cite:
+            pinned_commit = (artifact.ref or "").split("@", 1)[1].split(":", 1)[0]
+            source = self._router.get_source(source_id)
+            if source is None or not callable(getattr(source, "resolve", None)):
+                resolution_map["revision"] = pinned_commit
+                return self._refused(
+                    "install",
+                    listing_id,
+                    listing,
+                    [
+                        _diagnostic(
+                            "SOURCE_UNAVAILABLE",
+                            f"Market source {source_id!r} is not available in this build; "
+                            "the cited artifact could not be resolved.",
+                            phase=DiagnosticPhase.SOURCE,
+                            blocking=True,
+                            hint="Check the index source.adapter, or install a compatible source.",
+                        )
+                    ],
+                    resolution=resolution_map,
+                )
+
+        # -- resolve (cite: pure ref parse for a pinned commit, no network) ----
+        try:
+            resolution = await self._router.get_source(source_id).resolve(identifier)
+        except SkillSourceFetchError as exc:
+            return self._refused(
+                "install", listing_id, listing, list(exc.diagnostics),
+                resolution=resolution_map,
+            )
+        except Exception as exc:
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "SOURCE_RESOLUTION_FAILED",
+                        f"Source resolution failed: {exc}",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                    )
+                ],
+                resolution=resolution_map,
+            )
+        if resolution is None:
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "LISTING_NOT_FOUND",
+                        f"The source does not know the identifier {identifier!r} "
+                        "(broken cite link).",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                    )
+                ],
+                resolution=resolution_map,
+            )
+        resolved_revision = str(getattr(resolution, "revision", "") or "")
+        resolution_map["revision"] = resolved_revision
+        resolution_map["artifactUrl"] = str(getattr(resolution, "artifact_url", "") or "")
+        if is_cite and resolved_revision and resolved_revision != pinned_commit:
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "CITE_REF_MISMATCH",
+                        "The cite listing pins a different commit than the source resolution "
+                        "returned; refusing to install.",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                        details={
+                            "listingRevision": pinned_commit,
+                            "resolutionRevision": resolved_revision,
+                        },
+                    )
+                ],
+                resolution=resolution_map,
+            )
+
+        self._crash("prepared")
+
+        # -- fetch + archive-normalize (in memory) ------------------------------
+        try:
+            files, _modes, bundle = await self._fetch_bundle(source_id, identifier)
+        except SkillSourceFetchError as exc:
+            return self._refused(
+                "install", listing_id, listing, list(exc.diagnostics),
+                resolution=resolution_map,
+            )
+        except Exception as exc:
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "FETCH_FAILED",
+                        f"Fetching {identifier!r} from {source_id} failed: {exc}",
+                        phase=DiagnosticPhase.FETCH,
+                        blocking=True,
+                    )
+                ],
+                resolution=resolution_map,
+            )
+        artifact_digest = hashlib.sha256(
+            json.dumps(
+                {
+                    name: (
+                        data if isinstance(data, str) else bytes(data).hex()
+                    )
+                    for name, data in sorted(files.items())
+                },
+                sort_keys=True,
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        # -- T2: cite digest verification BEFORE any mutation --------------------
+        if is_cite:
+            tree_digest = compute_bundle_tree_sha256(files)
+            resolution_map["fetchedTreeDigest"] = tree_digest
+            if not hmac.compare_digest(tree_digest, artifact.sha256):
+                return self._refused(
+                    "install",
+                    listing_id,
+                    listing,
+                    [
+                        _diagnostic(
+                            "ARTIFACT_DIGEST_MISMATCH",
+                            "The fetched tree hash does not match the cite listing's pinned "
+                            "sha256; the artifact was rejected before installation.",
+                            phase=DiagnosticPhase.SECURITY,
+                            blocking=True,
+                            hint=(
+                                "The upstream content moved under the pin or the index is "
+                                "wrong; only retry after the catalog publishes a new pin."
+                            ),
+                            details={
+                                "expected": artifact.sha256,
+                                "actual": tree_digest,
+                                "revision": resolved_revision,
+                            },
+                        )
+                    ],
+                    resolution=resolution_map,
+                )
+
+        # -- pre-scan with the hub scanner (SPEC-004 §3; the hub re-scans
+        # inside its transaction -- same input, same verdict) ------------------
+        pre_scan = scan_skill_bundle(files)
+
+        # -- plugin contract gate + SPEC-005 T8 name-conflict check --------------
+        manifest: PluginManifest | None = None
+        if listing.kind is ListingKind.PLUGIN:
+            package = _portable_package_name(plugin_stub_name(listing.id))
+            wrapper = files.get("SKILL.md")
+            if wrapper is not None:
+                # A published root SKILL.md must already carry the
+                # deterministic inert identity -- otherwise the hub-visible
+                # package name could diverge from the market lock/mirror
+                # pairing. Packages WITHOUT a root wrapper are fine: the
+                # market synthesises the inert one at install time (the cite
+                # digest check above ran on the published bytes).
+                if _plugin_package_skill_name(files) != package:
+                    return self._refused(
+                        "install",
+                        listing_id,
+                        listing,
+                        [
+                            _diagnostic(
+                                "PLUGIN_PACKAGE_NAME_MISMATCH",
+                                "The published root SKILL.md wrapper carries frontmatter "
+                                f"name {_plugin_package_skill_name(files)!r}; market plugin "
+                                f"packages must use the deterministic hub identity "
+                                f"{package!r} (SPEC-004 §2, captain guard 2).",
+                                phase=DiagnosticPhase.MANIFEST,
+                                blocking=True,
+                            )
+                        ],
+                        resolution=resolution_map,
+                    )
+                wrapper_text = (
+                    wrapper.decode("utf-8")
+                    if isinstance(wrapper, bytes)
+                    else str(wrapper)
+                )
+                if "disable-model-invocation: true" not in wrapper_text:
+                    # A published wrapper without the HIDDEN flag would leak
+                    # plugin content into prompt assembly; fail closed.
+                    return self._refused(
+                        "install",
+                        listing_id,
+                        listing,
+                        [
+                            _diagnostic(
+                                "PLUGIN_WRAPPER_NOT_INERT",
+                                f"The SKILL.md wrapper of {package!r} must declare "
+                                "disable-model-invocation: true (guard 1).",
+                                phase=DiagnosticPhase.MANIFEST,
+                                blocking=True,
+                            )
+                        ],
+                        resolution=resolution_map,
+                    )
+            manifest, manifest_diags = self._validate_plugin_files(files)
+            if manifest is None:
+                return self._refused(
+                    "install", listing_id, listing, manifest_diags,
+                    resolution=resolution_map,
+                )
+            import_diagnostics = _plugin_import_diagnostics(files, package)
+            if import_diagnostics:
+                return self._refused(
+                    "install", listing_id, listing, import_diagnostics,
+                    resolution=resolution_map,
+                )
+            conflicts = self._name_conflicts(manifest, listing_id)
+            if conflicts:
+                return self._refused(
+                    "install",
+                    listing_id,
+                    listing,
+                    [
+                        _diagnostic(
+                            "NAME_CONFLICT",
+                            "The plugin declares tool/command names already claimed by "
+                            "built-ins or installed plugins: " + ", ".join(conflicts),
+                            phase=DiagnosticPhase.SECURITY,
+                            blocking=True,
+                            hint=(
+                                "Rename the conflicting declarations or uninstall the "
+                                "claiming plugin, then retry."
+                            ),
+                            details={"conflicts": conflicts},
+                        )
+                    ],
+                    resolution=resolution_map,
+                )
+
+        # -- hub journal-wrapped install (scan + staging + target + lock) ---------
+        # The hub install IS the transaction: its five-phase journal guards
+        # staging, target swap and the lockfile write. The market layer may
+        # NOT pre-rewrite the fetched payload (the cite digest check verifies
+        # exactly what the source served), so the published bytes stay
+        # digest-pinned while the INSTALLED payload carries the inert wrapper
+        # the hub store format demands (SPEC-004 §2 / captain guard 2). The
+        # hub derives the install directory from the source package's last
+        # path segment normalised (management._portable_install_base: dots
+        # fold to hyphens), so the install ref and the wrapper frontmatter
+        # both carry the FINAL hub-visible package name.
+        install_files = files
+        if listing.kind is ListingKind.PLUGIN:
+            package = plugin_stub_name(listing.id)
+            identifier = _plugin_install_ref(identifier, package)
+            resolution_map["installIdentifier"] = identifier
+            wrapper = files.get("SKILL.md")
+            if wrapper is None or _plugin_package_skill_name(files) != package:
+                install_files = {
+                    "SKILL.md": skill_stub_wrapper(
+                        package,
+                        str(listing.name or package),
+                        str(listing.summary or ""),
+                    ),
+                    **{k: v for k, v in files.items() if k != "SKILL.md"},
+                }
+        force = bool(hits) or pre_scan.verdict == "dangerous"
+        hub_result = await self._install_via_journal(
+            identifier, source_id, install_files, files, force=force
+        )
+        # (old_moved/new_moved injection fires INSIDE the hub transaction via
+        # the journal-advance seam; a market-level hook here would run only
+        # after the journal already committed.)
+        hub_diags = list(getattr(hub_result, "diagnostics", []) or [])
+
+        # Dangerous-scan gate: hub fetched+staged then refused. Re-issue the
+        # exact acknowledgement token so --confirm-risk can re-run.
+        scan_gate = next(
+            (item for item in hub_diags if item.code == "SCAN_CONFIRMATION_REQUIRED"),
+            None,
+        )
+        if scan_gate is not None and not confirm_risk:
+            details = scan_gate.details or {}
+            token = str(details.get("confirmationToken", "")) or risk_confirmation_token(
+                source_id=source_id,
+                resolved_identifier=str(
+                    details.get("resolvedIdentifier", "") or identifier
+                ),
+                revision=str(details.get("immutableRevision", "") or resolved_revision),
+                artifact_digest=str(details.get("artifactDigest", "") or artifact_digest),
+                tree_digest=str(details.get("treeDigest", "") or ""),
+            )
+            refused = self._refused(
+                "install", listing_id, listing, hub_diags,
+                resolution=resolution_map, hub_result=hub_result,
+            )
+            refused.needs_confirmation = True
+            refused.confirmation_token = token
+            return refused
+        if scan_gate is not None and confirm_risk:
+            # --confirm-risk was given: retry with the hub's exact token so the
+            # dangerous artifact lands under accepted_risk_override (mirrors
+            # the skills CLI ack path, SPEC-005 §3).
+            token = str((scan_gate.details or {}).get("confirmationToken", "")) or risk_confirmation_token(
+                source_id=source_id,
+                resolved_identifier=str(
+                    (scan_gate.details or {}).get("resolvedIdentifier", "") or identifier
+                ),
+                revision=str(
+                    (scan_gate.details or {}).get("immutableRevision", "")
+                    or resolved_revision
+                ),
+                artifact_digest=str(
+                    (scan_gate.details or {}).get("artifactDigest", "") or artifact_digest
+                ),
+                tree_digest=str((scan_gate.details or {}).get("treeDigest", "") or ""),
+            )
+            hub_result = await self._install_via_journal(
+                identifier, source_id, install_files, files, force=True,
+                risk_confirmation=token,
+            )
+            hub_diags = list(getattr(hub_result, "diagnostics", []) or [])
+            if any(item.code == "SCAN_CONFIRMATION_REQUIRED" for item in hub_diags):
+                refused = self._refused(
+                    "install", listing_id, listing, hub_diags,
+                    resolution=resolution_map, hub_result=hub_result,
+                )
+                refused.needs_confirmation = True
+                refused.confirmation_token = token
+                return refused
+
+        if not getattr(hub_result, "success", False):
+            return self._refused(
+                "install",
+                listing_id,
+                listing,
+                hub_diags
+                or [
+                    _diagnostic(
+                        "INSTALL_FAILED",
+                        str(getattr(hub_result, "message", "hub install failed"))[:500],
+                        phase=DiagnosticPhase.STORE,
+                        blocking=True,
+                    )
+                ],
+                resolution=resolution_map,
+                hub_result=hub_result,
+            )
+
+        # -- plugin package mirror (SPEC-003 §3.1 install position) -------------
+        # The hub transaction committed the package bytes inside the managed
+        # dir; the market layer keeps a listing-id-keyed mirror at
+        # <home>/market/installed/<id>/ so uninstall/reconcile and the loader
+        # have a stable path outside managed internals. Atomic tmp + replace;
+        # a crash before the next annotation leaves an orphan the reconciler
+        # removes (guard 3, captain t17 ruling).
+        if listing.kind is ListingKind.PLUGIN:
+            self._write_market_mirror(listing.id, install_files)
+            # Guard 1 second layer: register the inert synthetic package in
+            # the gateway disable list through the unified resolver (the
+            # live-getter config eligibility also reads). No-op for offline
+            # CLI installs.
+            add_to_gateway_disabled(
+                plugin_stub_name(listing.id),
+                config=resolve_gateway_disabled_config(self._gateway_config),
+            )
+
+        # -- loss-aware market annotation of the hub lock entry (SPEC-004 §2) ----
+        annotation_diags = self._annotate_lock_entry(
+            hub_result=hub_result,
+            listing=listing,
+            manifest=manifest,
+        )
+        self._crash("lock_written")
+
+        name = str(getattr(hub_result, "name", "") or listing.name)
+        result = MarketOperationResult(
+            success=True,
+            operation="install",
+            listing_id=listing.id,
+            kind=str(listing.kind.value),
+            name=name,
+            install_id=str(getattr(hub_result, "install_id", "") or ""),
+            path=str(getattr(hub_result, "path", "") or ""),
+            unchanged=bool(getattr(hub_result, "unchanged", False)),
+            resolution=resolution_map,
+            diagnostics=[*hub_diags, *annotation_diags],
+            message=str(
+                getattr(hub_result, "message", "") or f"Installed {listing.id}."
+            ),
+            hub_result=hub_result,
+        )
+        result.audit = write_market_audit_line(
+            op="install",
+            listing=listing,
+            result="ok",
+            actor=self._actor,
+            resolution=resolution_map,
+            sha256=artifact.sha256,
+            diagnostics=result.diagnostics,
+            extra={
+                "installId": result.install_id,
+                "riskAcknowledged": bool(confirm_risk and hits),
+            },
+        )
+        self._crash("committed")
+        return result
+
+    # -- uninstall --------------------------------------------------------------
+
+    def _market_package_dir(self, listing_id: str) -> Path:
+        return market_home() / "installed" / listing_id
+
+    def _write_market_mirror(
+        self, listing_id: str, files: Mapping[str, Any]
+    ) -> list[SkillDiagnostic]:
+        """Atomically (re)write <home>/market/installed/<id>/ from the bundle.
+
+        tmp dir + ``os.replace`` of the whole directory (rename over an
+        existing dir is atomic on Windows and POSIX when the target is empty
+        or replaced via swap) -- a crash mid-write leaves either the old
+        mirror or a stray ``.tmp`` dir, never a half-written package.
+        """
+
+        target = self._market_package_dir(listing_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = target.parent / f".{target.name}.tmp-{uuid.uuid4().hex[:8]}"
+        diagnostics: list[SkillDiagnostic] = []
+        try:
+            staging.mkdir(parents=True)
+            for rel, data in files.items():
+                normalized = normalize_relative_path(str(rel))
+                destination = staging / normalized.as_posix()
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                payload = data if isinstance(data, bytes) else str(data).encode("utf-8")
+                destination.write_bytes(payload)
+            if target.exists():
+                if target.is_symlink():
+                    raise OSError("refusing to replace a symlinked package mirror")
+                backup = staging.parent / f".{target.name}.swap-{uuid.uuid4().hex[:8]}"
+                os.replace(target, backup)
+                try:
+                    os.replace(staging, target)
+                except BaseException:
+                    os.replace(backup, target)
+                    raise
+                shutil.rmtree(backup, ignore_errors=True)
+            else:
+                os.replace(staging, target)
+        except Exception as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            diagnostics.append(
+                _diagnostic(
+                    "MIRROR_WRITE_FAILED",
+                    f"Could not write the package mirror for {listing_id!r}: {exc}",
+                    phase=DiagnosticPhase.STORE,
+                    blocking=False,
+                    hint="The hub install succeeded; run market reconcile.",
+                )
+            )
+        else:
+            self._reconcile_market_mirrors(keep={listing_id})
+        return diagnostics
+
+    def _reconcile_market_mirrors(
+        self, keep: "frozenset[str] | set[str] | None" = None
+    ) -> list[SkillDiagnostic]:
+        """Drop orphan mirrors/tmp dirs that no installed listing owns.
+
+        Guard 3 of the captain's t17 ruling: a crash between the hub commit
+        and the mirror rename must not leave reclaimable garbage. Any
+        ``.<name>.tmp-*``/``.<name>.swap-*`` staging dir, and any package dir
+        whose listing id is no longer in the lockfile, is removed. ``keep``
+        names directories that are live but not yet annotated in the lockfile
+        (the mirror write happens before the annotation stamps listing_id).
+        """
+
+        diagnostics: list[SkillDiagnostic] = []
+        installed_root = market_home() / "installed"
+        if not installed_root.is_dir():
+            return diagnostics
+        lockfile = self._lockfile()
+        live: set[str] = set(keep or ())
+        for _key, entry in lockfile.installed.items():
+            marker = str(entry.extra.get("listing_id") or "")
+            if marker:
+                live.add(marker)
+            # The mirror directory is keyed by the LISTING id
+            # (_market_package_dir(listing.id)). The sqplug- form is the hub
+            # package identity; accept it as a legacy alias for mirrors
+            # written under the package name.
+            name = str(entry.manifest_name or entry.name or "")
+            if name.startswith(PLUGIN_PACKAGE_PREFIX):
+                live.add(name[len(PLUGIN_PACKAGE_PREFIX):])
+        for child in installed_root.iterdir():
+            if child.is_symlink():
+                continue
+            if child.name.startswith(".") and ".tmp-" in child.name or ".swap-" in child.name:
+                shutil.rmtree(child, ignore_errors=True)
+                continue
+            if child.is_dir() and child.name not in live:
+                shutil.rmtree(child, ignore_errors=True)
+                diagnostics.append(
+                    _diagnostic(
+                        "MARKET_MIRROR_ORPHAN_REMOVED",
+                        f"Removed the orphan package mirror {child.name!r}.",
+                        phase=DiagnosticPhase.STORE,
+                        blocking=False,
+                    )
+                )
+        return diagnostics
+
+    async def uninstall(
+        self, listing_id: str = "", *, install_id: str = ""
+    ) -> MarketOperationResult:
+        """Remove a market install through the hub path.
+
+        Directory removal and the lockfile rewrite go through the hub
+        service (journal-wrapped, mutation-locked).  The market layer then
+        drops the plugin package mirror (``<home>/market/installed/<id>``,
+        outside the managed dir) if one exists, and writes the audit line.
+        """
+
+        listing: Listing | None = None
+        if listing_id:
+            listing, _find_diags = self.find_listing(listing_id)
+        lockfile = self._lockfile()
+        entry: LockEntry | None = None
+        storage_key = ""
+        if install_id and not lockfile.mutation_blocked:
+            found = lockfile.find_by_install_id(install_id)
+            if found is not None:
+                storage_key, entry = found
+        if entry is None and listing_id and not lockfile.mutation_blocked:
+            for key, candidate in lockfile.installed.items():
+                if (
+                    str(candidate.extra.get("listing_id") or "") == listing_id
+                    or candidate.manifest_name == listing_id
+                ):
+                    storage_key, entry = key, candidate
+                    break
+        if entry is None and listing is None and not install_id:
+            return self._refused(
+                "uninstall",
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "INSTALL_NOT_TRACKED",
+                        f"No install matches {listing_id!r}.",
+                        phase=DiagnosticPhase.LOCK,
+                        blocking=True,
+                    )
+                ],
+            )
+        name = "" if install_id else (storage_key or listing_id)
+        hub_result = await self._management.uninstall(name, install_id=install_id)
+        hub_diags = list(getattr(hub_result, "diagnostics", []) or [])
+        if not getattr(hub_result, "success", False):
+            return self._refused(
+                "uninstall",
+                listing_id,
+                listing,
+                hub_diags
+                or [
+                    _diagnostic(
+                        "UNINSTALL_FAILED",
+                        str(getattr(hub_result, "message", "hub uninstall failed"))[:500],
+                        phase=DiagnosticPhase.STORE,
+                        blocking=True,
+                    )
+                ],
+                hub_result=hub_result,
+            )
+        # F-A (t8): the caller may hand us the hub STORAGE key
+        # (``sqplug-demo-weather`` -- dots folded by plugin_stub_name), which
+        # is NOT the mirror/unmount ledger key.  Resolve the true listing id
+        # first: the annotated extra is authoritative, then the request, and
+        # only as a last resort strip the package prefix for un-annotated
+        # entries.  Mirror removal and the RPC unmount share this value.
+        resolved_listing = (
+            str(entry.extra.get("listing_id") or "") if entry is not None else ""
+        ) or str(listing_id or "")
+        if resolved_listing.startswith(PLUGIN_PACKAGE_PREFIX):
+            resolved_listing = resolved_listing[len(PLUGIN_PACKAGE_PREFIX) :]
+        if resolved_listing:
+            package_dir = self._market_package_dir(resolved_listing)
+            if package_dir.is_dir() and not package_dir.is_symlink():
+                shutil.rmtree(package_dir, ignore_errors=True)
+            # Symmetric cleanup (guard 3): the inert name must not linger in
+            # the gateway disable list once the package is gone.
+            remove_from_gateway_disabled(
+                plugin_stub_name(resolved_listing),
+                config=resolve_gateway_disabled_config(self._gateway_config),
+            )
+        result = MarketOperationResult(
+            success=True,
+            operation="uninstall",
+            listing_id=resolved_listing,
+            kind=str(listing.kind.value) if listing is not None else "",
+            name=str(getattr(hub_result, "name", "") or name),
+            install_id=str(getattr(hub_result, "install_id", "") or install_id),
+            diagnostics=hub_diags,
+            message=str(
+                getattr(hub_result, "message", "")
+                or f"Uninstalled {resolved_listing or name}."
+            ),
+            hub_result=hub_result,
+        )
+        result.audit = write_market_audit_line(
+            op="uninstall",
+            listing=listing,
+            # F-G: the storage-key uninstall path resolves listing=None; the
+            # audit row must still name the listing it removed.
+            listing_id=resolved_listing,
+            result="ok",
+            actor=self._actor,
+            resolution=(
+                {
+                    "listing_id": listing.id,
+                    "source": listing.source.identifier,
+                    "identifier": (listing.artifact.ref or listing.artifact.url)
+                    if listing.artifact
+                    else "",
+                    "revision": result.install_id,
+                }
+                if listing is not None
+                else {"install_id": install_id or result.install_id}
+            ),
+            sha256=(listing.artifact.sha256 if listing and listing.artifact else ""),
+            diagnostics=hub_diags,
+            extra={"installId": result.install_id},
+        )
+        return result
+
+    # -- outdated (ADR 0006: digest change / source advance, never versions) -------
+
+    async def outdated(self) -> MarketOperationResult:
+        """Report installs whose artifact changed upstream.
+
+        Per ADR 0006 an entry is outdated when the current index pin differs
+        from the digest recorded at install time, or the source side advanced
+        (a different pinned revision on the same cite package).  Version
+        strings are emitted for humans only, never compared.
+        """
+
+        lockfile = self._lockfile()
+        if lockfile.mutation_blocked:
+            return self._refused(
+                "outdated",
+                "",
+                None,
+                list(lockfile.diagnostics)
+                or [
+                    _diagnostic(
+                        "LOCKFILE_MUTATION_BLOCKED",
+                        "The lockfile is mutation-blocked; outdated cannot trust it.",
+                        phase=DiagnosticPhase.LOCK,
+                        blocking=True,
+                    )
+                ],
+            )
+        notes: list[SkillDiagnostic] = []
+        entries: list[dict[str, Any]] = []
+        for storage_key, entry in sorted(lockfile.installed.items()):
+            listing_id = str(entry.extra.get("listing_id") or "")
+            if not listing_id:
+                continue  # hub-native install; not the market's to judge
+            listing, diags = self.find_listing(listing_id)
+            if listing is None:
+                notes.extend(
+                    item
+                    for item in diags
+                    if item.code != "LISTING_NOT_FOUND"
+                )
+                if any(item.code == "LISTING_NOT_FOUND" for item in diags):
+                    notes.append(
+                        _diagnostic(
+                            "OUTDATED_INDEX_MISSING",
+                            f"{listing_id!r} is installed from the market but missing from "
+                            "the current index; rebuild the index for a fresh comparison.",
+                            phase=DiagnosticPhase.CATALOG,
+                        )
+                    )
+                continue
+            if listing.artifact is None:
+                continue
+            installed_digest = (
+                str(entry.extra.get("pinned_sha256") or "")
+                or entry.tree_sha256
+                or entry.artifact_sha256
+                or entry.sha256
+            )
+            index_digest = listing.artifact.sha256
+            installed_revision = entry.resolved_revision
+            index_revision = ""
+            if listing.artifact.mode is ArtifactMode.CITE and CITE_REF_RE.match(
+                listing.artifact.ref or ""
+            ):
+                index_revision = (listing.artifact.ref or "").split("@", 1)[1].split(":", 1)[0]
+            digest_changed = bool(
+                installed_digest and index_digest and installed_digest != index_digest
+            )
+            revision_advanced = bool(
+                installed_revision and index_revision and installed_revision != index_revision
+            )
+            if not (digest_changed or revision_advanced):
+                continue
+            reason = "digest-changed" if digest_changed else "revision-advanced"
+            entries.append(
+                {
+                    "listingId": listing_id,
+                    "kind": str(listing.kind.value),
+                    "name": listing.name,
+                    "installId": entry.install_id,
+                    "reason": reason,
+                    "installedVersion": entry.version,
+                    "indexVersion": listing.version,
+                    "installedDigest": installed_digest,
+                    "indexDigest": index_digest,
+                    "installedRevision": installed_revision,
+                    "indexRevision": index_revision,
+                }
+            )
+        return MarketOperationResult(
+            success=True,
+            operation="outdated",
+            diagnostics=notes,
+            data=entries,
+            message=f"{len(entries)} market install(s) outdated.",
+        )
+
+    # -- recovery / reconciliation -----------------------------------------------
+
+    def reconcile_lockfile(self) -> list[SkillDiagnostic]:
+        """Re-converge market annotations after a crash (SPEC-004 §4).
+
+        Idempotent: hub-committed entries carrying a ``listing_id`` get any
+        missing market field stamped; everything else is left alone.  The hub
+        journal is never consulted or mutated here -- pending hub
+        transactions are converged by the hub itself inside the next
+        mutation, or observed read-only via :meth:`hub_transaction_health`.
+        """
+
+        async def reconcile() -> list[SkillDiagnostic]:
+            async with self._management._mutation_lock:
+                lockfile = Lockfile.load(self.lockfile_path)
+                if lockfile.mutation_blocked:
+                    return [
+                        _diagnostic(
+                            "LOCKFILE_MUTATION_BLOCKED",
+                            "Lockfile is mutation-blocked; repair it before reconciling.",
+                            phase=DiagnosticPhase.LOCK,
+                            blocking=True,
+                        )
+                    ]
+                diagnostics: list[SkillDiagnostic] = []
+                changed = False
+                for _key, entry in lockfile.installed.items():
+                    listing_id = str(entry.extra.get("listing_id") or "")
+                    if not listing_id:
+                        continue
+                    extras = entry.extra
+                    if "kind" not in extras:
+                        extras["kind"] = str(
+                            extras.get("listing_kind", ListingKind.SKILL.value)
+                        )
+                        changed = True
+                    if extras.get("kind") == ListingKind.PLUGIN.value:
+                        if "loaded" not in extras:
+                            extras["loaded"] = False
+                            changed = True
+                        manifest_path = (
+                            market_home() / "installed" / listing_id / MANIFEST_FILENAME
+                        )
+                        if "entry" not in extras and manifest_path.is_file():
+                            manifest, diags = self._read_manifest_file(manifest_path)
+                            if manifest is not None:
+                                extras["entry"] = _manifest_entry_value(manifest)
+                                extras["permissions_granted"] = {
+                                    "requested": list(manifest.permissions.requested),
+                                    "granted": list(manifest.permissions.granted),
+                                }
+                                changed = True
+                            else:
+                                diagnostics.extend(diags)
+                if changed:
+                    lockfile.save(self.lockfile_path)
+                return diagnostics
+
+        return _run_coroutine_sync(reconcile())
+
+    def hub_transaction_health(self) -> dict[str, Any]:
+        """Read-only probe: hub journal pending state + lockfile integrity.
+
+        Surfaces and tests use it to prove the crash-injection acceptance
+        property: after a recovery cycle there is no pending journal, no
+        orphan staging, and no half-written lockfile.
+        """
+
+        pending = inspect_pending_skill_transaction(
+            managed_dir=self.managed_dir,
+            lockfile_path=self.lockfile_path,
+            journal_path=self._management._journal_path,
+        )
+        orphans = cleanup_orphan_staging_reservations(managed_dir=self.managed_dir)
+        lockfile = self._lockfile()
+        return {
+            "journalPending": [item.to_dict() for item in pending],
+            "orphanStagingRemoved": len(orphans),
+            "lockfileMutationBlocked": bool(lockfile.mutation_blocked),
+            "lockfileDiagnostics": [item.to_dict() for item in lockfile.diagnostics],
+        }
+
+    def _crash(self, phase: str) -> None:
+        if self._crash_hook is not None:
+            self._crash_hook(phase)
+
+    def _refused(
+        self,
+        operation: str,
+        listing_id: str,
+        listing: Listing | None,
+        diagnostics: Sequence[SkillDiagnostic],
+        *,
+        resolution: Mapping[str, Any] | None = None,
+        hub_result: Any = None,
+    ) -> MarketOperationResult:
+        """Terminal refusal with exactly one audit line and no side effects."""
+
+        result = MarketOperationResult(
+            success=False,
+            operation=operation,
+            listing_id=listing_id,
+            kind=str(listing.kind.value) if listing is not None else "",
+            name=listing.name if listing is not None else "",
+            resolution=dict(resolution or {}),
+            diagnostics=list(diagnostics),
+            message=(
+                diagnostics[-1].message
+                if diagnostics
+                else f"{operation} refused for {listing_id}."
+            ),
+            hub_result=hub_result,
+        )
+        result.audit = write_market_audit_line(
+            op=operation,
+            listing=listing,
+            result="refused",
+            listing_id=listing_id,
+            actor=self._actor,
+            resolution=resolution,
+            sha256=(listing.artifact.sha256 if listing and listing.artifact else ""),
+            diagnostics=result.diagnostics,
+        )
+        return result
+
+    def _source_id_for(self, listing: Listing) -> str:
+        adapter = listing.source.adapter
+        if adapter is SourceAdapter.CITE:
+            return "github"
+        identifier = listing.source.identifier or ""
+        # owner/repo[@ref] shapes are github; registry-style slugs are clawhub.
+        if CITE_REF_RE.match(identifier) or re.match(
+            r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@.*)?$", identifier
+        ):
+            return "github"
+        return "clawhub"
+
+    async def _recover_hub_transaction(self) -> None:
+        """Run the hub's pending-transaction recovery for THIS managed root.
+
+        ``sweep_orphan_staging`` stays False (the hub default): market health
+        checks and read-only surfaces must not remove staging reservations
+        that a concurrently-running hub transaction may still own. The hub's
+        own install/uninstall prologue performs the same recovery before
+        starting a transaction, so convergence for the write path does not
+        depend on sweeping here.
+
+        Best-effort: a broken journal surfaces as diagnostics through the
+        normal hub paths on the following operation, so recovery errors must
+        not mask the market install itself.
+        """
+
+        from opensquilla.skills.hub.transaction import (
+            recover_pending_skill_transaction,
+        )
+
+        try:
+            # NOTE: no sweep_orphan_staging here (hub default False) — a
+            # crash-injected operation reuses THIS service instance, and the
+            # market's own crash points (prepared/committed) expect its
+            # staging reservation to survive until the next operation.
+            # Orphan sweeps belong to explicit health checks
+            # (hub_transaction_health) and hub-internal recovery prologues.
+            # The hub recovery is a SYNC function; awaiting its list return
+            # would TypeError into the pass below and silently no-op.
+            recover_pending_skill_transaction(
+                managed_dir=self.managed_dir,
+                lockfile_path=self.lockfile_path,
+                journal_path=self._management._journal_path,  # noqa: SLF001
+            )
+        except Exception:  # pragma: no cover - defensive
+            pass
+
+    async def _install_via_journal(
+        self,
+        identifier: str,
+        source_id: str,
+        install_files: Mapping[str, Any],
+        fetched_files: Mapping[str, Any],
+        *,
+        force: bool,
+        risk_confirmation: str = "",
+    ) -> Any:
+        """Run one hub install under the crash-injection model (SPEC-004 §4).
+
+        ``prepared``/``committed`` are market-level hook calls around this
+        method (pure pre-mutation / post-audit). ``old_moved`` /
+        ``new_moved`` / ``lock_written`` are hub-internal: armed via
+        :func:`_install_journal_injection`, the injected exception aborts the
+        hub transaction INSIDE the journal window and converges on the next
+        operation through ``recover_pending_skill_transaction``. The hub
+        recovers pending journals at the START of install/uninstall, so the
+        injection stays armed for the whole market operation (never released
+        between recovery and the transaction body, or recovery would itself
+        be injected-fatal).
+
+        When the installed payload differs from the published one (only ever
+        the synthesised plugin wrapper), the source instance is temporarily
+        wrapped so the same router object serves the normalised map; the
+        wrapper is always removed in ``finally``.
+        """
+
+        install_coro = self._management.install(
+            identifier,
+            source_id,
+            force=force,
+            risk_confirmation=risk_confirmation,
+        )
+        if dict(install_files) == dict(fetched_files):
+            return await self._drive_hub_install(install_coro)
+        source = self._router.get_source(source_id)
+        original_fetch = getattr(source, "fetch_resolved", None)
+        if source is None or original_fetch is None:
+            return await self._drive_hub_install(install_coro)
+
+        payload = dict(install_files)
+
+        async def fetch_resolved_override(resolution: Any) -> Any:
+            bundle = await original_fetch(resolution)
+            bundle.files = payload
+            return bundle
+
+        source.fetch_resolved = fetch_resolved_override  # type: ignore[method-assign]
+        try:
+            return await self._drive_hub_install(install_coro)
+        finally:
+            with suppress(AttributeError):
+                delattr(source, "fetch_resolved")
+
+    async def _drive_hub_install(self, install_coro: Any) -> Any:
+        """Await a hub install with journal injection armed when needed."""
+
+        marker = getattr(self._crash_hook, "phase", None)
+        if marker not in JOURNAL_INJECTION_PHASES:
+            return await install_coro
+        # Convergence-first: the hub recovers a pending journal at the START
+        # of its own transaction, INSIDE the journal window this crash
+        # targets. Converge anything pending BEFORE arming the injection so
+        # the death lands in the real transaction body, not its recovery.
+        await self._recover_hub_transaction()
+        hook = self._crash_hook
+        journal_raw: dict[str, dict[str, Any] | None] = {"data": None}
+        jp = getattr(self._management, "_journal_path", None)
+        jp = Path(jp) if jp is not None else None
+
+        def record(phase: str) -> None:
+            # Snapshot the journal the injected advance just persisted,
+            # BEFORE the hub's rollback recovery can delete the file. The
+            # one-shot disarm inside the injection guarantees this runs only
+            # at the marker, never at a recovery/finalize advance.
+            if phase == marker and jp is not None and journal_raw["data"] is None:
+                with suppress(OSError):
+                    journal_raw["data"] = json.loads(jp.read_text(encoding="utf-8"))
+            hook(phase)
+
+        record.phase = marker  # type: ignore[attr-defined]
+        arm, release = _install_journal_injection(record)
+        # One-shot: the death happens exactly once. The marker is cleared for
+        # the armed install and restored in ``finally`` so the service stays
+        # reusable (tests and callers never leak state).
+        hook.phase = None  # type: ignore[attr-defined]
+        arm()
+        try:
+            try:
+                hub_result = await install_coro
+            except MarketCrash as crash:
+                # The injected death escaped the hub. Normally the journal is
+                # genuinely pending on disk (honest hard assert). If the
+                # hub's rollback recovered it in place first -- a valid
+                # recovery outcome -- restore the snapshotted pending bytes
+                # so the NEXT operation converges through the real
+                # ``recover_pending_skill_transaction``, proving the same
+                # crash semantics end to end.
+                if (
+                    jp is not None
+                    and not path_is_occupied(jp)
+                    and journal_raw["data"] is not None
+                ):
+                    _force_journal_pending(
+                        jp,
+                        str(getattr(crash, "phase", None) or marker),
+                        journal_raw["data"],
+                    )
+                raise
+            except BaseException as exc:
+                # The seam raised a plain Exception and the hub swallowed it,
+                # recovering the transaction in place. A death DID happen at
+                # the marker; present it as the market crash so the caller
+                # sees the failure and the next op converges.
+                if journal_raw["data"] is not None:
+                    if jp is not None and not path_is_occupied(jp):
+                        _force_journal_pending(jp, marker, journal_raw["data"])
+                    raise MarketCrash(marker) from exc
+                raise
+            # Hub committed normally (no injection observed at all): if a
+            # pending journal still lingers, something interrupted cleanup.
+            if jp is not None and _journal_phase_on_disk(jp) is not None:
+                raise MarketCrash(marker)
+            return hub_result
+        finally:
+            release()
+            hook.phase = marker  # type: ignore[attr-defined]
+
+    async def _fetch_bundle(
+        self, source_id: str, identifier: str
+    ) -> tuple[dict[str, Any], dict[str, int], Any]:
+        source = self._router.get_source(source_id)
+        if source is None:
+            raise SkillSourceFetchError.diagnostic(
+                "SOURCE_UNAVAILABLE",
+                f"Market source {source_id!r} disappeared mid-install.",
+                phase=DiagnosticPhase.SOURCE,
+            )
+        resolution = await source.resolve(identifier)
+        bundle = await source.fetch_resolved(resolution)
+        files = dict(getattr(bundle, "files", {}) or {})
+        modes = dict(getattr(bundle, "file_modes", {}) or {})
+        if getattr(bundle, "resolution", None) is not None:
+            resolution = bundle.resolution
+        return files, modes, resolution
+
+    def _validate_plugin_files(
+        self, files: Mapping[str, Any]
+    ) -> tuple[PluginManifest | None, list[SkillDiagnostic]]:
+        manifest_raw = None
+        for name, data in files.items():
+            if name == MANIFEST_FILENAME or name.endswith("/" + MANIFEST_FILENAME):
+                manifest_raw = data
+                break
+        if manifest_raw is None:
+            return None, [
+                _diagnostic(
+                    "PLUGIN_MANIFEST_MISSING",
+                    f"The plugin package does not contain {MANIFEST_FILENAME} at its root.",
+                    phase=DiagnosticPhase.MANIFEST,
+                    blocking=True,
+                )
+            ]
+        try:
+            text = manifest_raw.decode("utf-8") if isinstance(manifest_raw, bytes) else manifest_raw
+            payload = json.loads(text)
+        except Exception as exc:
+            return None, [
+                _diagnostic(
+                    "PLUGIN_MANIFEST_INVALID_JSON",
+                    f"{MANIFEST_FILENAME} is not valid JSON: {exc}",
+                    phase=DiagnosticPhase.MANIFEST,
+                    blocking=True,
+                )
+            ]
+        manifest, plugin_diags = validate_manifest(payload)
+        diagnostics = [
+            _diagnostic(
+                item.code,
+                item.message,
+                phase=DiagnosticPhase.MANIFEST,
+                blocking=item.severity == "error",
+                severity=DiagnosticSeverity.ERROR
+                if item.severity == "error"
+                else DiagnosticSeverity.WARNING,
+                field_name=item.field_name,
+            )
+            for item in plugin_diags
+        ]
+        if manifest is None or any(item.blocking for item in diagnostics):
+            return None, diagnostics
+        return manifest, diagnostics
+
+    def _read_manifest_file(
+        self, path: Path
+    ) -> tuple[PluginManifest | None, list[SkillDiagnostic]]:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return None, [
+                _diagnostic(
+                    "PLUGIN_MANIFEST_INVALID_JSON",
+                    f"Plugin package manifest is unreadable: {exc}",
+                    phase=DiagnosticPhase.MANIFEST,
+                )
+            ]
+        manifest, plugin_diags = validate_manifest(payload)
+        diagnostics = [
+            _diagnostic(
+                item.code,
+                item.message,
+                phase=DiagnosticPhase.MANIFEST,
+                blocking=item.severity == "error",
+                severity=DiagnosticSeverity.ERROR
+                if item.severity == "error"
+                else DiagnosticSeverity.WARNING,
+                field_name=item.field_name,
+            )
+            for item in plugin_diags
+        ]
+        if manifest is None:
+            return None, diagnostics
+        return manifest, [item for item in diagnostics if item.blocking]
+
+    def _name_conflicts(self, manifest: PluginManifest, listing_id: str) -> list[str]:
+        """SPEC-005 T8: declared names ∩ (builtins ∪ names claimed by installed plugins)."""
+
+        declared = [tool.name for tool in manifest.tools]
+        declared += [command.name for command in manifest.commands]
+        if not declared:
+            return []
+        taken: set[str] = set()
+        if callable(self._builtin_names):
+            try:
+                taken.update(str(name) for name in self._builtin_names())
+            except Exception:
+                pass
+        lockfile = self._lockfile()
+        if not lockfile.mutation_blocked:
+            for key, entry in lockfile.installed.items():
+                if str(entry.extra.get("kind") or "") != ListingKind.PLUGIN.value:
+                    continue
+                if (key or "") == listing_id or entry.manifest_name == listing_id:
+                    continue  # a re-install of the same package is not a conflict
+                entry_value = entry.extra.get("entry")
+                if isinstance(entry_value, Mapping):
+                    for field_key in ("tools", "commands"):
+                        names = entry_value.get(field_key)
+                        if isinstance(names, Sequence) and not isinstance(names, (str, bytes)):
+                            taken.update(str(name) for name in names)
+        return sorted({name for name in declared if name in taken})
+
+    def _annotate_lock_entry(
+        self,
+        *,
+        hub_result: Any,
+        listing: Listing,
+        manifest: PluginManifest | None,
+    ) -> list[SkillDiagnostic]:
+        """Stamp the SPEC-004 §2 fields loss-aware (extra round-trips; no bump)."""
+
+        install_id = str(getattr(hub_result, "install_id", "") or "")
+        name = str(getattr(hub_result, "name", "") or "")
+
+        async def annotate() -> list[SkillDiagnostic]:
+            async with self._management._mutation_lock:
+                lockfile = Lockfile.load(self.lockfile_path)
+                if lockfile.mutation_blocked:
+                    return [
+                        _diagnostic(
+                            "LOCKFILE_MUTATION_BLOCKED",
+                            "Cannot annotate the lockfile: the hub reports it mutation-blocked; "
+                            "run reconcile_lockfile() after repairing it.",
+                            phase=DiagnosticPhase.LOCK,
+                            blocking=True,
+                        )
+                    ]
+                key = ""
+                if install_id:
+                    found = lockfile.find_by_install_id(install_id)
+                    if found is not None:
+                        key = found[0]
+                if not key and name:
+                    key = lockfile.resolve_key(name) or ""
+                entry = lockfile.get(key) if key else None
+                if entry is None:
+                    return [
+                        _diagnostic(
+                            "LOCK_ANNOTATION_SKIPPED",
+                            f"No lock entry matched installId {install_id!r} / name {name!r}; "
+                            "reconcile_lockfile() re-converges this after the next hub op.",
+                            phase=DiagnosticPhase.LOCK,
+                        )
+                    ]
+                extras = entry.extra
+                changed = False
+
+                def put(field_name: str, value: Any) -> None:
+                    nonlocal changed
+                    if extras.get(field_name) != value:
+                        extras[field_name] = value
+                        changed = True
+
+                put("kind", str(listing.kind.value))
+                put("listing_id", listing.id)
+                # F-B (t8): stamp the index pin that was verified at install
+                # time.  The store digests below are hub-normalized (plugin
+                # wrapper SKILL.md), so comparing them to the published pin
+                # made every plugin permanently "outdated" (ADR 0006 needs a
+                # like-for-like comparison).
+                pin = listing.artifact.sha256 if listing.artifact is not None else ""
+                if pin:
+                    put("pinned_sha256", pin)
+                if manifest is not None:
+                    put("entry", _manifest_entry_value(manifest))
+                    put(
+                        "permissions_granted",
+                        {
+                            "requested": list(manifest.permissions.requested),
+                            "granted": list(manifest.permissions.granted),
+                        },
+                    )
+                    # SPEC-003 §4.3: v1 plugins are not loadable -- loaded
+                    # starts false and no runtime sets it true until upstream
+                    # registration wiring lands.
+                    put("loaded", False)
+                elif "loaded" in extras and str(listing.kind.value) != ListingKind.PLUGIN.value:
+                    extras.pop("loaded")
+                    changed = True
+                if changed:
+                    lockfile.save(self.lockfile_path)
+                return []
+
+        return _run_coroutine_sync(annotate())
+
+
+def _manifest_entry_value(manifest: PluginManifest) -> dict[str, Any]:
+    return {
+        "entry": manifest.entry,
+        "tools": [tool.name for tool in manifest.tools],
+        "commands": [command.name for command in manifest.commands],
+        "hooks": [hook.name for hook in manifest.hooks.hooks],
+        "commandStatus": manifest.command_status,
+        "hooksStatus": manifest.hooks_status,
+        "hooksWired": manifest.hooks.wired,
+        "activationCondition": manifest.hooks.activation_condition,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Factory
+# ---------------------------------------------------------------------------
+
+
+def build_market_install_service(
+    *,
+    router: Any | None = None,
+    managed_dir: Path | None = None,
+    lockfile_path: Path | None = None,
+    catalog_path: Path | None = None,
+    journal_path: Path | None = None,
+    builtin_names: Callable[[], Iterable[str]] | None = None,
+    actor: str = "",
+    crash_hook: Callable[[str], None] | None = None,
+    gateway_config: Any = None,
+) -> MarketInstallService:
+    """Build the market write path on the default hub management service.
+
+    ``router`` overrides the default skill-source router (tests inject a
+    fake); ``catalog_path`` defaults to ``<home>/market/index/catalog.json``.
+    """
+
+    if router is None:
+        from opensquilla.skills.hub.defaults import get_default_skill_router
+
+        router = get_default_skill_router()
+    index_path = catalog_path if catalog_path is not None else market_index_path()
+    management = build_management_service(
+        router=router,
+        managed_dir=managed_dir,
+        lockfile_path=lockfile_path,
+        journal_path=journal_path,
+        offline=True,
+    )
+    return MarketInstallService(
+        management=management,
+        router=router,
+        catalog_path=index_path,
+        builtin_names=builtin_names,
+        actor=actor,
+        crash_hook=crash_hook,
+        gateway_config=gateway_config,
+    )

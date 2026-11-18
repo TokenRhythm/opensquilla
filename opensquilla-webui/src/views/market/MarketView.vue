@@ -1,0 +1,443 @@
+<template>
+  <div class="mk-stage control-stage">
+    <header class="mk-stage__header control-stage__header">
+      <div class="mk-stage__title-block control-stage__title-block">
+        <h1 class="mk-stage__title control-stage__title">{{ t('market.view.title') }}</h1>
+        <p class="mk-stage__subtitle control-stage__subtitle">{{ t('market.view.subtitle') }}</p>
+      </div>
+      <div class="mk-stage__actions control-stage__actions">
+        <div class="mk-search-wrap">
+          <span class="mk-search-icon"><Icon name="search" :size="16" /></span>
+          <input
+            v-model="query"
+            class="mk-search-input"
+            type="search"
+            :placeholder="t('market.view.searchPlaceholder')"
+            autocomplete="off"
+            :disabled="!market.searchSupported.value"
+            @keydown.enter.prevent="runSearch"
+          >
+        </div>
+        <label class="mk-kind-filter">
+          <span class="mk-kind-filter__label">{{ t('market.view.kindLabel') }}</span>
+          <select
+            v-model="kind"
+            class="mk-kind-filter__select"
+            :disabled="!market.searchSupported.value"
+            @change="runSearch"
+          >
+            <option value="">{{ t('market.view.kindAll') }}</option>
+            <option value="skill">{{ t('market.kind.skill') }}</option>
+            <option value="plugin">{{ t('market.kind.plugin') }}</option>
+            <option value="expert">{{ t('market.kind.expert') }}</option>
+            <option value="team">{{ t('market.kind.team') }}</option>
+          </select>
+        </label>
+        <button
+          type="button"
+          class="btn btn--ghost"
+          :disabled="market.searchBusy.value || !market.searchSupported.value"
+          :aria-busy="market.searchBusy.value"
+          @click="runSearch"
+        >
+          <Icon name="refresh" :size="16" />
+          <span>{{ t('market.view.search') }}</span>
+        </button>
+      </div>
+    </header>
+
+    <div v-if="!market.searchSupported.value" class="mk-notice" role="status">
+      {{ t('market.view.unsupported') }}
+    </div>
+
+    <div v-else class="mk-body">
+      <main class="mk-main">
+        <!-- t16/F10: banners live directly under .mk-main (full column width,
+             outside the search-state v-if chain) so a re-render between the
+             install confirm and the sidebar refresh cannot unmount them. -->
+        <div
+          v-if="outdatedCount > 0"
+          class="mk-banner mk-banner--warn"
+          role="status"
+          data-testid="market-outdated-notice"
+        >
+          <Icon name="refresh" :size="14" />
+          <span>{{ t('market.view.outdatedNotice', { count: outdatedCount }) }}</span>
+        </div>
+        <div
+          v-else-if="market.hasSessionInstalls.value"
+          class="mk-banner mk-banner--ok"
+          role="status"
+          data-testid="market-up-to-date"
+        >
+          <Icon name="check" :size="14" />
+          <span>{{ t('market.view.outdatedUpToDate') }}</span>
+        </div>
+        <ErrorState
+          v-if="market.searchError.value"
+          :message="market.searchError.value"
+          :on-retry="runSearch"
+        />
+        <div v-else-if="market.searchBusy.value" class="mk-loading" data-testid="market-loading">
+          <LoadingSpinner />
+        </div>
+        <template v-else>
+          <p v-if="market.rows.value.length" class="mk-count" data-testid="market-count">
+            {{ t('market.view.resultCount', { count: market.rows.value.length }) }}
+            <span v-if="market.searchPartial.value" class="mk-count__partial">{{ t('market.view.partial') }}</span>
+          </p>
+          <div v-if="market.rows.value.length" class="mk-grid">
+            <MarketCard
+              v-for="row in market.rows.value"
+              :key="row.id"
+              :row="row"
+              :outdated="market.outdatedByListing.value[row.id] ?? null"
+              :busy="market.busyByListing.value[row.id] ?? null"
+              :can-install="canManage"
+              @open="openDetails"
+              @install="installListing"
+              @uninstall="uninstallListing"
+            />
+          </div>
+          <div v-else-if="market.searched.value" class="mk-empty">
+            <Icon name="store" :size="28" />
+            <p>{{ t('market.view.empty') }}</p>
+            <p class="mk-empty__hint">{{ t('market.view.emptyHint') }}</p>
+          </div>
+        </template>
+      </main>
+
+      <MarketInfoDrawer
+        v-if="selectedId"
+        class="mk-detail"
+        :listing-id="selectedId"
+        :listing="market.infoListing.value"
+        :meta="market.infoMeta.value"
+        :outdated="market.outdatedByListing.value[selectedId] ?? null"
+        :loading="market.infoLoading.value"
+        :error="market.infoError.value"
+        :busy="market.busyByListing.value[selectedId] ?? null"
+        :can-install="canManage"
+        @close="selectedId = ''"
+        @retry="openDetails"
+        @install="installListing"
+        @uninstall="uninstallListing"
+      />
+
+      <MarketSourcesPanel
+        class="mk-sources-slot"
+        :source-rows="market.sourceRows.value"
+        :stamp="market.indexStamp.value"
+        :error="market.sourcesError.value"
+        :busy="market.sourcesBusy.value"
+        @refresh="refreshSidebar"
+      />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import Icon from '@/components/Icon.vue'
+import ErrorState from '@/components/ErrorState.vue'
+import LoadingSpinner from '@/components/LoadingSpinner.vue'
+import MarketCard from '@/components/market/MarketCard.vue'
+import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
+import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
+import { localizedListingField, useMarket } from '@/composables/market/useMarket'
+import { useConfirm } from '@/composables/useConfirm'
+import { useToasts } from '@/composables/useToasts'
+import { useRpcStore } from '@/stores/rpc'
+
+// Market panel (t4): browse / search / detail / install / risk-confirm over
+// the existing gateway `market.*` RPC surface — no new HTTP endpoints.
+
+const { t, te, locale } = useI18n()
+const rpc = useRpcStore()
+const market = useMarket()
+const { confirm } = useConfirm()
+const { pushToast } = useToasts()
+
+const query = ref('')
+const kind = ref('')
+const selectedId = ref('')
+
+// t12-②: number of installed listings whose pinned artifact moved upstream.
+// market.outdated only inspects lockfile entries, so a non-zero count means
+// updates exist for installs this gateway already registered.
+const outdatedCount = computed(() => Object.keys(market.outdatedByListing.value).length)
+
+// U3 (captain ruling): guests never see install/uninstall affordances; the
+// server-side UNAUTHORIZED refusal stays as the fallback message path.
+const canManage = computed(
+  () => market.installSupported.value && rpc.isLocalOwner,
+)
+
+async function runSearch(): Promise<void> {
+  await market.search(query.value.trim(), kind.value)
+}
+
+async function refreshSidebar(): Promise<void> {
+  await Promise.all([market.refreshSources(), market.refreshOutdated()])
+}
+
+onMounted(async () => {
+  if (!market.searchSupported.value) return
+  await Promise.all([runSearch(), refreshSidebar()])
+})
+
+function openDetails(listingId: string): void {
+  selectedId.value = listingId
+  void market.openInfo(listingId)
+}
+
+/** Human-readable risk summary lines for the confirm dialog. */
+function riskLines(listingId: string): string[] {
+  const meta = market.infoMeta.value
+  const listing = market.infoListing.value
+  if (!listing || listing.id !== listingId || !meta?.riskMarkers?.length) return []
+  return meta.riskMarkers.map(marker => {
+    const key = `market.risk.${marker}`
+    return te(key) ? t(key) : marker
+  })
+}
+
+function displayName(listingId: string, fallback: string): string {
+  const localized = localizedListingField(market.infoListing.value, 'name', String(locale.value))
+  if (localized) return localized
+  const row = market.rows.value.find(candidate => candidate.id === listingId)
+  return row?.name || fallback
+}
+
+async function installListing(listingId: string): Promise<void> {
+  const name = displayName(listingId, listingId)
+  let result = await market.attemptInstall(listingId, false)
+  if (!result) return
+  if (result.needsConfirmation) {
+    // CLI exit-3 semantics: the gate returns a result, not an error. Surface
+    // the markers, then retry with confirmRisk only after an explicit OK.
+    if (market.infoListing.value?.id !== listingId) await market.openInfo(listingId)
+    const markers = riskLines(listingId)
+    const bodyLines = markers.length
+      ? markers.map(line => `• ${line}`).join('\n')
+      : `• ${t('market.confirm.riskUnspecified')}`
+    const accepted = await confirm({
+      title: t('market.confirm.riskTitle', { name }),
+      body: `${t('market.confirm.riskIntro')}\n${bodyLines}`,
+      primaryLabel: t('market.confirm.riskAccept'),
+      primaryClass: 'btn--primary',
+    })
+    if (!accepted) {
+      pushToast(t('market.toast.installCancelled'), { tone: 'info' })
+      return
+    }
+    result = await market.attemptInstall(listingId, true)
+    if (!result) return
+  }
+  if (result.success) {
+    pushToast(
+      result.unchanged
+        ? t('market.toast.installUnchanged', { name })
+        : t('market.toast.installOk', { name }),
+      { tone: 'ok' },
+    )
+    await refreshSidebar()
+  } else {
+    pushToast(result.message || t('market.toast.installFailed', { name }), { tone: 'danger' })
+  }
+}
+
+async function uninstallListing(listingId: string): Promise<void> {
+  const name = displayName(listingId, listingId)
+  // Uninstall is destructive: always double-confirm (hub removal + registry
+  // unmount happen server-side).
+  const accepted = await confirm({
+    title: t('market.confirm.uninstallTitle'),
+    body: t('market.confirm.uninstallBody', { name }),
+    primaryLabel: t('market.confirm.uninstallAccept'),
+  })
+  if (!accepted) return
+  const installId = market.outdatedByListing.value[listingId]?.installId ?? ''
+  const result = await market.attemptUninstall(listingId, installId)
+  if (!result) return
+  if (result.success) {
+    pushToast(t('market.toast.uninstallOk', { name }), { tone: 'ok' })
+    await refreshSidebar()
+  } else {
+    pushToast(result.message || t('market.toast.uninstallFailed', { name }), { tone: 'danger' })
+  }
+}
+</script>
+
+<style scoped>
+.mk-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: var(--sp-4);
+}
+
+.mk-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.mk-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mk-search-icon {
+  position: absolute;
+  left: var(--sp-2);
+  display: inline-flex;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.mk-search-input {
+  padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-6);
+  min-width: 220px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  transition: border-color var(--transition);
+}
+
+.mk-search-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.mk-kind-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.mk-kind-filter__label {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+.mk-kind-filter__select {
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  transition: border-color var(--transition);
+}
+
+.mk-kind-filter__select:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.mk-notice {
+  padding: var(--sp-4);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 25%, var(--border));
+  border-radius: var(--radius-card);
+}
+
+.mk-loading {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-6);
+}
+
+.mk-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+
+.mk-banner--warn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--warn) 25%, var(--border));
+}
+
+.mk-banner--ok {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 8%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--ok) 25%, var(--border));
+}
+
+.mk-count {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+.mk-count__partial {
+  margin-left: var(--sp-2);
+  color: var(--warn);
+}
+
+.mk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--sp-3);
+}
+
+.mk-detail {
+  width: 360px;
+  max-width: 100%;
+  max-height: calc(100vh - 220px);
+  position: sticky;
+  top: var(--sp-4);
+}
+
+.mk-sources-slot {
+  width: 280px;
+  max-width: 100%;
+}
+
+.mk-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-8) var(--sp-4);
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.mk-empty p {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.mk-empty__hint {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+@media (max-width: 1100px) {
+  .mk-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mk-detail,
+  .mk-sources-slot {
+    width: 100%;
+    position: static;
+    max-height: none;
+  }
+}
+</style>

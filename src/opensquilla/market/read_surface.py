@@ -1,0 +1,909 @@
+"""SPEC-006 read-only surfaces: catalog query (search/info/sources) + index build.
+
+The CLI (``cli/market_cmd.py``) and the Gateway RPC namespace
+(``gateway/rpc_market.py``) are thin adapters over the operations here, so both
+surfaces answer from the same catalog reader and the same build pipeline.
+Nothing in this module touches the lockfile, the managed skills directory or
+the audit channel -- reads stay reads (SPEC-006 §1/§2), and the only write the
+build performs is the index snapshot itself, written through the SPEC-001 I5
+atomic path inside :func:`opensquilla.market.sources.build_catalog`.
+
+Index build (SPEC-006 §1) consumes the SPEC-002/007 adapters exactly as they
+ship: ``BundledSource`` / ``LocalSource`` / ``TapSource`` feed
+``sources.build_catalog``, which stamps digests, runs the §2.6 local filters,
+writes ``catalog.json`` + per-source audit documents atomically, and returns
+the summary :func:`opensquilla.market.sources.count_line` renders.  No parsing
+logic lives here.
+
+Tap registry (SPEC-006 §1 ``--add-tap owner/repo``): SPEC-002 leaves the on-disk
+format open, so the surfaces layer follows the adapters' ``base.py`` status
+quo -- both read ``<market home>/market/sources.json`` through
+:mod:`opensquilla.market.home` (F6: one door for the market domain)
+(``{"local": {"<name>": {"root": ...}}}``); this module adds the sibling
+``"tap"`` table to the same file, ``{"tap": {"owner/repo": {"commit":
+"<40-hex>"}}}``, and registers entries there.  A tap without a pinned commit
+is stored with ``"commit": ""`` and surfaces as SOURCE_UNAVAILABLE at build
+time -- SPEC-001 I4 pins cite listings to a commit, so an unpinned tap is a
+registration to fix, not a source to guess at.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from opensquilla.market import contracts
+from opensquilla.market.contracts import (
+    Catalog,
+    Diagnostic,
+    Listing,
+    ListingKind,
+    SourceAdapter,
+)
+from opensquilla.market.sources import (
+    BUILDER,
+    BundledSource,
+    LocalSource,
+    TapSource,
+    build_catalog,
+    count_line,
+)
+
+__all__ = [
+    "ReadOperationResult",
+    "build_index",
+    "catalog_path_for",
+    "configured_sources",
+    "default_index_path",
+    "info_listing",
+    "load_catalog",
+    "market_sources_path",
+    "registry_path_for",
+    "register_tap",
+    "search_listings",
+    "sources_report",
+]
+
+#: SPEC-005 T7: the search result cap the surfaces ship by default.
+SEARCH_LIMIT_DEFAULT = 50
+
+_SOURCES_RELATIVE = Path("market") / "sources.json"
+_OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------------------
+# Result envelope
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ReadOperationResult:
+    """Outcome of one read-only market operation (SPEC-006 §2 envelope).
+
+    Shares the camelCase serialization style of the write-path result so both
+    surfaces print one kind of JSON; ``item`` carries the raw single-object
+    payload (I3: verbatim listing/catalog content), ``data`` the row lists.
+    """
+
+    success: bool
+    operation: str
+    message: str = ""
+    #: Row list for search / sources.
+    data: list[dict[str, Any]] = field(default_factory=list)
+    #: Single-object payload for info / index.build (raw content per I3).
+    item: dict[str, Any] | None = None
+    #: Diagnostics in the SPEC-001 SkillDiagnostic shape.
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+    #: True when a partial result shipped (failed sources are reported, T6).
+    partial: bool = False
+    #: Total matches before the limit cut (SPEC-005 T7: limit + total).
+    total: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "success": self.success,
+            "operation": self.operation,
+            "message": self.message,
+            "data": list(self.data),
+            "item": dict(self.item) if self.item is not None else None,
+            "diagnostics": [item.to_dict() for item in self.diagnostics],
+            "partial": self.partial,
+            "total": self.total,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Catalog reader (shared by search / info)
+# ---------------------------------------------------------------------------
+
+
+def default_index_path() -> Path:
+    """The built index location: ``<opensquilla home>/market/index/catalog.json``.
+
+    Same rule the write path uses (:func:`opensquilla.market.transaction.
+    market_index_path`): both resolve through the market-domain helper (F6),
+    kept as a lazy import so the read surface stays a leaf over the contracts.
+    """
+
+    from opensquilla.market.home import market_home
+
+    return market_home() / "index" / "catalog.json"
+
+
+def _iter_json_documents(path: Path) -> list[Any]:
+    text = path.read_text(encoding="utf-8-sig")
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return contracts.iter_json_objects(text)
+    return payload if isinstance(payload, list) else [payload]
+
+
+def load_catalog(
+    catalog_path: Path | None = None,
+) -> tuple[Catalog | None, list[Listing], list[Diagnostic], ReadOperationResult | None]:
+    """Read the snapshot: parse ``catalog.json`` + resolve every shard file.
+
+    Returns ``(catalog, listings, diagnostics, failure)``.  ``failure`` is a
+    ready-to-return :class:`ReadOperationResult` when the index is missing or
+    breaks SPEC-001 (the surfaces stop there); otherwise ``None``.  Shard files
+    are located relative to the catalog directory and parsed leniently per
+    document: a broken shard adds diagnostics and drops its rows; a
+    shard-only catalog that resolves nothing fails as MARKET_INDEX_INVALID.
+    """
+
+    path = Path(catalog_path) if catalog_path is not None else default_index_path()
+    if not path.is_file():
+        failure = ReadOperationResult(
+            success=False,
+            operation="",
+            diagnostics=[
+                Diagnostic(
+                    "MARKET_INDEX_UNAVAILABLE",
+                    "No market index is present; build one or add a source first.",
+                    severity="error",
+                    phase="CATALOG",
+                    path=str(path),
+                    hint="sq market index build",
+                )
+            ],
+        )
+        return None, [], list(failure.diagnostics), failure
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        diagnostics = [
+            Diagnostic(
+                "MARKET_INDEX_INVALID",
+                f"Market index could not be read: {exc}",
+                severity="error",
+                phase="CATALOG",
+                path=str(path),
+            )
+        ]
+        return (
+            None,
+            [],
+            diagnostics,
+            ReadOperationResult(success=False, operation="", diagnostics=diagnostics),
+        )
+    catalog, parse_errors = Catalog.try_from_payload(payload)
+    if catalog is None:
+        diagnostics = list(parse_errors) or [
+            Diagnostic(
+                "MARKET_INDEX_INVALID",
+                "Market index failed SPEC-001 parsing.",
+                severity="error",
+                phase="CATALOG",
+                path=str(path),
+            )
+        ]
+        return (
+            None,
+            [],
+            diagnostics,
+            ReadOperationResult(success=False, operation="", diagnostics=diagnostics),
+        )
+    listings: list[Listing] = list(catalog.listings_inline)
+    diagnostics: list[Diagnostic] = list(parse_errors)
+    for shard in catalog.shards:
+        shard_path = path.parent / shard.path
+        if not shard_path.is_file():
+            diagnostics.append(
+                Diagnostic(
+                    "MARKET_SHARD_MISSING",
+                    f"Shard {shard.path!r} declared by the catalog is not present.",
+                    severity="warning",
+                    phase="CATALOG",
+                    path=shard.path,
+                )
+            )
+            continue
+        for document in _iter_json_documents(shard_path):
+            raw = document.get("listings") if isinstance(document, Mapping) else None
+            if not isinstance(raw, list):
+                raw = document if isinstance(document, list) else [document]
+            for item in raw:
+                listing, errors = Listing.try_from_payload(item)
+                if listing is None:
+                    diagnostics.extend(errors)
+                else:
+                    listings.append(listing)
+    if not listings and catalog.shards and not catalog.listings_inline:
+        failure = ReadOperationResult(
+            success=False,
+            operation="",
+            diagnostics=diagnostics
+            + [
+                Diagnostic(
+                    "MARKET_INDEX_INVALID",
+                    "No shard resolved any listing; the index carries nothing to search.",
+                    severity="error",
+                    phase="CATALOG",
+                    path=str(path),
+                )
+            ],
+        )
+        return catalog, [], failure.diagnostics, failure
+    return catalog, listings, diagnostics, None
+
+
+def catalog_path_for(ctx_home: Path | None = None) -> Path:
+    """Resolve the catalog path for an RPC context (t14 read methods).
+
+    The write path resolves ``<home>/market/index/catalog.json`` from the
+    environment home (``OPENSQUILLA_STATE_DIR`` →
+    :func:`opensquilla.paths.default_opensquilla_home`).  A gateway context
+    carries no home attribute today, so the seam is ``ctx.market_home`` (a
+    Path, honored by the read methods) and otherwise the env rule applies.
+    """
+
+    if ctx_home is not None:
+        return Path(ctx_home) / "market" / "index" / "catalog.json"
+    return default_index_path()
+
+
+def registry_path_for(ctx_home: Path | None = None) -> Path:
+    if ctx_home is not None:
+        return Path(ctx_home) / _SOURCES_RELATIVE
+    return market_sources_path()
+
+
+# ---------------------------------------------------------------------------
+# search (SPEC-006 §1: name/tags/summary substring, stable order; SPEC-005 T7)
+# ---------------------------------------------------------------------------
+
+
+def _row(listing: Listing) -> dict[str, Any]:
+    """The compact search row: the discovery fields, nothing more."""
+
+    return {
+        "id": listing.id,
+        "kind": listing.kind.value,
+        "name": listing.name,
+        "summary": listing.summary,
+        "tags": list(listing.tags),
+        "version": listing.version,
+        "adapter": listing.source.adapter.value,
+        "installable": listing.installable,
+    }
+
+
+def search_listings(
+    query: str,
+    *,
+    kind: str = "",
+    limit: int = SEARCH_LIMIT_DEFAULT,
+    catalog_path: Path | None = None,
+    listings: Sequence[Listing] | None = None,
+) -> ReadOperationResult:
+    """Search the built index by name / tags / summary substring.
+
+    Matching is case-folded substring across the three fields (SPEC-006 §1);
+    ``kind`` restricts to one listing kind; the result is ordered by ``id`` so
+    two runs over the same snapshot print the same sequence.  ``total`` counts
+    every match and ``data`` is cut at ``limit`` (SPEC-005 T7: 50 by default).
+    ``listings`` lets a test hand rows directly without touching disk.
+    """
+
+    needle = (query or "").casefold()
+    diagnostics: list[Diagnostic] = []
+    if listings is None:
+        _catalog, rows, read_diagnostics, failure = load_catalog(catalog_path)
+        if failure is not None:
+            failure.operation = "search"
+            return failure
+        listings = rows
+        diagnostics.extend(read_diagnostics)
+    if kind:
+        known = {member.value for member in ListingKind}
+        if kind not in known:
+            diagnostics.append(
+                Diagnostic(
+                    "SEARCH_KIND_INVALID",
+                    f"kind must be one of {'|'.join(sorted(known))} (got {kind!r}).",
+                    severity="error",
+                    phase="CATALOG",
+                    field="kind",
+                )
+            )
+            return ReadOperationResult(
+                success=False, operation="search", diagnostics=diagnostics
+            )
+        listings = [item for item in listings if item.kind.value == kind]
+    matches: list[dict[str, Any]] = []
+    for listing in listings:
+        if needle:
+            haystacks = [listing.name, listing.summary, *listing.tags]
+            if not any(needle in str(value).casefold() for value in haystacks):
+                continue
+        matches.append(_row(listing))
+    matches.sort(key=lambda row: row["id"])
+    total = len(matches)
+    shown = matches if limit < 0 else matches[:limit]
+    message = f"{total} match(es)" + (
+        f", showing {len(shown)}" if total > len(shown) else ""
+    )
+    return ReadOperationResult(
+        success=True,
+        operation="search",
+        message=message,
+        data=shown,
+        diagnostics=diagnostics,
+        total=total,
+    )
+
+
+# ---------------------------------------------------------------------------
+# info (SPEC-006 §1: raw entry + risk markers + source resolution preview)
+# ---------------------------------------------------------------------------
+
+
+def _source_resolution_preview(listing: Listing) -> dict[str, Any]:
+    """Where an install of this listing would resolve (SPEC-004 §4 preview).
+
+    Mirrors the write path's source selection without touching the network:
+    a cite artifact resolves through the hub's ``github`` source at the commit
+    pinned in the ref; a bundle resolves through the source id named by the
+    adapter (github-shaped identifiers are ``owner/repo``, everything else
+    falls back to the hub's ``clawhub`` default, matching
+    ``MarketInstallService._source_id_for``).
+    """
+
+    artifact = listing.artifact
+    identifier = listing.source.identifier
+    if artifact is not None and artifact.mode is contracts.ArtifactMode.CITE:
+        ref = artifact.ref or ""
+        revision = ref.split("@", 1)[1].split(":", 1)[0] if "@" in ref else ""
+        return {
+            "source": "github",
+            "identifier": ref or identifier,
+            "revision": revision,
+            "digest": artifact.sha256,
+            "digestMode": "tree",
+        }
+    github_shaped = bool(re.match(r"^[^/]+/[^/]+", identifier or ""))
+    source_id = (
+        "github"
+        if listing.source.adapter is SourceAdapter.TAP
+        or listing.source.adapter is SourceAdapter.CITE
+        or github_shaped
+        else "clawhub"
+    )
+    resolved = (artifact.url or artifact.ref) if artifact is not None else ""
+    return {
+        "source": source_id,
+        "identifier": resolved or identifier,
+        "revision": listing.version or "",
+        "digest": (artifact.sha256 if artifact is not None else ""),
+        "digestMode": "artifact",
+    }
+
+
+def _risk_markers(listing: Listing) -> list[str]:
+    """The SPEC-005 §3 confirmation triggers an install would hit (advisory).
+
+    Same triggers as the write-path gate (T1:visibility, T1:risk-level-high,
+    T3:download-install, T3:requires-download) computed read-only, so
+    ``sq market info`` can warn before an attempt -- it never replaces the
+    gate itself.
+    """
+
+    hits: list[str] = []
+    visibility = str((listing.extra or {}).get("visibility") or "public").lower()
+    if visibility not in ("", "public"):
+        hits.append("T1:visibility")
+    if listing.risk is not None and listing.risk.level is contracts.RiskLevel.HIGH:
+        hits.append("T1:risk-level-high")
+    artifact = listing.artifact
+    if artifact is not None and artifact.mode is contracts.ArtifactMode.BUNDLE:
+        hits.append("T3:download-install")
+    install: Any = listing.install or ()
+    steps = (install,) if isinstance(install, Mapping) else install
+    for step in steps:
+        if isinstance(step, Mapping) and (
+            step.get("requires_download") or step.get("kind") == "download"
+        ):
+            hits.append("T3:requires-download")
+            break
+    return sorted(set(hits))
+
+
+def info_listing(
+    listing_id: str,
+    *,
+    catalog_path: Path | None = None,
+    listings: Sequence[Listing] | None = None,
+) -> ReadOperationResult:
+    """One listing: the raw entry (I3 verbatim) + risk markers + resolution."""
+
+    diagnostics: list[Diagnostic] = []
+    if listings is None:
+        _catalog, rows, read_diagnostics, failure = load_catalog(catalog_path)
+        if failure is not None:
+            failure.operation = "info"
+            return failure
+        listings = rows
+        diagnostics.extend(read_diagnostics)
+    for listing in listings:
+        if listing.id == listing_id:
+            return ReadOperationResult(
+                success=True,
+                operation="info",
+                message=f"{listing.id} ({listing.kind.value})",
+                item=listing.to_payload(),
+                data=[
+                    {
+                        "riskMarkers": _risk_markers(listing),
+                        "sourceResolution": _source_resolution_preview(listing),
+                        "installable": listing.installable,
+                    }
+                ],
+                diagnostics=diagnostics,
+                total=1,
+            )
+    diagnostics = diagnostics + [
+        Diagnostic(
+            "LISTING_NOT_FOUND",
+            f"No listing {listing_id!r} in the market index.",
+            severity="error",
+            phase="CATALOG",
+            field="id",
+        )
+    ]
+    return ReadOperationResult(
+        success=False, operation="info", diagnostics=diagnostics
+    )
+
+
+# ---------------------------------------------------------------------------
+# Source registry (SPEC-006 §1 ``--add-tap``; ADR 0004 explicit entries)
+# ---------------------------------------------------------------------------
+
+
+def _home_or_none() -> Path | None:
+    from opensquilla.market.home import opensquilla_home
+
+    try:
+        return opensquilla_home()
+    except Exception:  # pragma: no cover - defensive: surfaces report, not crash
+        return None
+
+
+def market_sources_path() -> Path:
+    """``<market home>/market/sources.json`` — the user's source registry file.
+
+    F6: the adapters resolve the SAME file through
+    :func:`opensquilla.market.home.market_home` (``OPEN_SQUILLA_HOME`` wins,
+    else the state home), so a registry written by one surface is always
+    visible to the other regardless of which environment variable is set.
+    """
+
+    home = _home_or_none()
+    if home is None:
+        raise RuntimeError("no opensquilla home could be resolved for the source registry")
+    return home / _SOURCES_RELATIVE
+
+
+def _read_sources_file(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def register_tap(owner_repo: str, *, commit: str = "") -> Path:
+    """Add ``--add-tap owner/repo`` to the registry (SPEC-006 §1).
+
+    Creates the file with the ``tap`` table when missing and writes
+    ``{"owner/repo": {"commit": "<40-hex>" | ""}}``.  Idempotent: re-adding a
+    tap updates its commit pin; every other entry survives untouched.
+    """
+
+    if not _OWNER_REPO_RE.match(owner_repo or ""):
+        raise ValueError(f"--add-tap expects owner/repo, got {owner_repo!r}")
+    if commit and not _HEX40_RE.match(commit):
+        raise ValueError(f"tap commit must be a 40-hex sha, got {commit!r}")
+    path = market_sources_path()
+    payload = _read_sources_file(path)
+    taps = payload.get("tap")
+    if not isinstance(taps, dict):
+        taps = {}
+    existing = taps.get(owner_repo)
+    entry = dict(existing) if isinstance(existing, dict) else {}
+    entry["commit"] = commit
+    taps[owner_repo] = entry
+    payload["tap"] = taps
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+def _tap_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
+    taps = payload.get("tap")
+    return taps if isinstance(taps, dict) else {}
+
+
+def _local_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
+    local = payload.get("local")
+    return local if isinstance(local, dict) else {}
+
+
+def unresolvable_tap_fetcher(
+    owner_repo: str, commit: str
+) -> tuple[list[tuple[str, str]], str]:
+    """The transport-less fetcher: every tap fails as ``unreachable``.
+
+    SPEC-002 §4 keeps all network I/O behind the injectable
+    ``TapTreeFetcher``; the read surface ships no default transport, so an
+    un-fed tap reports SOURCE_UNAVAILABLE partial instead of pretending the
+    repository is empty.
+    """
+
+    return [], "unreachable (no tap transport configured; SPEC-002 §4: surfaces inject)"
+
+
+def configured_sources(
+    *,
+    source_roots: Sequence[str] = (),
+    add_taps: Sequence[str] = (),
+    include_bundled: bool = True,
+    tap_fetcher: Any = None,
+    brand_lexicon: Any = None,
+    registry: Mapping[str, Any] | None = None,
+) -> tuple[list[Any], list[str]]:
+    """Translate the surface arguments into adapter instances.
+
+    ``source_roots`` (CLI ``--source``) and ``add_taps`` (CLI ``--add-tap``)
+    are the ADR-0004 explicit entries; everything else comes from the user's
+    registry file (or an injected ``registry`` mapping).  ``tap_fetcher`` is
+    the transport injectable (``TapTreeFetcher``) the caller provides -- this
+    module never touches the network itself.
+
+    Returns ``(sources, unpinned_taps)``: a tap without a 40-hex commit pin
+    can never resolve (SPEC-001 I4 requires cite refs to carry the exact
+    commit), so it is reported instead of silently built as an empty tree.
+    """
+
+    sources: list[Any] = []
+    if include_bundled:
+        sources.append(BundledSource())
+    for raw in source_roots:
+        root = Path(str(raw)).expanduser()
+        # Keep an explicit missing root on the LocalSource (its own
+        # discover_result reports SOURCE_UNAVAILABLE against local:<name>);
+        # the pre-build probe in :func:`build_index` drops it from the build.
+        sources.append(LocalSource(root, brand_lexicon=brand_lexicon))
+    if registry is None:
+        try:
+            registry = _read_sources_file(market_sources_path())
+        except RuntimeError:
+            registry = {}
+    for name, entry in _local_entries(registry).items():
+        root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
+        root = Path(root_raw) if root_raw else None
+        sources.append(LocalSource(root, brand_lexicon=brand_lexicon))
+    pending_taps: list[tuple[str, str]] = []
+    for repo in add_taps:
+        pending_taps.append((str(repo), ""))
+    for repo, entry in _tap_entries(registry).items():
+        commit = str(entry.get("commit") or "") if isinstance(entry, dict) else ""
+        pending_taps.append((str(repo), commit))
+    fetcher = tap_fetcher if callable(tap_fetcher) else unresolvable_tap_fetcher
+    seen: set[str] = set()
+    unpinned: list[str] = []
+    for repo, commit in pending_taps:
+        if repo in seen or not _OWNER_REPO_RE.match(repo):
+            continue
+        seen.add(repo)
+        if not _HEX40_RE.fullmatch(commit):
+            unpinned.append(repo)
+            continue
+        sources.append(TapSource(repo, commit=commit, fetcher=fetcher))
+    return sources, unpinned
+
+
+# ---------------------------------------------------------------------------
+# sources (SPEC-006 §1: adapters + last build time; only registered entries)
+# ---------------------------------------------------------------------------
+
+
+def sources_report(
+    *,
+    catalog_path: Path | None = None,
+    registry: Mapping[str, Any] | None = None,
+) -> ReadOperationResult:
+    """The ``sq market sources`` table: adapters, pins, and the last build time.
+
+    Lists the *registered* entries only (ADR 0004: a local root appears
+    because the user registered it, never because something defaulted it in),
+    plus the bundled source's availability and the last build stamp read from
+    the catalog envelope.
+    """
+
+    if registry is None:
+        try:
+            registry = _read_sources_file(market_sources_path())
+        except RuntimeError:
+            registry = {}
+    index_path = Path(catalog_path) if catalog_path is not None else default_index_path()
+    built, _rows, _diags, _failure = load_catalog(index_path)
+    last_build = built.generated_at if built is not None else ""
+    diagnostics: list[Diagnostic] = []
+    if built is None:
+        diagnostics.append(
+            Diagnostic(
+                "MARKET_INDEX_UNAVAILABLE",
+                "No market index has been built yet; last build time is unknown.",
+                severity="warning",
+                phase="CATALOG",
+                blocking=False,
+                hint="sq market index build",
+            )
+        )
+    rows: list[dict[str, Any]] = []
+    bundled_root = BundledSource().root
+    rows.append(
+        {
+            "adapter": "bundled",
+            "id": "bundled",
+            "detail": bundled_root.as_posix(),
+            "registered": True,
+            "available": bundled_root.is_dir(),
+        }
+    )
+    for name, entry in sorted(_local_entries(registry).items()):
+        root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
+        root = Path(root_raw) if root_raw else None
+        rows.append(
+            {
+                "adapter": "local",
+                "id": f"local:{name}",
+                "detail": root_raw,
+                "registered": True,
+                "available": bool(root is not None and root.is_dir()),
+            }
+        )
+    for repo, entry in sorted(_tap_entries(registry).items()):
+        commit = str(entry.get("commit") or "") if isinstance(entry, dict) else ""
+        rows.append(
+            {
+                "adapter": "tap",
+                "id": f"tap:{repo}",
+                "detail": commit,
+                "registered": True,
+                "available": bool(_HEX40_RE.match(commit)),
+            }
+        )
+    item: dict[str, Any] = {
+        "lastBuild": last_build,
+        "builder": built.builder if built is not None else BUILDER,
+        "catalogId": built.catalog_id if built is not None else "",
+        "listings": built.listings if built is not None else 0,
+    }
+    return ReadOperationResult(
+        success=True,
+        operation="sources",
+        message=f"{len(rows)} source(s) registered; last build: {last_build or 'never'}",
+        data=rows,
+        item=item,
+        diagnostics=diagnostics,
+        total=len(rows),
+    )
+
+
+# ---------------------------------------------------------------------------
+# index build (SPEC-006 §1: the read surface's only write — the snapshot)
+# ---------------------------------------------------------------------------
+
+
+def _discover_failure(source: Any) -> str:
+    """Probe one configured source before the build (SPEC-002 §4 partial).
+
+    ``LocalSource._iter_records`` raises on a missing or unreadable root
+    inside ``build_catalog`` — too deep to catch there (t13 is read-only to
+    this surface) — so the read surface asks each source ``discover_result()``
+    first: anything failing (or without a root) is reported and dropped from
+    the build instead of aborting it.  The probe is pure filesystem I/O — no
+    network — so double discovery costs nothing a build wouldn't pay anyway.
+    """
+
+    try:
+        result = source.discover_result()
+    except Exception:  # pragma: no cover - defensive: LocalSource raise path
+        return "unavailable"
+    if getattr(result, "ok", True) is False:
+        return "unavailable"
+    return ""
+
+
+def build_index(
+    *,
+    source_roots: Sequence[str] = (),
+    add_taps: Sequence[str] = (),
+    out_dir: Path | None = None,
+    include_bundled: bool = True,
+    tap_fetcher: Any = None,
+    brand_lexicon: Any = None,
+    registry: Mapping[str, Any] | None = None,
+    catalog_id: str = "local-market",
+    generated_at: str = "",
+) -> ReadOperationResult:
+    """Run ``sq market index build``: discover, filter, atomically write.
+
+    Delegates the whole pipeline to the SPEC-002 adapters
+    (:func:`opensquilla.market.sources.build_catalog`); this function only
+    assembles and probes the source list, picks the output directory,
+    timestamps the snapshot and renders the SPEC-006 §3 human line (count
+    line + partial sources).  A source-less run (nothing to build from) and an
+    all-sources-failed run both leave the previous snapshot untouched (I5: no
+    half product) and report ok=False naming the adapters.
+    """
+
+    configured, unpinned_taps = configured_sources(
+        source_roots=source_roots,
+        add_taps=add_taps,
+        include_bundled=include_bundled,
+        tap_fetcher=tap_fetcher,
+        brand_lexicon=brand_lexicon,
+        registry=registry,
+    )
+    unpinned = [f"tap:{repo}" for repo in unpinned_taps]
+    if not configured and not unpinned:
+        return ReadOperationResult(
+            success=False,
+            operation="index.build",
+            message=(
+                "Nothing to build: no --source, no registered tap/local entry "
+                "and the bundled source is disabled."
+            ),
+        )
+    failed_probed: list[str] = []
+    sources: list[Any] = []
+    for source in configured:
+        reason = _discover_failure(source)
+        if reason:
+            failed_probed.append(str(getattr(source, "id", "source")))
+        else:
+            sources.append(source)
+    if not sources:
+        all_failed = [*failed_probed, *unpinned]
+        if not all_failed:
+            return ReadOperationResult(
+                success=False,
+                operation="index.build",
+                message="Nothing to build: no usable source was configured.",
+            )
+        return ReadOperationResult(
+            success=False,
+            operation="index.build",
+            message=(
+                f"Every source failed ({', '.join(all_failed)}); "
+                "previous index untouched."
+            ),
+            diagnostics=[
+                Diagnostic(
+                    "SOURCE_UNAVAILABLE",
+                    f"Source {name} failed before the build (SPEC-002 §4 partial).",
+                    severity="error",
+                    phase="SOURCE",
+                    path=name,
+                )
+                for name in all_failed
+            ],
+            partial=True,
+        )
+    out = Path(out_dir) if out_dir is not None else default_index_path().parent
+    stamp = generated_at or _utc_stamp()
+    try:
+        summary = build_catalog(
+            sources, out, catalog_id=catalog_id, generated_at=stamp
+        )
+    except contracts.ContractViolation as exc:  # pragma: no cover - defensive
+        return ReadOperationResult(
+            success=False,
+            operation="index.build",
+            message="The assembled catalog breaks SPEC-001.",
+            diagnostics=list(getattr(exc, "diagnostics", []) or []),
+        )
+    failed = [
+        str(audit.get("source", "source"))
+        for audit in summary.get("audits", [])
+        if audit.get("ok") is False
+    ] + failed_probed + unpinned
+    partial = bool(failed)
+    diagnostics = [
+        Diagnostic(
+            "SOURCE_UNAVAILABLE",
+            f"Source {name} failed; the snapshot ships without it (SPEC-002 §4 partial).",
+            severity="warning",
+            phase="SOURCE",
+            blocking=False,
+            path=name,
+        )
+        for name in failed_probed
+    ] + [
+        Diagnostic(
+            "SOURCE_UNAVAILABLE",
+            f"Tap {repo} has no commit pin; SPEC-001 I4 cites need the exact "
+            "commit, so it was skipped (pin it in the registry before the "
+            "next build).",
+            severity="warning",
+            phase="SOURCE",
+            blocking=False,
+            path=f"tap:{repo}",
+        )
+        for repo in unpinned_taps
+    ]
+    if summary.get("kept", 0) == 0 and failed:
+        # Nothing survived and something failed: shipping an empty snapshot
+        # would hide that (SPEC-002 §2.6 L-BROKEN: report, never disguise as
+        # "no entries") — refuse and keep the previous index untouched.
+        return ReadOperationResult(
+            success=False,
+            operation="index.build",
+            message=count_line(summary)
+            + f" — every source failed ({', '.join(failed)}); previous index untouched.",
+            diagnostics=diagnostics,
+            partial=True,
+        )
+    message = count_line(summary)
+    if partial:
+        message += f" — partial: failed source(s) {', '.join(failed)}"
+    return ReadOperationResult(
+        success=True,
+        operation="index.build",
+        message=message,
+        item={
+            "catalogId": catalog_id,
+            "generatedAt": stamp,
+            "kept": summary.get("kept", 0),
+            "excluded": dict(summary.get("excluded") or {}),
+            "outDir": out.as_posix(),
+            "failedSources": failed,
+            "builder": BUILDER,
+        },
+        data=[],
+        diagnostics=diagnostics,
+        partial=partial,
+        total=int(summary.get("kept", 0)),
+    )
