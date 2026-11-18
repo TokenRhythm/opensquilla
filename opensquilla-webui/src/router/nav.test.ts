@@ -9,6 +9,7 @@ describe('getWorkNavigationSection', () => {
   it('returns the flat sidebar order after the dedicated chat action', () => {
     expect(getWorkNavigationSection().map((item) => item.path)).toEqual([
       '/skills',
+      '/market',
       '/cron',
       '/usage',
     ])
@@ -48,6 +49,7 @@ describe('navigation taxonomy invariants', () => {
     expect(getNavigationItems('primary').map((item) => item.path)).toEqual([
       '/chat',
       '/skills',
+      '/market',
       '/cron',
       '/usage',
     ])

@@ -49,15 +49,28 @@ def test_count_line_format_from_summary(corpus_run):
 
 
 def test_bundled_source_count_line_is_zero_exclusions(tmp_path):
+    """The bundled source must report the count line with zero exclusions.
+
+    The kept total is derived from the tree instead of a hard-coded number:
+    the upstream bundled skill set changes between releases (v0.5.8 ships 11),
+    and this test owns the count-line CONTRACT, not the upstream inventory.
+    """
+
+    bundled_root = REPO / "src" / "opensquilla" / "skills" / "bundled"
+    expected_kept = sum(
+        1 for entry in bundled_root.iterdir()
+        if entry.is_dir() and (entry / "SKILL.md").is_file()
+    )
     summary = build_catalog(
-        [BundledSource(root=REPO / "src" / "opensquilla" / "skills" / "bundled")],
+        [BundledSource(root=bundled_root)],
         tmp_path,
         catalog_id="bundled",
         generated_at="2026-11-17T00:00:00Z",
     )
     line = count_line(summary)
-    assert line == "excluded={brand:0,broken:0,dupe:0} kept=75"
-    assert summary["kept"] == 75
+    assert expected_kept > 0, "bundled tree unexpectedly empty"
+    assert line == f"excluded={{brand:0,broken:0,dupe:0}} kept={expected_kept}"
+    assert summary["kept"] == expected_kept
 
 
 def test_tap_partial_failure_has_no_phantom_rows(tmp_path):

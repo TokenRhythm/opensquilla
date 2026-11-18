@@ -577,17 +577,21 @@ PLUGIN_PACKAGE_PREFIX = "sqplug-"
 
 #: The hub store format requires exactly one root SKILL.md (management.py:571),
 #: so a plugin package ships this generated wrapper next to plugin.json. It
-#: carries ``disable-model-invocation: true`` -- the durable lazy form of the
-#: captain's guard 1: the selection chain maps that flag to
-#: SkillSelectionState.HIDDEN (management.py:263-274), which keeps the
-#: synthetic entry out of fresh-run prompt discovery and skill invocation.
-#: The frontmatter parser is strict about booleans (_explicit_bool), so the
-#: value is written as an unquoted ``true``.
+#: carries ``disable-model-invocation: true`` AND ``user-invocable: false`` --
+#: the durable lazy form of the captain's guard 1. Both flags are required by
+#: the selection chain that maps a spec to SkillSelectionState.HIDDEN: since
+#: upstream v0.5.8 (management.py:296-300) HIDDEN additionally requires
+#: ``not is_user_invocable_ordinary(spec)``, which is driven by the
+#: ``user-invocable`` frontmatter key (manifest.py:533-535). With only the
+#: disable flag the synthetic entry resolves to ACTIVE and would leak plugin
+#: content into fresh-run prompt discovery. The frontmatter parser is strict
+#: about booleans (_explicit_bool), so the values are unquoted.
 SKILL_WRAPPER_TEMPLATE = (
     "---\n"
     "name: {package}\n"
     "description: {description}\n"
     "disable-model-invocation: true\n"
+    "user-invocable: false\n"
     "---\n\n"
     "{summary}\n"
 )
@@ -1390,9 +1394,14 @@ class MarketInstallService:
                     if isinstance(wrapper, bytes)
                     else str(wrapper)
                 )
-                if "disable-model-invocation: true" not in wrapper_text:
-                    # A published wrapper without the HIDDEN flag would leak
-                    # plugin content into prompt assembly; fail closed.
+                if (
+                    "disable-model-invocation: true" not in wrapper_text
+                    or "user-invocable: false" not in wrapper_text
+                ):
+                    # A published wrapper without both inert flags would leak
+                    # plugin content into prompt assembly (SPEC-004 §1.1 guard
+                    # 1: HIDDEN needs the disable flag AND non-ordinary
+                    # user-invocability on the v0.5.8 selection chain).
                     return self._refused(
                         "install",
                         listing_id,
@@ -1401,7 +1410,8 @@ class MarketInstallService:
                             _diagnostic(
                                 "PLUGIN_WRAPPER_NOT_INERT",
                                 f"The SKILL.md wrapper of {package!r} must declare "
-                                "disable-model-invocation: true (guard 1).",
+                                "disable-model-invocation: true and "
+                                "user-invocable: false (guard 1).",
                                 phase=DiagnosticPhase.MANIFEST,
                                 blocking=True,
                             )

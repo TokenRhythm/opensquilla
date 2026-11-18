@@ -994,8 +994,10 @@ def test_spec_004_plugin_wrapper_hidden_from_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Guard 1 layer (a): the synthetic wrapper frontmatter carries
-    ``disable-model-invocation: true``, so the hub's own selection axis
-    computes HIDDEN — the plugin package never reaches prompt assembly."""
+    ``disable-model-invocation: true`` and ``user-invocable: false``, so the
+    hub's own selection axis computes HIDDEN — the plugin package never
+    reaches prompt assembly. Both flags are required: since upstream v0.5.8,
+    HIDDEN also demands ``not is_user_invocable_ordinary(spec)``."""
 
     files = _inert_plugin_files()
     listing = plugin_listing(sha256=compute_bundle_tree_sha256(files))
@@ -1009,8 +1011,10 @@ def test_spec_004_plugin_wrapper_hidden_from_selection(
     spec = SimpleNamespace(
         name=tx.plugin_stub_name("demo.weather"),
         disable_model_invocation=bool(frontmatter.get("disable-model-invocation")),
+        user_invocable=bool(frontmatter.get("user-invocable", True)),
     )
     assert spec.disable_model_invocation is True
+    assert spec.user_invocable is False
     assert frontmatter.get("name") == spec.name
     selection = _selection_for_spec(spec, selected=True)
     assert selection is management_module.SkillSelectionState.HIDDEN
