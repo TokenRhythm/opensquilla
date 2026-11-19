@@ -32,6 +32,7 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -763,6 +764,10 @@ class LocalSource:
         # Cross-id near-duplicate merge (SPEC-007 §4 alias rule).
         kept, alias_merged = merge_alias_pairs(kept)
 
+        # L-DUPE clause 4 (SPEC-007 §7): display-name clusters, after 1–3
+        # so earlier drops never cluster (and never double-count).
+        kept, displayname_merged = merge_displayname_pairs(kept, root=self._root)
+
         drafts: list[ListingDraft] = []
         for payload in kept:
             listing, record = _parse_listing_payload(payload)
@@ -770,7 +775,9 @@ class LocalSource:
                 continue
             drafts.append(ListingDraft(listing=listing, record=record))
 
-        dedupe_entries = collect_dedupe_entries(mapped, kept, dropped_id + dropped_body + alias_merged)
+        dedupe_entries = collect_dedupe_entries(
+            mapped, kept, dropped_id + dropped_body + alias_merged + displayname_merged
+        )
         audit = lf.build_exclusion_report(
             outcome.excluded,
             builder=BUILDER,
@@ -1160,10 +1167,209 @@ def merge_alias_pairs(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any
     return kept, dropped
 
 
+# ---------------------------------------------------------------------------
+# L-DUPE clause 4: display-name clusters (SPEC-007 §7)
+# ---------------------------------------------------------------------------
+
+
+#: Frontmatter keys counted by the clause-4 richness tie-break (level 2).
+_DISPLAYNAME_FM_KEYS = frozenset(
+    {
+        "name",
+        "description",
+        "displayname",
+        "profession",
+        "color",
+        "vibe",
+        "emoji",
+        "maxturns",
+        "skills",
+    }
+)
+
+_FM_KEY_LINE_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\s*:")
+
+_UPDATED_AT_FORMATS = (
+    "%Y/%m/%d %H:%M:%S",
+    "%Y/%m/%d",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%d",
+)
+
+
+def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str] | None:
+    """``(kind, casefold(strip(displayName_en)))`` — SPEC-007 §7 cluster key.
+
+    Empty/missing ``displayName_en`` falls back to ``displayName_zh``; both
+    empty ⇒ ``None`` (the row never joins a clause-4 cluster).  The raw row
+    values are read first (the mapped i18n name is length-capped); payloads
+    without a DraftRecord fall back to the i18n table.  The listing ``name``
+    field is deliberately NOT a fallback — it defaults to the id.
+    """
+
+    record = payload.get("_record")
+    raw = record.payload if isinstance(record, DraftRecord) else {}
+    en = _row_get(raw, "displayName_en").strip()
+    zh = _row_get(raw, "displayName_zh").strip()
+    if not en and not zh:
+        i18n = payload.get("i18n")
+        if isinstance(i18n, dict):
+            en = str((i18n.get("en") or {}).get("name", "")).strip()
+            zh = str((i18n.get("zh") or {}).get("name", "")).strip()
+    label = en or zh
+    if not label:
+        return None
+    return (str(payload.get("kind", "")), label.casefold())
+
+
+def _prompt_richness_of(payload: Mapping[str, Any], root: Path | None) -> tuple[int, int]:
+    """``(body_len, frontmatter_known_key_count)`` for the clause-4 tie-break.
+
+    ``body_len`` counts characters AFTER stripping the leading frontmatter
+    block (SPEC-007 §7 level 1).  A missing root/ref/file degrades to
+    ``(0, 0)`` so the chain falls through to updatedAt / id instead of
+    fabricating richness.
+    """
+
+    ref = str(payload.get("prompt_ref", "")) or str(payload.get("description_file", ""))
+    if root is None or not ref:
+        return (0, 0)
+    target = _resolve_under(Path(root), ref)
+    if target is None or not target.is_file():
+        return (0, 0)
+    try:
+        text = target.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return (0, 0)
+    match = _FRONTMATTER_RE.match(text)
+    if match is None:
+        return (len(text), 0)
+    keys = set()
+    for line in match.group(1).splitlines():
+        key_match = _FM_KEY_LINE_RE.match(line)
+        if key_match:
+            keys.add(key_match.group(1).lower())
+    return (len(text[match.end():]), len(keys & _DISPLAYNAME_FM_KEYS))
+
+
+def _updated_at_of(payload: Mapping[str, Any]) -> str:
+    extra = payload.get("extra")
+    if isinstance(extra, dict) and extra.get("updated_at"):
+        return str(extra["updated_at"])
+    record = payload.get("_record")
+    if isinstance(record, DraftRecord):
+        return _row_get(record.payload, "updatedAt")
+    return ""
+
+
+def _updated_at_rank(value: str) -> int:
+    """Monotonic, negatable ``YYYYMMDDHHMMSS`` rank; unparseable ⇒ minimum.
+
+    Aware timestamps normalize to UTC so mixed offsets compare honestly;
+    the integer form avoids platform timestamp-overflow on early dates.
+    """
+
+    text = (value or "").strip()
+    parsed: datetime | None = None
+    if text:
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            for fmt in _UPDATED_AT_FORMATS:
+                try:
+                    parsed = datetime.strptime(text, fmt)
+                    break
+                except ValueError:
+                    continue
+    if parsed is None:
+        parsed = datetime.min
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return int(parsed.strftime("%Y%m%d%H%M%S"))
+
+
+def merge_displayname_pairs(
+    records: list[dict[str, Any]], *, root: Path | None = None
+) -> tuple[list[dict[str, Any]], int]:
+    """Display-name cluster merge (SPEC-007 §7, L-DUPE clause 4).
+
+    Runs AFTER clauses 1–3 (``dedupe_records`` / ``dedupe_same_payload`` /
+    ``merge_alias_pairs``): rows those rules already dropped never reach
+    this pass, so nothing is counted twice.  Within one ``kind``, rows
+    sharing ``casefold(strip(displayName_en))`` (empty en falls back to zh;
+    both empty ⇒ no cluster) fold into the richest survivor under a
+    four-level deterministic tie-break:
+
+    1. prompt body length (frontmatter stripped) — longer wins;
+    2. frontmatter known-key count — more wins;
+    3. updatedAt — newer wins;
+    4. listing.id ordinal — smaller wins (terminal determinism).
+
+    Merged listing ids land in the survivor's ``extra.alias`` (the clause-4
+    key, never mixed with clauses 1–3 ``extra.dedupe_of``); ledgers union
+    under the clause-1 rule, and a loser's own alias/dedupe_of chains ride
+    along so no earlier provenance is lost.  Returns ``(kept, merged_away)``.
+    """
+
+    slots: dict[Any, list[dict[str, Any]]] = {}
+    order: list[Any] = []
+    for record in sorted(records, key=lambda item: _sort_key_of(item)):
+        key = _displayname_cluster_key(record)
+        slot: Any = key if key is not None else f"<unique:{id(record)}>"
+        if slot not in slots:
+            slots[slot] = []
+            order.append(slot)
+        slots[slot].append(record)
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for slot in order:
+        members = slots[slot]
+        if len(members) == 1:
+            kept.append(members[0])
+            continue
+        ranked = {
+            id(member): (
+                *_prompt_richness_of(member, root),
+                _updated_at_rank(_updated_at_of(member)),
+            )
+            for member in members
+        }
+        winner = min(
+            members,
+            key=lambda item: (
+                -ranked[id(item)][0],
+                -ranked[id(item)][1],
+                -ranked[id(item)][2],
+                str(item.get("id", "")),
+            ),
+        )
+        extras = winner.setdefault("extra", {})
+        alias = extras.setdefault("alias", [])
+        for loser in members:
+            if loser is winner:
+                continue
+            loser_extras = loser.get("extra") or {}
+            for inherited in loser_extras.get("alias", []):
+                if inherited not in alias:
+                    alias.append(inherited)
+            for token in loser_extras.get("dedupe_of", []):
+                dedupe_of = extras.setdefault("dedupe_of", [])
+                if token not in dedupe_of:
+                    dedupe_of.append(token)
+            loser_id = str(loser.get("id", ""))
+            if loser_id and loser_id not in alias:
+                alias.append(loser_id)
+            lf.union_ledgers(winner, loser)
+            dropped += 1
+        kept.append(winner)
+    return kept, dropped
+
+
 def collect_dedupe_entries(
     before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]], merged_count: int
 ) -> list[dict[str, Any]]:
-    """Audit rows for L-DUPE: exact (id, promptFile) merges and alias merges.
+    """Audit rows for L-DUPE: exact (id, promptFile) merges, alias merges,
+    and display-name clusters (SPEC-007 §7 clause 4).
 
     One entry per merge *event* (SPEC-002 §2.6 counts events): same-id
     clusters carry the merged-row tally; an alias pair keeps the retired id
@@ -1236,6 +1442,32 @@ def collect_dedupe_entries(
                 "merged": 1,
             }
         )
+    # Clause 4 (SPEC-007 §7): display-name clusters.  Each merged id rides
+    # on a survivor's extra.alias; clause-3 retirements (rows an alias_of
+    # column names) are already accounted above, so they are skipped here —
+    # one merge event per dropped row, never double-counted.
+    for survivor in after:
+        for merged_id in (survivor.get("extra") or {}).get("alias", []):
+            merged_id = str(merged_id)
+            if merged_id in kept_ids or merged_id in alias_keys:
+                continue
+            loser = next(
+                (record for record in before if str(record.get("id", "")) == merged_id),
+                None,
+            )
+            if loser is None or str(loser.get("display_id", "")) in alias_keys:
+                continue
+            entries.append(
+                {
+                    "id": merged_id,
+                    "prompt_ref": str(loser.get("prompt_ref", "")),
+                    "sources": sorted({str((loser.get("source") or {}).get("identifier", ""))}),
+                    "kept": 0,
+                    "merged": 1,
+                    "reason": "display-name cluster",
+                    "survivor": str(survivor.get("id", "")),
+                }
+            )
     return entries
 
 
