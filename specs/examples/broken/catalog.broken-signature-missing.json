@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-13T00:00:00+00:00",
+  "builder": "spec-example/demo-bundler 0.1",
+  "catalog_id": "example-market",
+  "listings": 4,
+  "shards": [
+    {
+      "kind": "skill",
+      "path": "demo.skill.shard.json",
+      "sha256": "e7e16f0059b63ddf725fce9df72187c228ac76bcfa773d010c7c9312fa780f8f",
+      "count": 2
+    },
+    {
+      "kind": "plugin",
+      "path": "demo.plugin.shard.json",
+      "sha256": "5c5ac62c3dbf81e383e89fbe322c35f6eb84d29a9fe216ee429e380476e8de9b",
+      "count": 1
+    },
+    {
+      "kind": "expert",
+      "path": "demo.expert.shard.json",
+      "sha256": "56241652037e34c7b9ed6c9438f46696e6142e24f0e33fa8b878a730f1f75897",
+      "count": 1
+    }
+  ]
+}

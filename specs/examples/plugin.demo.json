@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "demo.weather",
+  "name": "Demo Weather",
+  "version": "0.1",
+  "entry": "demo_weather.impl",
+  "description": "Fetches weather through the sandboxed network domain.",
+  "permissions": {
+    "requested": ["network:outbound"]
+  },
+  "tools": [
+    {
+      "name": "demo_weather_lookup",
+      "description": "Look up current weather for a city.",
+      "sandbox_domain": "network",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "city": {"type": "string", "description": "City name"}
+        },
+        "required": ["city"]
+      }
+    }
+  ],
+  "commands": [
+    {
+      "name": "demo.weather",
+      "usage": "/demo.weather <city>",
+      "execution": {
+        "channel": {"kind": "rpc", "rpc_method": "market.status"}
+      }
+    }
+  ],
+  "hooks": ["after_tool"]
+}

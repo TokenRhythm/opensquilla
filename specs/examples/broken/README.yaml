@@ -1,0 +1,3 @@
+$schema: "The broken corpus for SPEC-001 §8. Each file corrupts exactly one
+field of a golden document; \`python _tools/spec_lint.py --broken-dir .\` must
+report exactly one field-targeted finding per file."

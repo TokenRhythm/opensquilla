@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-11-13T00:00:00+00:00",
+  "builder": "spec-example/demo-bundler 0.1",
+  "catalog_id": "example-market",
+  "listings": 4,
+  "shards": [
+    {
+      "kind": "skill",
+      "path": "demo.skill.shard.json",
+      "sha256": "e7e16f0059b63ddf725fce9df72187c228ac76bcfa773d010c7c9312fa780f8f",
+      "count": 2
+    },
+    {
+     
