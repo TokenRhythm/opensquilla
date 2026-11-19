@@ -513,6 +513,11 @@ KNOWN_COLUMNS = frozenset(
 #: fields), so the split is on doubled pipes only.
 _SPLIT_RE = re.compile(r"\|\||;;")
 
+#: A member cell must carry at least one word character.  The corpus writes
+#: ``[] ||||`` / ``||||`` for "no members"; counting those placeholder cells as
+#: members would map every solo agent to ``team`` (SPEC-002 §3 row mapping).
+_MEMBER_TEXT_RE = re.compile(r"\w", re.UNICODE)
+
 
 def _split_field(value: str) -> list[str]:
     text = (value or "").strip()
@@ -591,6 +596,9 @@ def _kind_of(expert_type: str, has_members: bool) -> tuple[ListingKind, str]:
 def _members_of(raw: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for chunk in _split_field(raw):
+        if not _MEMBER_TEXT_RE.search(chunk):
+            # Placeholder cell such as "[]" — the row declares no member.
+            continue
         member: dict[str, Any] = {}
         head = chunk.split("|", 1)[0]  # marker form: "wf_root[lead] 组长1"
         if head.startswith("["):  # malformed; keep raw
