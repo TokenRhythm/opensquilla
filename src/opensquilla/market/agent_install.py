@@ -1,0 +1,1187 @@
+"""SPEC-008: hot activation of expert/team listings (market-owned module).
+
+Install semantics for the persona kinds (SPEC-008 §0): ``market.install`` on
+an ``expert`` or ``team`` listing does NOT run the hub skill transaction --
+it activates agents in the running gateway process through the public
+:class:`opensquilla.agents.registry.AgentRegistry` API:
+
+* expert: one persona directory under ``<market home>/market/personas/``
+  (market-owned, referenced by ``entry.workspace``) + one ``create_agent``.
+* team: lead + every roster member, members registered first (roster order),
+  lead last; the lead corpus passes the deterministic contract rewrite
+  (§4 R1-R6) and gains a generated roster section.
+* uninstall: symmetric ``delete_agent`` + persona-dir + ledger cleanup (§7).
+
+Hard invariants honoured here:
+
+* No hub/engine internals are touched -- only the public registry API and
+  market-owned files.  No new HTTP endpoints or RPC methods (the existing
+  ``market.install`` / ``market.uninstall`` surfaces branch on listing kind).
+* Directory before registration (§1): execution workspaces resolve strict,
+  so the persona files must exist before ``create_agent`` runs.
+* All-or-nothing preflight (§3/§8): id conflicts, roster integrity and the
+  contract rewrite are validated with zero mutations; a mid-registration
+  failure rolls back the agents/dirs created so far.
+* ``activations.json`` is a state ledger, NOT a lock (I-B); mutual exclusion
+  reuses the hub ``mutation_lock_for`` the caller already holds.
+* Every terminal outcome writes exactly one ``audit.log`` line through
+  :func:`opensquilla.market.transaction.write_market_audit_line`
+  (ops ``agent_install`` / ``team_install`` / ``agent_uninstall``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import tempfile
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+
+import yaml
+
+from opensquilla.agent_ids import normalize_agent_id
+from opensquilla.market.contracts import Listing, ListingKind
+from opensquilla.market.transaction import (
+    MarketOperationResult,
+    write_market_audit_line,
+)
+
+__all__ = [
+    "AGENT_ID_CONFLICT_CHECK",
+    "PERSONA_BODY_BUDGET",
+    "ActivationDiagnostic",
+    "ContractRewriteError",
+    "activate_listing",
+    "activations_path",
+    "deactivate_listing",
+    "not_installed_diagnostic",
+    "persona_agent_id",
+    "preflight_agent_ids",
+    "read_activation",
+    "read_activations",
+    "registry_unavailable_diagnostic",
+    "rewrite_team_contract",
+]
+
+#: SPEC-008 §8 diagnostic code for every id-conflict refusal flavour.
+AGENT_ID_CONFLICT_CHECK = "AGENT_ID_CONFLICT"
+
+#: SPEC-008 §2 budget guardrail: per-file injection budget (characters).
+#: Over-budget bodies are WARNED about, never refused or truncated.
+PERSONA_BODY_BUDGET = 20000
+
+#: SOUL role-card ceiling (§2: short card, no body duplication).
+SOUL_CARD_BUDGET_BYTES = 1024
+
+PERSONAS_DIRNAME = "personas"
+ACTIVATIONS_FILENAME = "activations.json"
+
+# -- diagnostic codes (market-owned; the hub enum is never extended) ---------
+AGENT_REGISTRY_UNAVAILABLE = "AGENT_REGISTRY_UNAVAILABLE"
+TEAM_LEAD_INVALID = "TEAM_LEAD_INVALID"
+TEAM_MEMBER_INVALID = "TEAM_MEMBER_INVALID"
+TEAM_MEMBER_COUNT_MISMATCH = "TEAM_MEMBER_COUNT_MISMATCH"
+TEAM_MEMBER_BROKEN_LINK = "TEAM_MEMBER_BROKEN_LINK"
+CONTRACT_UNKNOWN_MEMBER = "CONTRACT_UNKNOWN_MEMBER"
+PERSONA_DIGEST_MISMATCH = "PERSONA_DIGEST_MISMATCH"
+PERSONA_SOURCE_UNAVAILABLE = "PERSONA_SOURCE_UNAVAILABLE"
+AGENT_CREATE_FAILED = "AGENT_CREATE_FAILED"
+AGENT_ALREADY_ABSENT = "AGENT_ALREADY_ABSENT"
+NOT_INSTALLED = "NOT_INSTALLED"
+
+#: SPEC-008 §2 known IDENTITY label:value fields (identity/parser.py:20).
+_IDENTITY_LABELS: tuple[tuple[str, str], ...] = (
+    ("name", "Name"),
+    ("emoji", "Emoji"),
+    ("creature", "Creature"),
+    ("vibe", "Vibe"),
+    ("theme", "Theme"),
+    ("avatar", "Avatar"),
+)
+
+_FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---[ \t]*\r?\n?", re.DOTALL)
+
+# SPEC-008 §4 R4 dispatch literals: name/subagent_type with := and optional
+# quotes.  The lookbehind keeps ``filename:`` / ``surname=`` out of the match.
+_DISPATCH_LITERAL_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(name|subagent_type)\s*[:=]\s*[\"']?([A-Za-z0-9_.\-]+)[\"']?"
+)
+_OBLIGATION_RE = re.compile(r"必须|只能|严禁")
+_WAIT_PHRASE_RE = re.compile(r"等待成员完成|等待所有成员|收集结果")
+
+R1_SENTENCE = (
+    "团队已由市场安装期预建（lead 与全体成员已注册）；主理人直接使用 sessions_spawn "
+    "调度成员，不得再次创建团队或委派成员创建团队。"
+)
+R3_SENTENCE = (
+    "调度成员一律使用 sessions_spawn(agent_id=<名册中的 agent_id>, task=<完整上下文>)；"
+    "agent_id 必须取自团队名册。"
+)
+R5_SENTENCE = "调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件"
+
+
+def _utc_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass(frozen=True)
+class ActivationDiagnostic:
+    """Market-owned diagnostic with the hub wire shape plus activation keys.
+
+    The hub ``DiagnosticPhase`` enum has no ACTIVATE member and hub internals
+    are off-limits (SPEC-008 §0), so activation diagnostics carry the phase as
+    a plain string while keeping ``SkillDiagnostic.to_dict``'s exact key set
+    (additive ``agentId`` / ``conflictsWith`` per SPEC-008 §8).
+    """
+
+    code: str
+    message: str
+    phase: str = "ACTIVATE"
+    blocking: bool = True
+    severity: str = "error"
+    hint: str = ""
+    details: Mapping[str, Any] = field(default_factory=dict)
+    path: str = ""
+    field_name: str = ""
+    agent_id: str = ""
+    conflicts_with: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "code": self.code,
+            "severity": self.severity,
+            "phase": self.phase,
+            "message": self.message,
+            "blocking": self.blocking,
+            "path": self.path,
+            "field_name": self.field_name,
+            "hint": self.hint,
+            "details": dict(self.details),
+        }
+        if self.agent_id:
+            payload["agentId"] = self.agent_id
+        if self.conflicts_with:
+            payload["conflictsWith"] = self.conflicts_with
+        return payload
+
+
+def registry_unavailable_diagnostic() -> ActivationDiagnostic:
+    return ActivationDiagnostic(
+        code=AGENT_REGISTRY_UNAVAILABLE,
+        message=(
+            "Expert/team activation needs the in-process agent registry; "
+            "this surface was built without one (offline CLI or unwired context)."
+        ),
+        hint="Run the install through the gateway (market.install RPC).",
+    )
+
+
+def not_installed_diagnostic(listing_id: str) -> ActivationDiagnostic:
+    return ActivationDiagnostic(
+        code=NOT_INSTALLED,
+        message=f"Listing {listing_id!r} has no market activation to uninstall.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# §1 mapping helpers
+# ---------------------------------------------------------------------------
+
+
+def persona_agent_id(listing_id: str) -> str:
+    """SPEC-008 §1: strip the kind prefix, then normalize (dots→dashes, 64)."""
+
+    text = str(listing_id or "").strip()
+    # SPEC-008 §1 wording uses ``expert:``/``team:``; the build-time
+    # normalize_id (sources/base.py:126-145) actually emits the dot form
+    # ``expert.<stem>``/``team.<stem>`` (ID_RE forbids ':').  Strip either.
+    for prefix in ("expert:", "team:", "expert.", "team."):
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+            break
+    return normalize_agent_id(text)
+
+
+def _first_text(*candidates: Any) -> str:
+    for candidate in candidates:
+        text = str(candidate or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def display_name(
+    listing: Listing,
+    frontmatter: Mapping[str, Any],
+    agent_id: str,
+    *,
+    roster_name: str = "",
+) -> str:
+    """§1 name chain + §2 displayName precedence, truncated to 128 chars.
+
+    Expert: fm.displayName.en→zh → listing i18n.en→zh → listing.name → agent_id.
+    Team member/lead: the roster name is member-specific and replaces the
+    team-level listing candidates (fm.displayName.en→zh → roster name →
+    agent_id) so members never inherit the team's display name.
+    """
+
+    display = frontmatter.get("displayName")
+    fm_en = fm_zh = ""
+    if isinstance(display, Mapping):
+        fm_en = str(display.get("en") or "").strip()
+        fm_zh = str(display.get("zh") or "").strip()
+    elif isinstance(display, str):
+        fm_en = display.strip()
+    if roster_name:
+        name = _first_text(fm_en, fm_zh, roster_name, agent_id)
+        return (name or agent_id)[:128]
+    i18n_en = str((listing.i18n.get("en") or {}).get("name") or "").strip()
+    i18n_zh = str((listing.i18n.get("zh") or {}).get("name") or "").strip()
+    name = _first_text(fm_en, fm_zh, i18n_en, i18n_zh, listing.name, agent_id)
+    return (name or agent_id)[:128]
+
+
+def _profession(frontmatter: Mapping[str, Any], listing: Listing) -> str:
+    value = frontmatter.get("profession")
+    if isinstance(value, Mapping):
+        return _first_text(value.get("en"), value.get("zh"))
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def parse_persona_markdown(text: str) -> tuple[dict[str, Any], str, list[str]]:
+    """Split YAML frontmatter from the verbatim body.
+
+    Invalid frontmatter degrades to ``{}`` plus a ``persona_frontmatter_invalid``
+    warning (I3 tolerance) -- the body is still installed verbatim.
+    """
+
+    warnings: list[str] = []
+    match = _FRONTMATTER_RE.match(text)
+    if match is None:
+        return {}, text, warnings
+    try:
+        data = yaml.safe_load(match.group(1))
+    except yaml.YAMLError:
+        data = None
+        warnings.append("persona_frontmatter_invalid")
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+        if "persona_frontmatter_invalid" not in warnings:
+            warnings.append("persona_frontmatter_invalid")
+    return data, text[match.end() :], warnings
+
+
+# ---------------------------------------------------------------------------
+# §4 deterministic contract rewrite (pure text, idempotent, SOP preserved)
+# ---------------------------------------------------------------------------
+
+
+class ContractRewriteError(ValueError):
+    """B1 fail-closed: a dispatch literal names a non-roster member."""
+
+    def __init__(self, unknown_id: str) -> None:
+        super().__init__(f"dispatch literal references non-roster member {unknown_id!r}")
+        self.unknown_id = unknown_id
+
+
+def rewrite_team_contract(text: str, roster_map: Mapping[str, str]) -> str:
+    """Rewrite legacy source-platform dispatch syntax to sessions_spawn/sessions_yield.
+
+    ``roster_map`` maps roster SOURCE ids to normalized agent ids (B6).
+    Rules R1-R6 apply per line; whole-line replacements (R1/R3) keep the
+    leading indentation.  Dispatch literals are validated BEFORE any line is
+    replaced so a non-roster id anywhere refuses the whole team (B1).
+    Code fences are transformed like any other line (B3); everything the
+    rules do not match -- the SOP body -- stays byte-identical (B2/B8).
+    The output matches no source pattern, so rewrite(rewrite(x)) == rewrite(x)
+    holds byte-for-byte (B5).
+    """
+
+    lines = text.split("\n")
+    # B1 pre-pass: every dispatch literal must name a roster member.
+    for line in lines:
+        for match in _DISPATCH_LITERAL_RE.finditer(line):
+            source_id = match.group(2)
+            if source_id not in roster_map:
+                raise ContractRewriteError(source_id)
+    out: list[str] = []
+    for line in lines:
+        indent = line[: len(line) - len(line.lstrip())]
+        if "TeamCreate" in line and _OBLIGATION_RE.search(line):
+            out.append(indent + R1_SENTENCE)  # R1
+            continue
+        if "name" in line and "subagent_type" in line:
+            out.append(indent + R3_SENTENCE)  # R3
+            continue
+        rewritten = _DISPATCH_LITERAL_RE.sub(
+            lambda m: 'agent_id:"' + roster_map[m.group(2)] + '"', line
+        )  # R4
+        rewritten = rewritten.replace("TeamCreate", "团队已预建")  # R2
+        rewritten = rewritten.replace("Agent 工具", "sessions_spawn 工具")  # R6
+        rewritten = rewritten.replace("Agent tool", "sessions_spawn 工具")  # R6
+        rewritten = _WAIT_PHRASE_RE.sub(R5_SENTENCE, rewritten)  # R5
+        out.append(rewritten)
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# §2 persona file generation (deterministic, no body duplication)
+# ---------------------------------------------------------------------------
+
+
+def _single_line(value: Any) -> str:
+    return " ".join(str(value).split())
+
+
+def agents_document(
+    *,
+    listing_id: str,
+    agent_id: str,
+    name: str,
+    profession: str,
+    body: str,
+    missing_skills: Sequence[str] = (),
+    team_listing_id: str = "",
+    lead_agent_id: str = "",
+    member_role: str = "",
+    roster_section: str = "",
+) -> str:
+    """AGENTS.md = generated head (≤6 lines) + verbatim body (+ roster)."""
+
+    body_sha = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    head = [
+        f"<!-- market-persona listing={listing_id} agent={agent_id} body_sha256={body_sha} -->",
+        f"# {name}" + (f" — {profession}" if profession else ""),
+    ]
+    if team_listing_id:
+        head.append(
+            f"You are {name}, {member_role} of team {team_listing_id}; "
+            f"dispatch only via lead {lead_agent_id}."
+        )
+    if missing_skills:
+        head.append("声明技能当前市场未提供: " + ", ".join(missing_skills))
+    document = "\n".join(head) + "\n\n" + body
+    if roster_section:
+        document = document.rstrip("\n") + "\n\n" + roster_section
+    return document
+
+
+def soul_card(
+    *,
+    name: str,
+    profession: str,
+    description: str,
+    vibe: str,
+    emoji: str,
+) -> str:
+    """SOUL.md = short frontmatter-derived role card (≤1KB, no body copy)."""
+
+    prefix_lines = [f"# {name}"]
+    if profession:
+        prefix_lines.append(f"Profession: {profession}")
+    suffix_lines: list[str] = []
+    if vibe:
+        suffix_lines.append(f"Vibe: {vibe}")
+    if emoji:
+        suffix_lines.append(f"Emoji: {emoji}")
+    prefix = "\n".join(prefix_lines) + "\n"
+    suffix = ("\n".join(suffix_lines) + "\n") if suffix_lines else ""
+    budget = SOUL_CARD_BUDGET_BYTES - len(prefix.encode("utf-8")) - len(suffix.encode("utf-8"))
+    desc = _single_line(description)
+    desc_line = f"Description: {desc}\n" if desc else ""
+    if desc_line and len(desc_line.encode("utf-8")) > max(budget, 0):
+        # Deterministic shrink: keep the longest prefix that fits the budget.
+        allowed = max(budget - len("Description: \n".encode("utf-8")), 0)
+        trimmed = desc.encode("utf-8")[:allowed].decode("utf-8", errors="ignore")
+        desc_line = f"Description: {trimmed}\n" if trimmed else ""
+    return prefix + desc_line + suffix
+
+
+def identity_document(name: str, frontmatter: Mapping[str, Any]) -> str:
+    """IDENTITY.md = known label:value lines only (free text is dropped)."""
+
+    lines = [f"- **Name:** {_single_line(name)}"]
+    for key, label in _IDENTITY_LABELS:
+        if key == "name":
+            continue
+        value = frontmatter.get(key)
+        if value is None:
+            continue
+        text = _single_line(value)
+        if text:
+            lines.append(f"- **{label}:** {text}")
+    return "\n".join(lines) + "\n"
+
+
+def missing_skills_for(
+    listing: Listing, frontmatter: Mapping[str, Any], skill_ids: Iterable[str]
+) -> list[str]:
+    """§5: index-time extra.missing_skills ∪ frontmatter skills absent from the
+    catalog's skill ids; declaration order preserved, deduplicated.  Nothing is
+    stubbed or auto-installed."""
+
+    known = set(skill_ids)
+    # Catalog skill listings carry a ``skill:``/``skill.`` kind prefix; persona
+    # frontmatter declares bare skill names.  Accept both forms (§5).
+    known |= {sid[len("skill:") :] for sid in set(skill_ids) if sid.startswith("skill:")}
+    known |= {sid[len("skill.") :] for sid in set(skill_ids) if sid.startswith("skill.")}
+    declared: list[str] = []
+    extra_missing = listing.extra.get("missing_skills")
+    if isinstance(extra_missing, (list, tuple)):
+        declared.extend(str(item).strip() for item in extra_missing if str(item).strip())
+    skills = frontmatter.get("skills")
+    if isinstance(skills, str):
+        skills = [skills]
+    if isinstance(skills, (list, tuple)):
+        for item in skills:
+            sid = str(item).strip()
+            if sid and sid not in known:
+                declared.append(sid)
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for sid in declared:
+        if sid not in seen:
+            seen.add(sid)
+            ordered.append(sid)
+    return ordered
+
+
+# ---------------------------------------------------------------------------
+# §8 id-conflict preflight (zero mutations)
+# ---------------------------------------------------------------------------
+
+
+def preflight_agent_ids(
+    candidates: Sequence[tuple[str, str]], existing_ids: Iterable[str]
+) -> list[ActivationDiagnostic]:
+    """Check (source_id, agent_id) pairs against main / registry / batch.
+
+    Normalization collisions (``Foo.Bar`` ≡ ``foo-bar``, 64-char truncation)
+    surface as batch collisions because both candidates carry the same
+    normalized id; BOTH sides are refused (SPEC-008 §8).
+    """
+
+    existing = set(existing_ids)
+    diagnostics: list[ActivationDiagnostic] = []
+    groups: dict[str, list[str]] = {}
+    for source_id, agent_id in candidates:
+        groups.setdefault(agent_id, []).append(source_id)
+    for source_id, agent_id in candidates:
+        if agent_id == "main":
+            diagnostics.append(
+                ActivationDiagnostic(
+                    code=AGENT_ID_CONFLICT_CHECK,
+                    message=(
+                        f"Listing {source_id!r} normalizes to the builtin agent id 'main'."
+                    ),
+                    agent_id=agent_id,
+                    conflicts_with="main",
+                    details={"sourceId": source_id, "conflictSource": "builtin"},
+                )
+            )
+            continue
+        if agent_id in existing:
+            diagnostics.append(
+                ActivationDiagnostic(
+                    code=AGENT_ID_CONFLICT_CHECK,
+                    message=f"Agent {agent_id!r} already exists in the registry.",
+                    agent_id=agent_id,
+                    conflicts_with=agent_id,
+                    details={"sourceId": source_id, "conflictSource": "registry"},
+                )
+            )
+        peers = groups.get(agent_id, [])
+        if len(peers) > 1:
+            other = next((peer for peer in peers if peer != source_id), peers[0])
+            diagnostics.append(
+                ActivationDiagnostic(
+                    code=AGENT_ID_CONFLICT_CHECK,
+                    message=(
+                        f"Listings {source_id!r} and {other!r} normalize to the same "
+                        f"agent id {agent_id!r}."
+                    ),
+                    agent_id=agent_id,
+                    conflicts_with=other,
+                    details={"sourceId": source_id, "conflictSource": "batch"},
+                )
+            )
+    return diagnostics
+
+
+# ---------------------------------------------------------------------------
+# Persona plan (pure preflight: source resolution + roster + contract)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _PersonaPlan:
+    source_id: str
+    agent_id: str
+    name: str
+    description: str
+    profession: str
+    frontmatter: dict[str, Any]
+    body: str
+    source_sha256: str
+    missing_skills: list[str]
+    warnings: list[str]
+    is_lead: bool = False
+    member_role: str = ""
+    roster_section: str = ""
+    files: dict[str, str] = field(default_factory=dict)
+
+
+class _PlanError(Exception):
+    def __init__(self, diagnostics: list[ActivationDiagnostic]) -> None:
+        super().__init__(diagnostics[0].message if diagnostics else "activation refused")
+        self.diagnostics = diagnostics
+
+
+def _source_roots(market_dir: Path) -> list[Path]:
+    """Local source roots registered in ``<market dir>/sources.json`` (+bundled).
+
+    Mirrors the build-time resolution order (read_surface.configured_sources):
+    bundled first, then registered local entries in file order.
+    """
+
+    from opensquilla.market import read_surface
+
+    registry = read_surface._read_sources_file(market_dir / "sources.json")
+    sources, _unpinned = read_surface.configured_sources(registry=registry)
+    roots: list[Path] = []
+    for source in sources:
+        root = getattr(source, "_root", None)
+        if isinstance(root, Path) and root.is_dir():
+            roots.append(root)
+    return roots
+
+
+def _resolve_persona_file(roots: Sequence[Path], ref: str) -> Path | None:
+    from opensquilla.market.sources.base import _resolve_under
+
+    rel = str(ref or "").replace("\\", "/").strip().lstrip("/")
+    if not rel:
+        return None
+    for root in roots:
+        target = _resolve_under(root, rel)
+        if target is not None and target.is_file():
+            return target
+    return None
+
+
+def _read_persona(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _roster_entries(listing: Listing) -> list[dict[str, Any]]:
+    """§3 roster validation over the build-time parsed ``extra.members``."""
+
+    members = listing.extra.get("members")
+    if not isinstance(members, (list, tuple)) or not members:
+        raise _PlanError(
+            [
+                ActivationDiagnostic(
+                    code=TEAM_LEAD_INVALID,
+                    message=f"Team {listing.id!r} declares no parseable members.",
+                )
+            ]
+        )
+    entries: list[dict[str, Any]] = []
+    for member in members:
+        if not isinstance(member, Mapping) or "raw" in member or not str(member.get("ref") or "").strip():
+            raise _PlanError(
+                [
+                    ActivationDiagnostic(
+                        code=TEAM_MEMBER_INVALID,
+                        message=f"Team {listing.id!r} has a malformed members cell.",
+                        phase="source",
+                        details={"member": dict(member) if isinstance(member, Mapping) else str(member)},
+                    )
+                ]
+            )
+        entries.append(dict(member))
+    leads = [entry for entry in entries if str(entry.get("role") or "").strip() == "lead"]
+    if len(leads) != 1:
+        raise _PlanError(
+            [
+                ActivationDiagnostic(
+                    code=TEAM_LEAD_INVALID,
+                    message=(
+                        f"Team {listing.id!r} must declare exactly one [lead]; "
+                        f"found {len(leads)}."
+                    ),
+                )
+            ]
+        )
+    try:
+        expected = int(str(listing.extra.get("member_count") or "0"))
+    except ValueError:
+        expected = -1
+    if expected != len(entries):
+        raise _PlanError(
+            [
+                ActivationDiagnostic(
+                    code=TEAM_MEMBER_COUNT_MISMATCH,
+                    message=(
+                        f"Team {listing.id!r} declares memberCount={expected} "
+                        f"but {len(entries)} members parse."
+                    ),
+                    phase="source",
+                )
+            ]
+        )
+    return entries
+
+
+def _roster_section(entries: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "## Team Roster (market-generated)",
+        "",
+        "| agent_id | name | role |",
+        "|---|---|---|",
+    ]
+    for entry in entries:
+        agent_id = normalize_agent_id(str(entry.get("ref") or ""))
+        name = _single_line(entry.get("name") or entry.get("ref") or "")
+        role = _single_line(entry.get("profession") or entry.get("role") or "")
+        lines.append(f"| {agent_id} | {name} | {role} |")
+    return "\n".join(lines) + "\n"
+
+
+def _plan_persona(
+    *,
+    listing: Listing,
+    source_id: str,
+    agent_id: str,
+    md_path: Path,
+    skill_ids: Iterable[str],
+    is_lead: bool = False,
+    member_role: str = "",
+    team_listing_id: str = "",
+    lead_agent_id: str = "",
+    roster_section: str = "",
+    roster_name: str = "",
+    contract_roster: Mapping[str, str] | None = None,
+) -> _PersonaPlan:
+    text = _read_persona(md_path)
+    frontmatter, body, warnings = parse_persona_markdown(text)
+    if len(body) > PERSONA_BODY_BUDGET:
+        warnings.append("persona_body_exceeds_injection_budget")
+    if "maxTurns" in frontmatter:
+        warnings.append("maxTurns_not_applied")
+    name = display_name(listing, frontmatter, agent_id, roster_name=roster_name)
+    profession = _profession(frontmatter, listing)
+    missing = missing_skills_for(listing, frontmatter, skill_ids)
+    if contract_roster is not None:
+        body = rewrite_team_contract(body, contract_roster)
+    plan = _PersonaPlan(
+        source_id=source_id,
+        agent_id=agent_id,
+        name=name,
+        description=str(listing.summary or "")[:1024],
+        profession=profession,
+        frontmatter=frontmatter,
+        body=body,
+        source_sha256=_file_sha256(md_path),
+        missing_skills=missing,
+        warnings=warnings,
+        is_lead=is_lead,
+        member_role=member_role,
+        roster_section=roster_section,
+    )
+    plan.files = {
+        "AGENTS.md": agents_document(
+            listing_id=listing.id,
+            agent_id=agent_id,
+            name=name,
+            profession=profession,
+            body=body,
+            missing_skills=missing,
+            team_listing_id=team_listing_id if not is_lead else "",
+            lead_agent_id=lead_agent_id,
+            member_role=member_role,
+            roster_section=roster_section,
+        ),
+        "SOUL.md": soul_card(
+            name=name,
+            profession=profession,
+            description=_first_text(frontmatter.get("description"), listing.summary),
+            vibe=_single_line(frontmatter.get("vibe") or ""),
+            emoji=_single_line(frontmatter.get("emoji") or ""),
+        ),
+        "IDENTITY.md": identity_document(name, frontmatter),
+    }
+    return plan
+
+
+def _build_plan(
+    listing: Listing, roots: Sequence[Path], skill_ids: Iterable[str]
+) -> list[_PersonaPlan]:
+    """Pure preflight: resolve every persona md, validate the roster and the
+    contract rewrite, and derive all file contents.  No mutations here."""
+
+    skill_ids = set(skill_ids)
+    if listing.kind is ListingKind.EXPERT:
+        md_path = _resolve_persona_file(roots, listing.description_file)
+        if md_path is None:
+            raise _PlanError(
+                [
+                    ActivationDiagnostic(
+                        code=PERSONA_SOURCE_UNAVAILABLE,
+                        message=(
+                            f"Persona file {listing.description_file!r} for "
+                            f"{listing.id!r} is not present in any registered source root."
+                        ),
+                        phase="source",
+                    )
+                ]
+            )
+        _verify_digest(listing, md_path)
+        agent_id = persona_agent_id(listing.id)
+        return [
+            _plan_persona(
+                listing=listing,
+                source_id=listing.id,
+                agent_id=agent_id,
+                md_path=md_path,
+                skill_ids=skill_ids,
+            )
+        ]
+
+    # -- team ----------------------------------------------------------------
+    entries = _roster_entries(listing)
+    lead_entry = next(e for e in entries if str(e.get("role") or "").strip() == "lead")
+    lead_agent_id = normalize_agent_id(str(lead_entry.get("ref") or ""))
+    roster_map = {
+        str(entry.get("ref") or ""): normalize_agent_id(str(entry.get("ref") or ""))
+        for entry in entries
+    }
+    # Resolve every member md first (broken link ⇒ whole-team refusal, §3).
+    resolved: list[tuple[dict[str, Any], Path]] = []
+    for entry in entries:
+        is_lead = entry is lead_entry
+        ref = str(entry.get("prompt_file") or "")
+        if is_lead and not ref:
+            ref = listing.description_file
+        md_path = _resolve_persona_file(roots, ref)
+        if md_path is None:
+            raise _PlanError(
+                [
+                    ActivationDiagnostic(
+                        code=TEAM_MEMBER_BROKEN_LINK,
+                        message=(
+                            f"Team {listing.id!r} member {entry.get('ref')!r} "
+                            f"promptFile {ref!r} does not resolve in any source root."
+                        ),
+                        phase="source",
+                    )
+                ]
+            )
+        resolved.append((entry, md_path))
+    lead_md = next(path for entry, path in resolved if entry is lead_entry)
+    _verify_digest(listing, lead_md)
+    roster_section = _roster_section(entries)
+    plans: list[_PersonaPlan] = []
+    # Registration order: members in roster order first, lead last (§3).
+    for entry, md_path in resolved:
+        if entry is lead_entry:
+            continue
+        member_id = normalize_agent_id(str(entry.get("ref") or ""))
+        plans.append(
+            _plan_persona(
+                listing=listing,
+                source_id=str(entry.get("ref") or ""),
+                agent_id=member_id,
+                md_path=md_path,
+                skill_ids=skill_ids,
+                member_role=_single_line(entry.get("profession") or entry.get("role") or "member"),
+                team_listing_id=listing.id,
+                lead_agent_id=lead_agent_id,
+                roster_name=_single_line(entry.get("name") or ""),
+            )
+        )
+    try:
+        lead_plan = _plan_persona(
+            listing=listing,
+            source_id=str(lead_entry.get("ref") or ""),
+            agent_id=lead_agent_id,
+            md_path=lead_md,
+            skill_ids=skill_ids,
+            is_lead=True,
+            roster_section=roster_section,
+            roster_name=_single_line(lead_entry.get("name") or ""),
+            contract_roster=roster_map,
+        )
+    except ContractRewriteError as exc:
+        raise _PlanError(
+            [
+                ActivationDiagnostic(
+                    code=CONTRACT_UNKNOWN_MEMBER,
+                    message=(
+                        f"Team {listing.id!r} lead contract dispatches non-roster "
+                        f"member {exc.unknown_id!r}; refusing the whole team (fail-closed)."
+                    ),
+                    details={"unknownId": exc.unknown_id},
+                )
+            ]
+        ) from exc
+    plans.append(lead_plan)
+    return plans
+
+
+def _verify_digest(listing: Listing, md_path: Path) -> None:
+    artifact = listing.artifact
+    if artifact is None or not artifact.sha256:
+        return
+    actual = _file_sha256(md_path)
+    if actual != artifact.sha256:
+        raise _PlanError(
+            [
+                ActivationDiagnostic(
+                    code=PERSONA_DIGEST_MISMATCH,
+                    message=(
+                        f"Persona file for {listing.id!r} changed since the index build "
+                        f"(expected {artifact.sha256}, got {actual})."
+                    ),
+                    phase="fetch",
+                    path=str(md_path),
+                )
+            ]
+        )
+
+
+# ---------------------------------------------------------------------------
+# Ledger (state manifest, NOT a lock — I-B) + atomic writes
+# ---------------------------------------------------------------------------
+
+
+def activations_path(market_dir: Path) -> Path:
+    return Path(market_dir) / ACTIVATIONS_FILENAME
+
+
+def read_activations(market_dir: Path) -> dict[str, Any]:
+    path = activations_path(market_dir)
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = payload.get("activations") if isinstance(payload, dict) else None
+    return dict(entries) if isinstance(entries, dict) else {}
+
+
+def read_activation(market_dir: Path, listing_id: str) -> dict[str, Any] | None:
+    entry = read_activations(market_dir).get(str(listing_id))
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _write_activations(market_dir: Path, entries: Mapping[str, Any]) -> None:
+    _atomic_write_text(
+        activations_path(market_dir),
+        json.dumps(
+            {"schema_version": 1, "activations": dict(entries)},
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+    )
+
+
+def _persona_dir(market_dir: Path, agent_id: str) -> Path:
+    return Path(market_dir) / PERSONAS_DIRNAME / agent_id
+
+
+# ---------------------------------------------------------------------------
+# §0/§6 activation (install) — directory before registration, hot visibility
+# ---------------------------------------------------------------------------
+
+
+def _refused_result(
+    operation: str,
+    listing: Listing | None,
+    listing_id: str,
+    diagnostics: Sequence[ActivationDiagnostic],
+    actor: str,
+) -> MarketOperationResult:
+    result = MarketOperationResult(
+        success=False,
+        operation=operation,
+        listing_id=listing_id,
+        kind=str(listing.kind.value) if listing is not None else "",
+        name=listing.name if listing is not None else "",
+        diagnostics=list(diagnostics),
+        message=diagnostics[-1].message if diagnostics else f"{operation} refused.",
+    )
+    result.audit = write_market_audit_line(
+        op=operation,
+        listing=listing,
+        result="refused",
+        listing_id=listing_id,
+        actor=actor,
+        sha256=(listing.artifact.sha256 if listing and listing.artifact else ""),
+        diagnostics=result.diagnostics,
+    )
+    return result
+
+
+async def activate_listing(
+    listing: Listing,
+    *,
+    registry: Any,
+    market_dir: Path,
+    skill_ids: Iterable[str] = (),
+    actor: str = "",
+    source_roots: Sequence[Path] | None = None,
+) -> MarketOperationResult:
+    """SPEC-008 install for one expert/team listing (hot, in-process).
+
+    The caller holds the market mutation lock.  Preflight is all-or-nothing;
+    persona directories land BEFORE ``create_agent`` (strict workspace
+    resolve); members register before the lead.  Updates after install must
+    go through ``agents.files.set`` (§6) — never a re-install over a live id.
+    """
+
+    market_dir = Path(market_dir)
+    if registry is None:
+        return _refused_result("install", listing, listing.id, [registry_unavailable_diagnostic()], actor)
+    roots = list(source_roots) if source_roots is not None else _source_roots(market_dir)
+    try:
+        plans = _build_plan(listing, roots, skill_ids)
+    except _PlanError as exc:
+        return _refused_result("install", listing, listing.id, exc.diagnostics, actor)
+
+    existing = {str(item.get("id")) for item in await registry.list_agents()}
+    conflicts = preflight_agent_ids(
+        [(plan.source_id, plan.agent_id) for plan in plans], existing
+    )
+    if conflicts:
+        return _refused_result("install", listing, listing.id, conflicts, actor)
+
+    is_team = listing.kind is ListingKind.TEAM
+    op = "team_install" if is_team else "agent_install"
+    lead_plan = next((plan for plan in plans if plan.is_lead), None)
+
+    # §1 ordering invariant: persona files first, registration second.
+    for plan in plans:
+        directory = _persona_dir(market_dir, plan.agent_id)
+        for filename, content in plan.files.items():
+            _atomic_write_text(directory / filename, content)
+
+    registered: list[_PersonaPlan] = []
+    try:
+        for plan in plans:  # plans are already members-first, lead-last
+            await registry.create_agent(
+                agent_id=plan.agent_id,
+                name=plan.name,
+                description=plan.description,
+                workspace=str(_persona_dir(market_dir, plan.agent_id)),
+                enabled=True,
+            )
+            registered.append(plan)
+    except Exception as exc:
+        # All-or-nothing rollback of the partial batch: every persona dir was
+        # written before registration, so every dir goes back too.
+        for plan in reversed(registered):
+            with suppress(Exception):
+                await registry.delete_agent(plan.agent_id)
+        for plan in plans:
+            shutil.rmtree(_persona_dir(market_dir, plan.agent_id), ignore_errors=True)
+        return _refused_result(
+            "install",
+            listing,
+            listing.id,
+            [
+                ActivationDiagnostic(
+                    code=AGENT_CREATE_FAILED,
+                    message=f"Agent registration failed for {listing.id!r}: {exc}",
+                )
+            ],
+            actor,
+        )
+
+    agent_ids = [plan.agent_id for plan in plans]
+    missing_skills: list[str] = []
+    persona_warnings: list[str] = []
+    frontmatter_by_agent: dict[str, Any] = {}
+    for plan in plans:
+        for sid in plan.missing_skills:
+            if sid not in missing_skills:
+                missing_skills.append(sid)
+        for warning in plan.warnings:
+            if warning not in persona_warnings:
+                persona_warnings.append(warning)
+        frontmatter_by_agent[plan.agent_id] = plan.frontmatter
+    entry = {
+        "listing_id": listing.id,
+        "kind": listing.kind.value,
+        "agent_ids": agent_ids,
+        "workspace_paths": [str(_persona_dir(market_dir, aid)) for aid in agent_ids],
+        "source_sha256": (lead_plan or plans[0]).source_sha256,
+        "missing_skills": missing_skills,
+        "persona_frontmatter": frontmatter_by_agent,
+        "personaWarnings": persona_warnings,
+        "installed_at": _utc_stamp(),
+    }
+    if lead_plan is not None:
+        entry["lead_agent_id"] = lead_plan.agent_id
+    entries = read_activations(market_dir)
+    entries[listing.id] = entry
+    _write_activations(market_dir, entries)
+
+    activation: dict[str, Any] = {
+        "agentIds": agent_ids,
+        "missingSkills": missing_skills,
+        "personaWarnings": persona_warnings,
+    }
+    if lead_plan is not None:
+        activation["leadAgentId"] = lead_plan.agent_id
+        activation["memberAgentIds"] = [aid for aid in agent_ids if aid != lead_plan.agent_id]
+    result = MarketOperationResult(
+        success=True,
+        operation="install",
+        listing_id=listing.id,
+        kind=listing.kind.value,
+        name=listing.name,
+        path=str(_persona_dir(market_dir, agent_ids[0])),
+        message=(
+            f"Activated {len(agent_ids)} agent(s) for {listing.id!r} (hot, no restart)."
+        ),
+        activation=activation,
+    )
+    result.audit = write_market_audit_line(
+        op=op,
+        listing=listing,
+        result="ok",
+        listing_id=listing.id,
+        actor=actor,
+        sha256=entry["source_sha256"],
+        extra={
+            "agent_ids": agent_ids,
+            "missing_skills": missing_skills,
+            "personaWarnings": persona_warnings,
+            **({"lead_agent_id": lead_plan.agent_id} if lead_plan is not None else {}),
+        },
+    )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# §7 uninstall — symmetric delete_agent + dir + ledger cleanup
+# ---------------------------------------------------------------------------
+
+
+async def deactivate_listing(
+    listing_id: str,
+    *,
+    registry: Any,
+    market_dir: Path,
+    actor: str = "",
+    listing: Listing | None = None,
+) -> MarketOperationResult:
+    """Remove one activation: agents (members first, lead last), persona dirs,
+    ledger entry; one ``agent_uninstall`` audit line.  ``config.skills.disabled``
+    is never touched (personas are not skills); v3 has no disable surface."""
+
+    market_dir = Path(market_dir)
+    entry = read_activation(market_dir, listing_id)
+    if entry is None:
+        return _refused_result(
+            "uninstall", listing, listing_id, [not_installed_diagnostic(listing_id)], actor
+        )
+    if registry is None:
+        return _refused_result("uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor)
+
+    agent_ids = [str(aid) for aid in entry.get("agent_ids") or []]
+    lead = str(entry.get("lead_agent_id") or "")
+    # agent_ids is stored in registration order (members first, lead last).
+    order = [aid for aid in agent_ids if aid != lead] + ([lead] if lead and lead in agent_ids else [])
+    diagnostics: list[ActivationDiagnostic] = []
+    already_absent: list[str] = []
+    for agent_id in order:
+        try:
+            await registry.delete_agent(agent_id)
+        except KeyError:
+            already_absent.append(agent_id)
+            diagnostics.append(
+                ActivationDiagnostic(
+                    code=AGENT_ALREADY_ABSENT,
+                    message=f"Agent {agent_id!r} was already absent; cleaning up the ledger.",
+                    blocking=False,
+                    severity="info",
+                    agent_id=agent_id,
+                )
+            )
+    for agent_id in agent_ids:
+        shutil.rmtree(_persona_dir(market_dir, agent_id), ignore_errors=True)
+    entries = read_activations(market_dir)
+    entries.pop(listing_id, None)
+    _write_activations(market_dir, entries)
+
+    kind = str(entry.get("kind") or "")
+    missing_skills = [str(sid) for sid in entry.get("missing_skills") or []]
+    activation: dict[str, Any] = {
+        "agentIds": order,
+        "missingSkills": missing_skills,
+        "personaWarnings": [],
+    }
+    if lead:
+        activation["leadAgentId"] = lead
+        activation["memberAgentIds"] = [aid for aid in order if aid != lead]
+    result = MarketOperationResult(
+        success=True,
+        operation="uninstall",
+        listing_id=listing_id,
+        kind=kind,
+        name=listing.name if listing is not None else "",
+        message=(
+            f"Deactivated {len(order)} agent(s) for {listing_id!r}"
+            + (f" (already absent: {', '.join(already_absent)})" if already_absent else "")
+            + "."
+        ),
+        diagnostics=diagnostics,
+        activation=activation,
+    )
+    result.audit = write_market_audit_line(
+        op="agent_uninstall",
+        listing=listing,
+        result="ok",
+        listing_id=listing_id,
+        actor=actor,
+        sha256=str(entry.get("source_sha256") or ""),
+        diagnostics=diagnostics,
+        extra={
+            "agent_ids": order,
+            "missing_skills": missing_skills,
+            "kind": kind,
+            "already_absent": already_absent,
+        },
+    )
+    return result

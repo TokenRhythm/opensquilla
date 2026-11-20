@@ -542,9 +542,13 @@ class MarketOperationResult:
     data: list[dict[str, Any]] = field(default_factory=list)
     #: The hub InstallResult when one ran.
     hub_result: Any = None
+    #: SPEC-008 §9 activation block for expert/team installs/uninstalls
+    #: ({agentIds, leadAgentId?, memberAgentIds?, missingSkills, personaWarnings});
+    #: empty for skill/plugin operations (their wire shape is unchanged).
+    activation: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "success": self.success,
             "operation": self.operation,
             "listingId": self.listing_id,
@@ -561,6 +565,9 @@ class MarketOperationResult:
             "audit": dict(self.audit),
             "data": list(self.data),
         }
+        if self.activation:
+            payload["activation"] = dict(self.activation)
+        return payload
 
 
 # ---------------------------------------------------------------------------
@@ -996,6 +1003,7 @@ class MarketInstallService:
         actor: str = "",
         crash_hook: Callable[[str], None] | None = None,
         gateway_config: Any = None,
+        agent_registry: Any = None,
     ) -> None:
         self._management = management
         self._router = router
@@ -1006,6 +1014,12 @@ class MarketInstallService:
         # In-memory GatewayConfig when the service runs inside the gateway
         # process (rpc_market passes ctx.config); None for the offline CLI.
         self._gateway_config = gateway_config
+        # SPEC-008: the in-process AgentRegistry for expert/team hot activation
+        # (rpc_market attaches ctx.agent_registry); None disables persona kinds.
+        self._agent_registry = agent_registry
+        # Per-context market home seam (rpc_market sets <ctx.market_home>/market);
+        # None ⇒ the env-resolved market_home() at operation time.
+        self.market_home_override: Path | None = None
 
     # -- properties ---------------------------------------------------------
 
@@ -1024,6 +1038,64 @@ class MarketInstallService:
     @property
     def management(self) -> SkillManagementService:
         return self._management
+
+    @property
+    def agent_registry(self) -> Any:
+        """SPEC-008: in-process AgentRegistry used for persona activation."""
+
+        return self._agent_registry
+
+    @agent_registry.setter
+    def agent_registry(self, value: Any) -> None:
+        self._agent_registry = value
+
+    def _market_dir(self) -> Path:
+        """Market home for persona activation (seam override or env-resolved)."""
+
+        if self.market_home_override is not None:
+            return Path(self.market_home_override)
+        return market_home()
+
+    def catalog_skill_ids(self) -> set[str]:
+        """SPEC-008 §5: ids of every ``kind=skill`` listing in the index.
+
+        Used to mark declared persona skills the market does not provide.
+        Reads inline + shard listings exactly like :meth:`find_listing`;
+        an unavailable/invalid catalog yields an empty set (the missing-skill
+        marker degrades to "everything declared is missing", never a crash).
+        """
+
+        ids: set[str] = set()
+        if self._catalog_path is None or not self._catalog_path.is_file():
+            return ids
+        try:
+            catalog = parse_catalog(
+                json.loads(self._catalog_path.read_text(encoding="utf-8"))
+            )
+        except Exception:
+            return ids
+        for listing in catalog.listings_inline:
+            if listing.kind is ListingKind.SKILL:
+                ids.add(listing.id)
+        for shard in catalog.shards:
+            shard_path = self._catalog_path.parent / shard.path
+            if not shard_path.is_file():
+                continue
+            try:
+                payload = json.loads(shard_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            items = payload.get("listings") if isinstance(payload, dict) else payload
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                try:
+                    listing = parse_listing(item)
+                except Exception:
+                    continue
+                if listing.kind is ListingKind.SKILL:
+                    ids.add(listing.id)
+        return ids
 
     # -- catalog access -------------------------------------------------------
 
@@ -1101,6 +1173,59 @@ class MarketInstallService:
         # every caller below checks before touching entries.
         return Lockfile.load(self.lockfile_path)
 
+    # -- persona activation (SPEC-008) ------------------------------------------
+
+    async def _install_agent_listing(self, listing: Listing) -> MarketOperationResult:
+        """SPEC-008 expert/team install: hot agent activation, no hub transaction.
+
+        Reuses the hub mutation lock (I-B: one market mutation lock, no second
+        lock); ``activations.json`` is a state ledger, not a lock.  The gateway
+        process already holds the profile write lease at runtime; offline
+        surfaces without an agent registry refuse instead of half-installing.
+        """
+
+        from opensquilla.market import agent_install
+        from opensquilla.skills.hub.management import mutation_lock_for
+
+        if self._agent_registry is None:
+            return self._refused(
+                "install",
+                listing.id,
+                listing,
+                [agent_install.registry_unavailable_diagnostic()],
+            )
+        async with mutation_lock_for(self.managed_dir):
+            return await agent_install.activate_listing(
+                listing,
+                registry=self._agent_registry,
+                market_dir=self._market_dir(),
+                skill_ids=self.catalog_skill_ids(),
+                actor=self._actor,
+            )
+
+    async def _uninstall_agent_listing(self, listing_id: str) -> MarketOperationResult:
+        """SPEC-008 §7 symmetric uninstall for one activated listing."""
+
+        from opensquilla.market import agent_install
+        from opensquilla.skills.hub.management import mutation_lock_for
+
+        listing, _diags = self.find_listing(listing_id)
+        if self._agent_registry is None:
+            return self._refused(
+                "uninstall",
+                listing_id,
+                listing,
+                [agent_install.registry_unavailable_diagnostic()],
+            )
+        async with mutation_lock_for(self.managed_dir):
+            return await agent_install.deactivate_listing(
+                listing_id,
+                registry=self._agent_registry,
+                market_dir=self._market_dir(),
+                actor=self._actor,
+                listing=listing,
+            )
+
     # -- install ----------------------------------------------------------------
 
     async def install(
@@ -1122,6 +1247,11 @@ class MarketInstallService:
         listing, diagnostics = self.find_listing(listing_id)
         if listing is None:
             return self._refused("install", listing_id, None, diagnostics)
+
+        # SPEC-008 §0: persona kinds activate agents in-process instead of the
+        # hub skill transaction (is_installable below only admits skill/plugin).
+        if listing.kind in (ListingKind.EXPERT, ListingKind.TEAM):
+            return await self._install_agent_listing(listing)
 
         if not is_installable(listing):
             return self._refused(
@@ -1735,6 +1865,25 @@ class MarketInstallService:
         drops the plugin package mirror (``<home>/market/installed/<id>``,
         outside the managed dir) if one exists, and writes the audit line.
         """
+
+        # SPEC-008 §7: activated expert/team listings live in the activation
+        # ledger, not the hub lockfile — uninstall them symmetrically there.
+        from opensquilla.market import agent_install
+
+        if listing_id and agent_install.read_activation(self._market_dir(), listing_id):
+            return await self._uninstall_agent_listing(listing_id)
+        if listing_id and not install_id:
+            _persona_listing, _persona_diags = self.find_listing(listing_id)
+            if _persona_listing is not None and _persona_listing.kind in (
+                ListingKind.EXPERT,
+                ListingKind.TEAM,
+            ):
+                return self._refused(
+                    "uninstall",
+                    listing_id,
+                    _persona_listing,
+                    [agent_install.not_installed_diagnostic(listing_id)],
+                )
 
         listing: Listing | None = None
         if listing_id:
@@ -2485,11 +2634,13 @@ def build_market_install_service(
     actor: str = "",
     crash_hook: Callable[[str], None] | None = None,
     gateway_config: Any = None,
+    agent_registry: Any = None,
 ) -> MarketInstallService:
     """Build the market write path on the default hub management service.
 
     ``router`` overrides the default skill-source router (tests inject a
     fake); ``catalog_path`` defaults to ``<home>/market/index/catalog.json``.
+    ``agent_registry`` wires SPEC-008 persona activation (expert/team kinds).
     """
 
     if router is None:
@@ -2512,4 +2663,5 @@ def build_market_install_service(
         actor=actor,
         crash_hook=crash_hook,
         gateway_config=gateway_config,
+        agent_registry=agent_registry,
     )

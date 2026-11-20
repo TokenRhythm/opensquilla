@@ -44,35 +44,46 @@ def _service(ctx: RpcContext, *, write: bool) -> MarketInstallService:
     # context; production never sets it and falls through to the shared hub
     # service below.
     injected = getattr(ctx, "market_install_service", None)
-    if isinstance(injected, MarketInstallService):
-        return injected
     shared = getattr(ctx, "skill_management_service", None)
-    if isinstance(shared, MarketInstallService):  # compatibility: some call
-        return shared  # sites hand the market service in directly
-    registry = getattr(ctx, "tool_registry", None)
-    builtin_names = None
-    if registry is not None:
-        try:
-            builtin_names = [
-                str(item.spec.name)
-                for item in registry.all_tools()
-                if getattr(item, "spec", None) is not None
-            ]
-        except Exception:  # pragma: no cover - defensive: keep the gate usable
-            builtin_names = None
+    if isinstance(injected, MarketInstallService):
+        service = injected
+    elif isinstance(shared, MarketInstallService):  # compatibility: some call
+        service = shared  # sites hand the market service in directly
+    else:
+        registry = getattr(ctx, "tool_registry", None)
+        builtin_names = None
+        if registry is not None:
+            try:
+                builtin_names = [
+                    str(item.spec.name)
+                    for item in registry.all_tools()
+                    if getattr(item, "spec", None) is not None
+                ]
+            except Exception:  # pragma: no cover - defensive: keep the gate usable
+                builtin_names = None
 
-    def _builtins() -> list[str]:
-        return list(builtin_names or [])
+        def _builtins() -> list[str]:
+            return list(builtin_names or [])
 
-    service = build_market_install_service(builtin_names=_builtins, actor="gateway")
-    if write and shared is not None:
-        service = MarketInstallService(
-            management=shared,
-            router=getattr(shared, "_router", None),
-            catalog_path=service.catalog_path,
-            builtin_names=_builtins,
-            actor=getattr(getattr(ctx, "principal", None), "role", "gateway"),
-        )
+        service = build_market_install_service(builtin_names=_builtins, actor="gateway")
+        if write and shared is not None:
+            service = MarketInstallService(
+                management=shared,
+                router=getattr(shared, "_router", None),
+                catalog_path=service.catalog_path,
+                builtin_names=_builtins,
+                actor=getattr(getattr(ctx, "principal", None), "role", "gateway"),
+            )
+    # SPEC-008: persona kinds (expert/team) activate agents through the wired
+    # in-process AgentRegistry; attach it (and the per-context home seam) on
+    # every path so injected/shared services behave like the built one.
+    if service.agent_registry is None:
+        agent_registry = getattr(ctx, "agent_registry", None)
+        if agent_registry is not None:
+            service.agent_registry = agent_registry
+    home = _home_for(ctx)
+    if home is not None and service.market_home_override is None:
+        service.market_home_override = pathlib.Path(str(home)) / "market"
     return service
 
 
@@ -132,7 +143,14 @@ async def market_uninstall(params: Any, ctx: RpcContext) -> dict[str, Any]:
     # request may carry the hub storage key), so mirror removal and the
     # loader's mount ledger -- keyed by the listing id -- stay in sync.
     resolved = str(getattr(result, "listing_id", "") or "") or listing_id
-    if result.success and registry is not None and resolved:
+    # SPEC-008 §7: persona kinds have no plugin mount — agent deletion already
+    # happened in the activation path; only plugin installs unmount tools.
+    if (
+        result.success
+        and registry is not None
+        and resolved
+        and result.kind not in ("expert", "team")
+    ):
         from opensquilla.market.loader import unmount_plugin
 
         unmount_plugin(registry, resolved)
