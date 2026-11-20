@@ -547,11 +547,12 @@ describe('MarketView', () => {
   })
 })
 
-// SPEC-008 §9 surfaces: expert/team activation badges, team member preview,
-// missing-skills marking and the sessions.create chat entry. Neutral fixtures
-// only (demo.*), matching the spec's fork-local examples.
+// SPEC-008 v1.1 §9.1/§3.1 surfaces: expert/team activation badges, team member
+// preview, missing-skills marking and the sessions.create chat entry. Fixtures
+// use the BACKEND wire shapes (dot-prefix ids, parsed members array, nested
+// data.activation). Neutral fixtures only (demo.*).
 const expertRow: MarketSearchRow = {
-  id: 'expert:demo.code-reviewer',
+  id: 'expert.demo.code-reviewer',
   kind: 'expert',
   name: 'Code Reviewer',
   summary: 'Reviews code against the team conventions',
@@ -562,7 +563,7 @@ const expertRow: MarketSearchRow = {
 }
 
 const teamRow: MarketSearchRow = {
-  id: 'team:demo-squad',
+  id: 'team.demo-squad',
   kind: 'team',
   name: 'Demo Squad',
   summary: 'A two-member demo team',
@@ -572,8 +573,13 @@ const teamRow: MarketSearchRow = {
   installable: true,
 }
 
-const TEAM_MEMBERS_COLUMN =
-  'demo-lead[lead] 队长|Lead|统筹|lead.md| ;; demo-dev[member] 开发|Dev|编码|dev.md|'
+// §3.1 canonical wire: the source adapter emits the PARSED roster array.
+const TEAM_MEMBERS_WIRE = [
+  { ref: 'demo-lead', role: 'lead', name: 'Demo Lead', profession: 'Delivery',
+    prompt_file: '/agents/demo-lead.md', avatar: '/avatars/lead.png' },
+  { ref: 'demo-dev', role: 'worker', name: 'Demo Dev', profession: 'Developer',
+    prompt_file: '/agents/demo-dev.md' },
+]
 
 function rowsEnvelope(rows: MarketSearchRow[]) {
   return { ok: true, data: { success: true, data: rows, total: rows.length } }
@@ -587,17 +593,17 @@ function teamInfoEnvelope() {
       item: {
         ...teamRow,
         extra: {
-          members: TEAM_MEMBERS_COLUMN,
-          memberCount: 2,
+          members: TEAM_MEMBERS_WIRE,
+          member_count: 2,
           missing_skills: ['demo.deploy'],
-          id_collision_with: ['demo-squad'],
+          id_collision_with: ['expert.demo-squad'],
         },
-        source: { adapter: 'bundled', identifier: 'team:demo-squad' },
+        source: { adapter: 'bundled', identifier: 'demo/teams.csv' },
       },
       data: [{
         riskMarkers: [],
         installable: true,
-        sourceResolution: { source: 'bundled', identifier: 'team:demo-squad' },
+        sourceResolution: { source: 'bundled', identifier: 'demo/teams.csv' },
       }],
     },
   }
@@ -634,9 +640,12 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
           data: {
             success: true,
             operation: 'install',
-            agentIds: ['demo-code-reviewer'],
-            missingSkills: ['demo.lint'],
-            personaWarnings: [],
+            // §9.1: the activation block rides NESTED on data.
+            activation: {
+              agentIds: ['demo-code-reviewer'],
+              missingSkills: ['demo.lint'],
+              personaWarnings: [],
+            },
           },
         }
       }
@@ -711,12 +720,16 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
 
     const members = root.querySelector('[data-testid="drawer-team-members"]')
     expect(members?.textContent).toContain('Team members (2)')
+    // Wire display names + professions render verbatim (§3.1).
+    expect(members?.textContent).toContain('Demo Lead')
+    expect(members?.textContent).toContain('Demo Dev')
+    expect(members?.textContent).toContain('Delivery')
+    expect(members?.textContent).toContain('Developer')
     expect(members?.textContent).toContain('Lead')
-    expect(members?.textContent).toContain('Dev')
     const missing = root.querySelector('[data-testid="drawer-missing-skills"]')
     expect(missing?.textContent).toContain('demo.deploy')
     const collision = root.querySelector('[data-testid="drawer-id-collision"]')
-    expect(collision?.textContent).toContain('demo-squad')
+    expect(collision?.textContent).toContain('expert.demo-squad')
   })
 
   it('badges the team card and chats with the lead once the full roster is registered', async () => {
@@ -766,7 +779,7 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
     const options = mocks.confirm.mock.calls[0][0] as { body: string }
     expect(options.body).toContain('This also removes the activated agent(s)')
     const uninstall = mocks.calls.find(entry => entry.method === 'market.uninstall')
-    expect(uninstall?.params).toMatchObject({ listingId: 'expert:demo.code-reviewer' })
+    expect(uninstall?.params).toMatchObject({ listingId: 'expert.demo.code-reviewer' })
   })
 
   it('keeps the skill uninstall confirmation free of the agent note', async () => {

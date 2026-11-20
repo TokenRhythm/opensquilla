@@ -13,9 +13,10 @@ import {
 } from '@/composables/market/activation'
 import type { MarketListingPayload, MarketResultData } from '@/types/market'
 
-// SPEC-008 (t5) pure-helper contract: the GUI must derive exactly the agent
-// ids the backend registers (§1), parse the team roster column (§3), and read
-// the index-time annotations (§5/§8) plus the install activation block (§9).
+// SPEC-008 v1.1 (t10) pure-helper contract: the GUI must derive exactly the
+// agent ids the backend registers (§1, dot-prefix ids), consume the canonical
+// parsed roster array (§3.1), read the index-time annotations (§5.1/§8.1) and
+// the NESTED install activation block (§9.1).
 
 describe('normalizeAgentId (mirror of agent_ids.py)', () => {
   it('lowercases and replaces each disallowed char with one dash', () => {
@@ -45,91 +46,137 @@ describe('normalizeAgentId (mirror of agent_ids.py)', () => {
   })
 })
 
-describe('stripListingPrefix / agentIdForListing', () => {
-  it('strips expert: and team: prefixes case-insensitively', () => {
+describe('stripListingPrefix / agentIdForListing (F5: dot-prefix canonical)', () => {
+  it('strips the canonical expert./team. dot prefixes', () => {
+    expect(stripListingPrefix('expert.demo.code-reviewer')).toBe('demo.code-reviewer')
+    expect(stripListingPrefix('team.demo-squad')).toBe('demo-squad')
+    expect(stripListingPrefix('Expert.Foo')).toBe('Foo')
+  })
+
+  it('still tolerates the legacy colon form from the spec wording', () => {
     expect(stripListingPrefix('expert:demo.code-reviewer')).toBe('demo.code-reviewer')
     expect(stripListingPrefix('team:demo-squad')).toBe('demo-squad')
-    expect(stripListingPrefix('Expert:Foo')).toBe('Foo')
   })
 
   it('leaves other prefixes untouched', () => {
     expect(stripListingPrefix('skill:demo.alpha')).toBe('skill:demo.alpha')
+    expect(stripListingPrefix('skill.demo.alpha')).toBe('skill.demo.alpha')
     expect(stripListingPrefix('demo.alpha')).toBe('demo.alpha')
   })
 
   it('normalizes the stripped id', () => {
-    expect(agentIdForListing('expert:demo.code-reviewer')).toBe('demo-code-reviewer')
-    expect(agentIdForListing('team:Demo.Squad')).toBe('demo-squad')
+    expect(agentIdForListing('expert.demo.code-reviewer')).toBe('demo-code-reviewer')
+    expect(agentIdForListing('team.Demo.Squad')).toBe('demo-squad')
   })
 })
 
-describe('parseTeamMembers (SPEC-008 §3 members column)', () => {
-  const column =
-    'demo-lead[lead] 队长|Lead|统筹|lead.md|lead.png ;; ' +
-    'demo-dev[member] 开发|Developer|编码|dev.md| ;; ' +
-    'demo-qa[member] 测试|QA|验证|qa.md|qa.png'
+describe('parseTeamMembers (SPEC-008 §3.1 canonical parsed array)', () => {
+  const roster = [
+    {
+      ref: 'demo-lead', role: 'lead', name: 'Demo Lead', profession: 'Delivery',
+      prompt_file: '/plugins/demo-squad/agents/demo-lead.md',
+      avatar: '/plugins/demo-squad/avatars/lead.png',
+    },
+    { ref: 'demo-dev', role: 'member', name: 'Demo Dev', profession: 'Engineer',
+      prompt_file: '/plugins/demo-squad/agents/demo-dev.md' },
+    { ref: 'demo-qa', role: 'member', name: 'Demo QA',
+      prompt_file: '/plugins/demo-squad/agents/demo-qa.md' },
+  ]
 
-  it('parses every ;; segment into the five pipe fields', () => {
-    const members = parseTeamMembers(column)
+  it('projects every wire entry onto the GUI roster shape', () => {
+    const members = parseTeamMembers(roster)
     expect(members).toHaveLength(3)
-    expect(members[0]).toMatchObject({
-      id: 'demo-lead',
+    expect(members[0]).toEqual({
+      ref: 'demo-lead',
       agentId: 'demo-lead',
       role: 'lead',
-      nameZh: '队长',
-      nameEn: 'Lead',
-      roleZh: '统筹',
-      promptFile: 'lead.md',
-      avatar: 'lead.png',
+      name: 'Demo Lead',
+      profession: 'Delivery',
+      promptFile: '/plugins/demo-squad/agents/demo-lead.md',
+      avatar: '/plugins/demo-squad/avatars/lead.png',
     })
-    // Missing trailing fields default to empty strings, not undefined.
+    // Keys the backend may omit degrade to '' (never undefined).
     expect(members[1].avatar).toBe('')
-    expect(members[2].nameEn).toBe('QA')
+    expect(members[2].profession).toBe('')
   })
 
-  it('normalizes member ids for runtime matching', () => {
-    const members = parseTeamMembers('Demo.Lead[lead] 队长|Lead')
-    expect(members[0].id).toBe('Demo.Lead')
-    expect(members[0].agentId).toBe('demo-lead')
+  it('passes role through verbatim — the backend accepts any marker text', () => {
+    const members = parseTeamMembers([
+      { ref: 'demo-lead', role: 'lead' },
+      { ref: 'demo-dev', role: 'worker' },
+      { ref: 'demo-qa' },
+    ])
+    expect(members.map(member => member.role)).toEqual(['lead', 'worker', ''])
   })
 
-  it('skips malformed segments instead of throwing', () => {
-    const members = parseTeamMembers('garbage ;; demo-dev[member] 开发|Dev ;; [lead] x')
+  it('normalizes refs for runtime matching (dots/case → dashes/lower)', () => {
+    const members = parseTeamMembers([{ ref: 'Demo.Dev', role: 'worker' }])
+    expect(members[0].ref).toBe('Demo.Dev')
+    expect(members[0].agentId).toBe('demo-dev')
+  })
+
+  it('trims whitespace on every string field', () => {
+    const members = parseTeamMembers([
+      { ref: ' demo-lead ', role: ' lead ', name: ' Demo Lead ', profession: ' Delivery ' },
+    ])
+    expect(members[0]).toMatchObject({
+      ref: 'demo-lead', role: 'lead', name: 'Demo Lead', profession: 'Delivery',
+    })
+  })
+
+  it('skips malformed {raw} fallbacks and non-object entries', () => {
+    const members = parseTeamMembers([
+      { raw: '[lead] broken segment' },
+      { ref: 'demo-dev', role: 'member', name: 'Demo Dev' },
+      null,
+      'demo-qa[member] raw column text',
+      42,
+      [],
+    ])
     expect(members).toHaveLength(1)
-    expect(members[0].id).toBe('demo-dev')
+    expect(members[0].ref).toBe('demo-dev')
   })
 
-  it('returns [] for empty or non-string input', () => {
-    expect(parseTeamMembers('')).toEqual([])
+  it('returns [] for non-array input (raw column strings are NOT consumed)', () => {
     expect(parseTeamMembers(undefined)).toEqual([])
     expect(parseTeamMembers(null)).toEqual([])
+    expect(parseTeamMembers('demo-lead[lead] 队长|Lead')).toEqual([])
+    expect(parseTeamMembers([])).toEqual([])
   })
 })
 
 describe('teamLead', () => {
-  it('finds the marked lead', () => {
-    const members = parseTeamMembers('demo-dev[member] 开发|Dev ;; demo-lead[lead] 队长|Lead')
-    expect(teamLead(members)?.id).toBe('demo-lead')
+  it('finds the marked lead regardless of position', () => {
+    const members = parseTeamMembers([
+      { ref: 'demo-dev', role: 'worker' },
+      { ref: 'demo-lead', role: 'lead' },
+    ])
+    expect(teamLead(members)?.ref).toBe('demo-lead')
   })
 
   it('returns null when no lead is marked', () => {
-    expect(teamLead(parseTeamMembers('demo-dev[member] 开发|Dev'))).toBeNull()
+    expect(teamLead(parseTeamMembers([{ ref: 'demo-dev', role: 'worker' }]))).toBeNull()
     expect(teamLead([])).toBeNull()
   })
 })
 
 describe('listingAgentIds', () => {
-  it('an expert registers itself', () => {
+  it('an expert registers itself (dot-prefix id)', () => {
     const listing: MarketListingPayload = {
-      id: 'expert:demo.code-reviewer', kind: 'expert', name: 'Code Reviewer', summary: '',
+      id: 'expert.demo.code-reviewer', kind: 'expert', name: 'Code Reviewer', summary: '',
     }
     expect(listingAgentIds(listing)).toEqual(['demo-code-reviewer'])
   })
 
-  it('a team registers its whole roster', () => {
+  it('a team registers its whole roster from the parsed array', () => {
     const listing: MarketListingPayload = {
-      id: 'team:demo-squad', kind: 'team', name: 'Demo Squad', summary: '',
-      extra: { members: 'demo-lead[lead] 队长|Lead ;; demo-dev[member] 开发|Dev' },
+      id: 'team.demo-squad', kind: 'team', name: 'Demo Squad', summary: '',
+      extra: {
+        members: [
+          { ref: 'demo-lead', role: 'lead', name: 'Demo Lead' },
+          { ref: 'demo-dev', role: 'worker', name: 'Demo Dev' },
+        ],
+      },
     }
     expect(listingAgentIds(listing)).toEqual(['demo-lead', 'demo-dev'])
   })
@@ -143,16 +190,16 @@ describe('listingAgentIds', () => {
 
 describe('missingSkillsOf / idCollisionsOf (index-time annotations)', () => {
   const listing: MarketListingPayload = {
-    id: 'expert:demo.code-reviewer', kind: 'expert', name: '', summary: '',
+    id: 'expert.demo.code-reviewer', kind: 'expert', name: '', summary: '',
     extra: {
       missing_skills: ['demo.lint', 'demo.test', 42] as unknown as string[],
-      id_collision_with: ['demo-code-reviewer'],
+      id_collision_with: ['expert.demo-code-reviewer'],
     },
   }
 
   it('reads string entries and filters non-strings', () => {
     expect(missingSkillsOf(listing)).toEqual(['demo.lint', 'demo.test'])
-    expect(idCollisionsOf(listing)).toEqual(['demo-code-reviewer'])
+    expect(idCollisionsOf(listing)).toEqual(['expert.demo-code-reviewer'])
   })
 
   it('returns [] when the annotation is absent', () => {
@@ -161,27 +208,33 @@ describe('missingSkillsOf / idCollisionsOf (index-time annotations)', () => {
   })
 })
 
-describe('activationOf (SPEC-008 §9 result block)', () => {
-  it('extracts the full activation block', () => {
+describe('activationOf (SPEC-008 §9.1 NESTED data.activation)', () => {
+  it('extracts the full team activation block', () => {
     const data: MarketResultData = {
       success: true,
-      agentIds: ['demo-lead', 'demo-dev', 'demo-qa'],
-      leadAgentId: 'demo-lead',
-      memberAgentIds: ['demo-dev', 'demo-qa'],
-      missingSkills: ['demo.deploy'],
-      personaWarnings: ['persona_body_exceeds_injection_budget'],
+      operation: 'install',
+      activation: {
+        agentIds: ['demo-squad-dev', 'demo-squad-qa', 'demo-squad-lead'],
+        leadAgentId: 'demo-squad-lead',
+        memberAgentIds: ['demo-squad-dev', 'demo-squad-qa'],
+        missingSkills: ['demo-lint-pack'],
+        personaWarnings: ['persona_body_exceeds_injection_budget'],
+      },
     }
     expect(activationOf(data)).toEqual({
-      agentIds: ['demo-lead', 'demo-dev', 'demo-qa'],
-      leadAgentId: 'demo-lead',
-      memberAgentIds: ['demo-dev', 'demo-qa'],
-      missingSkills: ['demo.deploy'],
+      agentIds: ['demo-squad-dev', 'demo-squad-qa', 'demo-squad-lead'],
+      leadAgentId: 'demo-squad-lead',
+      memberAgentIds: ['demo-squad-dev', 'demo-squad-qa'],
+      missingSkills: ['demo-lint-pack'],
       personaWarnings: ['persona_body_exceeds_injection_budget'],
     })
   })
 
-  it('defaults optional fields and filters non-strings', () => {
-    const data = { success: true, agentIds: ['demo-code-reviewer', 7] } as unknown as MarketResultData
+  it('keeps the always-present expert keys even when empty', () => {
+    const data: MarketResultData = {
+      success: true,
+      activation: { agentIds: ['demo-code-reviewer'], missingSkills: [], personaWarnings: [] },
+    }
     expect(activationOf(data)).toEqual({
       agentIds: ['demo-code-reviewer'],
       missingSkills: [],
@@ -189,9 +242,21 @@ describe('activationOf (SPEC-008 §9 result block)', () => {
     })
   })
 
-  it('returns null when no agent ids were activated', () => {
-    expect(activationOf({ success: true })).toBeNull()
-    expect(activationOf({ success: true, agentIds: [] })).toBeNull()
+  it('defaults optional fields and filters non-strings defensively', () => {
+    const data = {
+      success: true,
+      activation: { agentIds: ['demo-code-reviewer', 7] },
+    } as unknown as MarketResultData
+    expect(activationOf(data)).toEqual({
+      agentIds: ['demo-code-reviewer'],
+      missingSkills: [],
+      personaWarnings: [],
+    })
+  })
+
+  it('returns null for skill/plugin results (no activation key at all)', () => {
+    expect(activationOf({ success: true, operation: 'install' })).toBeNull()
+    expect(activationOf({ success: true, activation: { agentIds: [], missingSkills: [], personaWarnings: [] } })).toBeNull()
     expect(activationOf({ success: false, message: 'refused' })).toBeNull()
     expect(activationOf(null)).toBeNull()
     expect(activationOf(undefined)).toBeNull()

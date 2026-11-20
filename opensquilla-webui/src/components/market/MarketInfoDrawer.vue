@@ -64,7 +64,7 @@
           <span>{{ t('market.drawer.teamTitle', { count: teamMembers.length }) }}</span>
         </h3>
         <ul class="mk-drawer__members">
-          <li v-for="member in teamMembers" :key="member.id" class="mk-drawer__member">
+          <li v-for="member in teamMembers" :key="member.ref" class="mk-drawer__member">
             <span class="mk-drawer__member-name">{{ memberName(member) }}</span>
             <span v-if="member.role === 'lead'" class="mk-drawer__member-lead">{{ t('market.drawer.lead') }}</span>
             <span v-if="memberRole(member)" class="mk-drawer__member-role">{{ memberRole(member) }}</span>
@@ -193,7 +193,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
-import { localizedListingField, riskMarkerTone, listingLocaleKey } from '@/composables/market/useMarket'
+import { localizedListingField, riskMarkerTone } from '@/composables/market/useMarket'
 import {
   idCollisionsOf,
   missingSkillsOf,
@@ -275,14 +275,14 @@ const missingSkills = computed(() => missingSkillsOf(props.listing))
 const idCollisions = computed(() => idCollisionsOf(props.listing))
 
 function memberName(member: MarketTeamMember): string {
-  const zh = listingLocaleKey(String(locale.value)) === 'zh'
-  return (zh ? member.nameZh || member.nameEn : member.nameEn || member.nameZh) || member.id
+  // The wire carries a single display name (§3.1); fall back to the ref.
+  return member.name || member.ref
 }
 
 function memberRole(member: MarketTeamMember): string {
-  // The members column only carries a zh role label; show it verbatim when
-  // present rather than inventing a translation.
-  return member.roleZh
+  // Mirror the backend roster display (profession || role); labels are
+  // source data shown verbatim, never invented translations.
+  return member.profession || member.role
 }
 </script>
 

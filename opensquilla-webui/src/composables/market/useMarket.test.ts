@@ -269,7 +269,7 @@ const fakeSessionLifecycle = {
 }
 
 const EXPERT_ROW: MarketSearchRow = {
-  id: 'expert:demo.code-reviewer',
+  id: 'expert.demo.code-reviewer',
   kind: 'expert',
   name: 'Code Reviewer',
   summary: 'Reviews code',
@@ -279,11 +279,17 @@ const EXPERT_ROW: MarketSearchRow = {
   installable: true,
 }
 
-const TEAM_MEMBERS =
-  'demo-lead[lead] 队长|Lead|统筹|lead.md| ;; demo-dev[member] 开发|Dev|编码|dev.md|'
+// SPEC-008 §3.1 canonical wire: extra.members is the PARSED array emitted by
+// the source adapter (_members_of), never the raw column string.
+const TEAM_MEMBERS = [
+  { ref: 'demo-lead', role: 'lead', name: 'Demo Lead', profession: 'Delivery',
+    prompt_file: '/agents/demo-lead.md' },
+  { ref: 'demo-dev', role: 'worker', name: 'Demo Dev', profession: 'Developer',
+    prompt_file: '/agents/demo-dev.md' },
+]
 
 const TEAM_ROW: MarketSearchRow = {
-  id: 'team:demo-squad',
+  id: 'team.demo-squad',
   kind: 'team',
   name: 'Demo Squad',
   summary: 'A demo team',
@@ -303,7 +309,7 @@ function teamInfoEnvelope() {
         kind: 'team',
         name: TEAM_ROW.name,
         summary: TEAM_ROW.summary,
-        extra: { members: TEAM_MEMBERS, memberCount: 2, missing_skills: ['demo.deploy'] },
+        extra: { members: TEAM_MEMBERS, member_count: 2, missing_skills: ['demo.deploy'] },
       },
       data: [{ riskMarkers: [], installable: true }],
     },
@@ -369,11 +375,14 @@ describe('useMarket SPEC-008 activation surface', () => {
           ok: true,
           data: {
             success: true,
-            agentIds: ['demo-lead', 'demo-dev'],
-            leadAgentId: 'demo-lead',
-            memberAgentIds: ['demo-dev'],
-            missingSkills: ['demo.deploy'],
-            personaWarnings: [],
+            // §9.1: nested block, members-first/lead-last order.
+            activation: {
+              agentIds: ['demo-dev', 'demo-lead'],
+              leadAgentId: 'demo-lead',
+              memberAgentIds: ['demo-dev'],
+              missingSkills: ['demo.deploy'],
+              personaWarnings: [],
+            },
           },
         }
       }
@@ -384,7 +393,7 @@ describe('useMarket SPEC-008 activation surface', () => {
     expect(result?.success).toBe(true)
 
     expect(market.activations.value[TEAM_ROW.id]).toMatchObject({
-      agentIds: ['demo-lead', 'demo-dev'],
+      agentIds: ['demo-dev', 'demo-lead'],
       leadAgentId: 'demo-lead',
     })
     expect(market.missingSkillsFor(TEAM_ROW)).toEqual(['demo.deploy'])
@@ -397,7 +406,13 @@ describe('useMarket SPEC-008 activation surface', () => {
   it('clears the activation record on uninstall', async () => {
     mocks.handler = (method: string) => {
       if (method === 'market.install') {
-        return { ok: true, data: { success: true, agentIds: ['demo-code-reviewer'] } }
+        return {
+          ok: true,
+          data: {
+            success: true,
+            activation: { agentIds: ['demo-code-reviewer'], missingSkills: [], personaWarnings: [] },
+          },
+        }
       }
       return { ok: true, data: { success: true } }
     }
@@ -442,7 +457,16 @@ describe('useMarket SPEC-008 activation surface', () => {
       if (method === 'market.install') {
         return {
           ok: true,
-          data: { success: true, agentIds: ['demo-lead', 'demo-dev'], leadAgentId: 'demo-lead' },
+          data: {
+            success: true,
+            activation: {
+              agentIds: ['demo-dev', 'demo-lead'],
+              leadAgentId: 'demo-lead',
+              memberAgentIds: ['demo-dev'],
+              missingSkills: [],
+              personaWarnings: [],
+            },
+          },
         }
       }
       return { ok: true, data: { success: true } }

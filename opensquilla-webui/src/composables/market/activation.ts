@@ -2,12 +2,14 @@ import type {
   MarketActivation,
   MarketListingPayload,
   MarketResultData,
+  MarketTeamMemberWire,
 } from '@/types/market'
 
 /**
- * SPEC-008 activation helpers (t5). Pure, deterministic functions shared by
- * the market composable, the card and the drawer so the "installed" badge,
- * the team roster preview and the chat entry all agree on one agent-id map.
+ * SPEC-008 activation helpers (t5; wire shapes aligned to v1.1 in t10).
+ * Pure, deterministic functions shared by the market composable, the card
+ * and the drawer so the "installed" badge, the team roster preview and the
+ * chat entry all agree on one agent-id map.
  *
  * No RPC here: the backend owns registration; the GUI only derives the same
  * ids the backend will register so it can match them against `agents.list`.
@@ -29,9 +31,14 @@ export function normalizeAgentId(raw: string): string {
   return normalized
 }
 
-/** Drop the `expert:` / `team:` kind prefix a listing id may carry (§1). */
+/**
+ * Drop the `expert.` / `team.` kind prefix a listing id carries (§1). The
+ * canonical id form uses dots (`ID_RE` forbids `:`); the legacy colon form
+ * from the spec wording is tolerated too, mirroring `persona_agent_id`
+ * (src/opensquilla/market/agent_install.py), which strips all four prefixes.
+ */
 export function stripListingPrefix(listingId: string): string {
-  return (listingId ?? '').replace(/^(expert|team):/i, '')
+  return (listingId ?? '').replace(/^(expert|team)[.:]/i, '')
 }
 
 /** The agent id an expert/team listing registers for its own entry (§1). */
@@ -39,52 +46,65 @@ export function agentIdForListing(listingId: string): string {
   return normalizeAgentId(stripListingPrefix(listingId))
 }
 
-/** One parsed roster row from the team `members` column (SPEC-008 §3). */
+/**
+ * One roster row projected from the canonical `extra.members` wire array
+ * (SPEC-008 §3.1). The source adapter already parsed the members column at
+ * mapping time; the GUI never reads `member_json` or the raw column.
+ */
 export interface MarketTeamMember {
-  /** Source id as written in the roster (pre-normalization). */
-  id: string
+  /** Roster source id as written (pre-normalization). */
+  ref: string
   /** Normalized runtime agent id the backend registers for this member. */
   agentId: string
-  role: 'lead' | 'member'
-  nameZh: string
-  nameEn: string
-  roleZh: string
+  /** Marker text verbatim (`lead` / `member` / `worker` / …); '' when unmarked. */
+  role: string
+  /** Display name from the wire; '' when the source left it empty. */
+  name: string
+  /** Profession label from the wire; '' when absent. */
+  profession: string
   promptFile: string
   avatar: string
 }
 
-const MEMBER_SEGMENT = /^(\S+)\[(lead|member)\]\s+(.*)$/
-
-/**
- * Parse the team `members` column: ` ;; `-separated segments, each
- * `id[lead|member] name_zh|name_en|role_zh|promptFile|avatar` (§3). The GUI
- * preview is best-effort — malformed segments are skipped rather than thrown,
- * because install-time validation (not the drawer) is the refusal point.
- */
-export function parseTeamMembers(column: string | undefined | null): MarketTeamMember[] {
-  if (!column || typeof column !== 'string') return []
-  const members: MarketTeamMember[] = []
-  for (const segment of column.split(' ;; ')) {
-    const match = MEMBER_SEGMENT.exec(segment.trim())
-    if (!match) continue
-    const [, id, role, rest] = match
-    const [nameZh = '', nameEn = '', roleZh = '', promptFile = '', avatar = ''] =
-      rest.split('|').map(part => part.trim())
-    members.push({
-      id,
-      agentId: normalizeAgentId(id),
-      role: role === 'lead' ? 'lead' : 'member',
-      nameZh,
-      nameEn,
-      roleZh,
-      promptFile,
-      avatar,
-    })
-  }
-  return members
+/** Trimmed string field of a wire entry; non-strings degrade to ''. */
+function wireField(entry: MarketTeamMemberWire, key: string): string {
+  const value = entry[key]
+  return typeof value === 'string' ? value.trim() : ''
 }
 
-/** The lead member of a parsed roster, or null when none is marked (§3). */
+/**
+ * Consume the canonical parsed roster array (§3.1). Entries without a `ref`
+ * (malformed `{ raw }` fallbacks, placeholders) are skipped — install-time
+ * validation, not the drawer, is the refusal point. `role` passes through
+ * verbatim because the backend accepts any marker text and only compares
+ * `role.strip() == "lead"` when picking the lead.
+ */
+export function parseTeamMembers(members: unknown): MarketTeamMember[] {
+  if (!Array.isArray(members)) return []
+  const parsed: MarketTeamMember[] = []
+  for (const entry of members) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const wire = entry as MarketTeamMemberWire
+    const ref = wireField(wire, 'ref')
+    if (!ref) continue
+    parsed.push({
+      ref,
+      agentId: normalizeAgentId(ref),
+      role: wireField(wire, 'role'),
+      name: wireField(wire, 'name'),
+      profession: wireField(wire, 'profession'),
+      promptFile: wireField(wire, 'prompt_file'),
+      avatar: wireField(wire, 'avatar'),
+    })
+  }
+  return parsed
+}
+
+/**
+ * The lead member of a parsed roster, or null when none is marked (§3).
+ * Mirrors the backend comparison `str(entry.get("role") or "").strip() ==
+ * "lead"` — roles are already trimmed by parseTeamMembers.
+ */
 export function teamLead(members: MarketTeamMember[]): MarketTeamMember | null {
   return members.find(member => member.role === 'lead') ?? null
 }
@@ -103,37 +123,39 @@ export function listingAgentIds(listing: MarketListingPayload | null | undefined
   return []
 }
 
-/** Index-time missing-skill annotation (§5); never fabricated client-side. */
+/** Index-time missing-skill annotation (§5.1); never fabricated client-side. */
 export function missingSkillsOf(listing: MarketListingPayload | null | undefined): string[] {
   const value = listing?.extra?.missing_skills
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
-/** Index-time agent-id collision pre-warning (§8); non-blocking advisory. */
+/** Index-time agent-id collision pre-warning (§8.1); non-blocking advisory. */
 export function idCollisionsOf(listing: MarketListingPayload | null | undefined): string[] {
   const value = listing?.extra?.id_collision_with
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 }
 
 /**
- * Extract the SPEC-008 §9 activation block from an install/uninstall result.
- * Returns null when the operation carried no agent ids (skill/plugin installs,
- * or a refusal), so callers can branch on "did this activate an agent?".
+ * Extract the SPEC-008 §9.1 activation block from an install/uninstall
+ * result. The block rides NESTED at `data.activation`; skill/plugin results
+ * carry no block at all (empty backend dict ⇒ key absent). Returns null when
+ * absent or when no agent ids were registered, so callers can branch on
+ * "did this activate an agent?".
  */
 export function activationOf(data: MarketResultData | null | undefined): MarketActivation | null {
-  const agentIds = Array.isArray(data?.agentIds)
-    ? data!.agentIds!.filter((item): item is string => typeof item === 'string')
-    : []
-  if (!agentIds.length) return null
+  const block = data?.activation
+  if (!block || typeof block !== 'object') return null
   const strings = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  const agentIds = strings(block.agentIds)
+  if (!agentIds.length) return null
   return {
     agentIds,
-    ...(typeof data?.leadAgentId === 'string' && data.leadAgentId
-      ? { leadAgentId: data.leadAgentId }
+    ...(typeof block.leadAgentId === 'string' && block.leadAgentId
+      ? { leadAgentId: block.leadAgentId }
       : {}),
-    ...(Array.isArray(data?.memberAgentIds) ? { memberAgentIds: strings(data?.memberAgentIds) } : {}),
-    missingSkills: strings(data?.missingSkills),
-    personaWarnings: strings(data?.personaWarnings),
+    ...(Array.isArray(block.memberAgentIds) ? { memberAgentIds: strings(block.memberAgentIds) } : {}),
+    missingSkills: strings(block.missingSkills),
+    personaWarnings: strings(block.personaWarnings),
   }
 }

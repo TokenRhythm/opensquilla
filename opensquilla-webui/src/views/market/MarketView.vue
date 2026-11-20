@@ -268,11 +268,11 @@ async function installListing(listingId: string): Promise<void> {
     )
     // SPEC-008 §5/§2: surface the activation's missing-skill marks and persona
     // warnings as their own toasts — the install itself still succeeded.
-    const missing = (result.missingSkills ?? []).filter(skill => typeof skill === 'string')
+    const missing = (result.activation?.missingSkills ?? []).filter(skill => typeof skill === 'string')
     if (missing.length) {
       pushToast(t('market.toast.missingSkills', { name, skills: missing.join(', ') }), { tone: 'warn' })
     }
-    const warnings = (result.personaWarnings ?? []).filter(warning => typeof warning === 'string')
+    const warnings = (result.activation?.personaWarnings ?? []).filter(warning => typeof warning === 'string')
     if (warnings.length) {
       pushToast(t('market.toast.personaWarnings', { name, warnings: warnings.join('; ') }), { tone: 'info' })
     }

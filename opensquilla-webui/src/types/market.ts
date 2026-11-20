@@ -36,14 +36,40 @@ export interface MarketSearchRow {
 }
 
 /**
+ * One entry of the canonical team roster wire shape (SPEC-008 §3.1): the
+ * source adapter parses the members column at mapping time (`_members_of`),
+ * so `market.info` carries ready-made objects. Keys are optional exactly as
+ * the backend may omit them; a malformed segment degrades to `{ raw }`.
+ * Legacy mirrors (`member_json`, the raw column) are NOT consumed by the GUI.
+ */
+export interface MarketTeamMemberWire {
+  /** Roster source id (pre-normalization); absent only on malformed entries. */
+  ref?: string
+  /** Marker text verbatim (`lead`, `member`, `worker`, …); absent when unmarked. */
+  role?: string
+  /** Display name: tail after the marker, else the first pipe field. */
+  name?: string
+  /** Second pipe field (profession); omitted when absent. */
+  profession?: string
+  /** First `/`-prefixed pipe field after the name/profession pair. */
+  prompt_file?: string
+  /** First `.png`/`.jpg` pipe field. */
+  avatar?: string
+  /** Malformed-segment fallback: the original segment text. */
+  raw?: string
+  [key: string]: unknown
+}
+
+/**
  * Index-build annotations carried on the raw listing payload (SPEC-008
- * §3/§5/§8). `members` is the team roster column verbatim; `missing_skills`
+ * §3.1/§5.1/§8.1). `members` is the parsed roster array; `missing_skills`
  * and `id_collision_with` are computed at index time, never fabricated.
  */
 export interface MarketListingExtra {
-  /** Team roster column: ` ;; `-separated `id[lead|member] zh|en|role|file|avatar` segments. */
-  members?: string
-  memberCount?: number
+  /** Canonical parsed team roster (SPEC-008 §3.1). */
+  members?: MarketTeamMemberWire[]
+  /** Roster size as written by the source adapter (may arrive as a string). */
+  member_count?: number | string
   /** Skills referenced by the persona but absent from the local skill registry. */
   missing_skills?: string[]
   /** Other listing ids whose normalized agent id collides with this one. */
@@ -117,9 +143,11 @@ export interface MarketOutdatedRow {
 }
 
 /**
- * SPEC-008 §9 activation block: expert/team installs answer with the agent
- * ids they registered (team: lead + members), plus the index-time skill gap
- * and persona warnings. Fields ride flat on the operation result `data`.
+ * SPEC-008 §9.1 activation block: expert/team installs answer with the agent
+ * ids they registered (team: lead + members), plus the skill gap and persona
+ * warnings. Rides NESTED at `data.activation`; `agentIds`/`missingSkills`/
+ * `personaWarnings` are always present (possibly empty), `leadAgentId`/
+ * `memberAgentIds` only for teams. Skill/plugin results carry no block at all.
  */
 export interface MarketActivation {
   agentIds: string[]
@@ -150,12 +178,8 @@ export interface MarketResultData {
   confirmationToken?: string
   resolution?: Record<string, unknown>
   audit?: Record<string, unknown>
-  // SPEC-008 §9 activation fields (expert/team install/uninstall only):
-  agentIds?: string[]
-  leadAgentId?: string
-  memberAgentIds?: string[]
-  missingSkills?: string[]
-  personaWarnings?: string[]
+  // SPEC-008 §9.1 activation block (expert/team install/uninstall only):
+  activation?: MarketActivation
 }
 
 /** Envelope every `market.*` method resolves to through the RPC client. */
