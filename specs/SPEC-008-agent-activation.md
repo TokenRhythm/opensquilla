@@ -186,6 +186,15 @@
 - **更新路径（captain 硬事实 3）**：安装后人格更新必须走 `agents.files.set` RPC（`src/opensquilla/gateway/rpc_agents.py:227-268`，scope=operator.admin，params agentId/name/content）——其 finally 无条件调 `turn_runner.invalidate_profile_snapshot(agent_id)`（`rpc_agents.py:258-264`；`runtime.py:5371-5382`），既有会话解冻、下轮活读；MEMORY.md/memory.md 另调 invalidate_memory_snapshot（`rpc_agents.py:265-268`）。裸写盘只对新会话生效。v3 安装是一次性写入，本节为更新语义契约。
 - **卸载即生效**：`delete_agent` 后全链路立即拒绝（§7；spike ④）。
 
+### 6.1 已知边界（known-issues，v3 接受的上游限制）
+
+- **F3 — 团队 lead 自动 post-yield 父合成 wake 失败（low；上游已知边界，v3 不修）**：
+  - **现象**：团队 lead 在 `sessions_yield` 后由**自动** post-yield 父合成 wake 路径驱动时，任务组以 `task_group.failed` 终止，错误 `ModeResolutionError("host_capability_required")`（t6/t12 真机复验复现）。
+  - **机制**：模式解析要求 `RunMode.FULL` 必带 host_execute 能力——`desired_mode is RunMode.FULL` 且 `not host_execute` 即 `raise ModeResolutionError("host_capability_required")`（`src/opensquilla/gateway/boot.py:5147,5157-5159`；`ModeResolutionError` 来自 `src/opensquilla/sandbox/mode_resolver.py`，`boot.py:5144` import）。host_execute 取自 envelope.metadata 的 principal_host_execute（`boot.py:1225-1238` `_task_runtime_envelope_host_execute`）；win32 sandbox `not_setup` ⇒ 自动合成 wake 的 envelope 不携带 host.execute 能力 ⇒ FULL 模式解析失败。非 FULL 路径另查 `current_sandbox_capability_report`，不可用则 `ModeResolutionError("sandbox_unavailable")`（`boot.py:5161-5163`；`src/opensquilla/sandbox/setup_runtime.py`，`boot.py:5145` import）。
+  - **交互路径正常**：lead **交互式**合成（用户消息驱动）团队工作流可用——t12 smoke3c PASS（lead 新合成 319 字；lead→PM 真模型 PRD→completion→交互汇总）。即市场团队契约（§3/§4）的 spawn→yield→交互汇总主路径不受影响；受限的仅是无人值守的自动 post-yield 合成 wake。
+  - **处置**：v3 **接受为上游已知边界**——engine/sandbox 属红线禁改（团队硬约束：只用公共 API），不在 v3 修。**未来上游 PR 候选**：engine `mode_resolver`/sandbox host_execute 接线——为自动合成 wake 路径补 host.execute 能力，或在该路径降级模式（FULL→SAFE）以避免 `host_capability_required`。
+  - **证据口径**：t6/t12 真机复验报告（v3 evidence 取证工件，fork-local，**不入上游 PR**；以相对/泛化描述引用，不写本地绝对路径）。
+
 ## 7. 卸载对称
 
 - **入口**：`uninstall(listing.id)` → 查 `market/activations.json` → 逐 agent `registry.delete_agent(agent_id)`（`registry.py:80-84`；缺者 `KeyError(f'Agent "{agent_id}" not found')`，`registry.py:149-153`）。**顺序：成员先、lead 后**（与安装逆序）。
