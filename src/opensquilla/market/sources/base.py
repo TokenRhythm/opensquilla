@@ -1265,17 +1265,21 @@ _UPDATED_AT_FORMATS = (
 )
 
 
-def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str] | None:
-    """``(kind, casefold(strip(zh)), casefold(strip(en)))`` — SPEC-007 §7
-    composite cluster key (t8 revision).
+def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str, str, str] | None:
+    """``(kind, casefold(strip(zh)), casefold(strip(en)),
+    casefold(strip(profession_zh)), casefold(strip(profession_en)))`` —
+    SPEC-007 §7 composite cluster key (t8 revision + user m03754 profession
+    extension, t11).
 
-    The triple must match field-by-field: the same ``en`` with a different
-    ``zh`` (or vice versa) never merges.  Empty/missing fields participate as
-    the empty string ``""`` (no fallback, no single-field skip); ``zh`` and
-    ``en`` both empty ⇒ ``None`` (the row never joins a clause-4 cluster).
-    Only the raw row ``displayName_zh``/``displayName_en`` values are read —
-    the t2 en→zh and i18n-table fallbacks are removed, and the listing
-    ``name`` field is deliberately NOT a fallback (it defaults to the id).
+    The 5-tuple must match field-by-field: the same display name with a
+    different profession (or vice versa) never merges.  Empty/missing fields
+    participate as the empty string ``""`` (no fallback, no single-field
+    skip); display ``zh`` and ``en`` both empty ⇒ ``None`` (the row never
+    joins a clause-4 cluster).  Profession fields are symmetric — no en→zh
+    fallback; two rows whose profession is empty on both sides match on
+    ``("", "")``.  Only the raw row ``displayName_*``/``profession_*`` values
+    are read — the t2 en→zh and i18n-table fallbacks stay removed, and the
+    listing ``name`` field is deliberately NOT a fallback (it defaults to id).
     """
 
     record = payload.get("_record")
@@ -1284,7 +1288,9 @@ def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str]
     en = _row_get(raw, "displayName_en").strip().casefold()
     if not zh and not en:
         return None
-    return (str(payload.get("kind", "")), zh, en)
+    prof_zh = _row_get(raw, "profession_zh").strip().casefold()
+    prof_en = _row_get(raw, "profession_en").strip().casefold()
+    return (str(payload.get("kind", "")), zh, en, prof_zh, prof_en)
 
 
 def _prompt_richness_of(payload: Mapping[str, Any], root: Path | None) -> tuple[int, int]:
@@ -1362,9 +1368,10 @@ def merge_displayname_pairs(
     ``merge_alias_pairs``): rows those rules already dropped never reach
     this pass, so nothing is counted twice.  Within one ``kind``, rows whose
     composite key ``(kind, casefold(strip(displayName_zh)),
-    casefold(strip(displayName_en)))`` matches field-by-field (empty fields
-    participate as ""; both empty ⇒ no cluster) fold into the richest
-    survivor under a four-level deterministic tie-break:
+    casefold(strip(displayName_en)), casefold(strip(profession_zh)),
+    casefold(strip(profession_en)))`` matches field-by-field (empty fields
+    participate as ""; display zh+en both empty ⇒ no cluster) fold into the
+    richest survivor under a four-level deterministic tie-break:
 
     1. prompt body length (frontmatter stripped) — longer wins;
     2. frontmatter known-key count — more wins;

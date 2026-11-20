@@ -13,8 +13,9 @@ Usage::
 
 Prints the SPEC-002 §2.6 count line (brand/broken/dupe/curated), the dupe audit
 tally, every survivor carrying ``extra.alias``, the curated exclusion tally, and
-a residual display-name cluster scan over the kept listings using the §7
-composite key (kind, casefold(strip(zh)), casefold(strip(en))).  ``--check``
+a residual cluster scan over the kept listings using the §7 5-tuple composite
+key (kind, displayName_zh/en, profession_zh/en; casefold+strip), re-derived from
+the raw rows so profession-distinct cards are correctly NOT flagged.  ``--check``
 asserts a survivor keeps the merged id in ``extra.alias`` and the merged id never
 ships; ``--exclude-file`` loads a JSON array of listing ids for L-CURATED;
 ``--strict`` exits 1 on any failed check.
@@ -22,6 +23,7 @@ ships; ``--exclude-file`` loads a JSON array of listing ids for L-CURATED;
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 import tempfile
@@ -30,15 +32,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from opensquilla.market.sources import LocalSource, build_catalog, count_line  # noqa: E402
+from opensquilla.market.sources.base import (  # noqa: E402
+    _displayname_cluster_key,
+    coerce_record,
+    map_row_to_listing,
+)
 
 
-def display_key(listing: dict) -> tuple[str, str, str] | None:
-    i18n = listing.get("i18n") or {}
-    zh = str((i18n.get("zh") or {}).get("name", "")).strip().casefold()
-    en = str((i18n.get("en") or {}).get("name", "")).strip().casefold()
-    if not zh and not en:
-        return None
-    return (str(listing.get("kind", "")), zh, en)
+def raw_key_by_id(root: Path) -> dict[str, tuple[str, str, str, str, str] | None]:
+    """Re-map every raw corpus row to its §7 5-tuple cluster key, by listing id.
+
+    Uses the real pipeline key function (displayName_zh/en + profession_zh/en,
+    casefold+strip) so the residual scan matches the merge rule exactly — a
+    shared display name with distinct professions is NOT a residual cluster.
+    """
+
+    keys: dict[str, tuple[str, str, str, str, str] | None] = {}
+    for csv_path in sorted(root.glob("*.csv")):
+        with csv_path.open(encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh):
+                try:
+                    payload = map_row_to_listing(coerce_record(row))
+                except Exception:
+                    continue
+                keys[str(payload.get("id", ""))] = _displayname_cluster_key(payload)
+    return keys
 
 
 def main(argv: list[str]) -> int:
@@ -89,13 +107,14 @@ def main(argv: list[str]) -> int:
     alias_bearers = {item["id"]: item["extra"]["alias"] for item in listings if (item.get("extra") or {}).get("alias")}
     print(f"alias_bearers={alias_bearers}")
 
-    clusters: dict[tuple[str, str, str], list[str]] = {}
+    key_by_id = raw_key_by_id(root)
+    clusters: dict[tuple[str, str, str, str, str], list[str]] = {}
     for item in listings:
-        key = display_key(item)
+        key = key_by_id.get(item["id"])
         if key is not None:
             clusters.setdefault(key, []).append(item["id"])
     residual = {key: ids for key, ids in clusters.items() if len(ids) > 1}
-    print(f"residual_displayname_clusters={residual}")
+    print(f"residual_composite_clusters={residual}")
 
     failed = 0
     for survivor, merged in checks:

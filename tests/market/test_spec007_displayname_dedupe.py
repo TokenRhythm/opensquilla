@@ -1,8 +1,10 @@
 """SPEC-007 §7 (L-DUPE clause 4): display-name cluster merge — composite key.
 
-t8 revision: the cluster key is the triple ``(kind, casefold(strip(zh)),
-casefold(strip(en)))`` matched field-by-field.  Empty fields participate as
-""; both empty ⇒ no cluster; the t2 en→zh / i18n fallbacks are gone.  The
+t8 revision + user adjudication m03754: the cluster key is the 5-tuple
+``(kind, casefold(strip(zh)), casefold(strip(en)), casefold(strip(profession_zh)),
+casefold(strip(profession_en)))`` matched field-by-field.  Empty fields
+participate as ""; both display names empty ⇒ no cluster; the t2 en→zh / i18n
+fallbacks are gone and profession has no fallback either (symmetric tuple).  The
 shared fixture corpus carries no residual composite cluster (its
 AishiFu/AishiLegacy pair has *different* display names and merges under the
 clause-3 alias_of rule), so every test here builds its own neutral
@@ -188,8 +190,9 @@ def test_displayname_casefold_and_strip(tmp_path: Path) -> None:
 
 
 def test_same_en_different_zh_not_merged(tmp_path: Path) -> None:
-    # Spec acceptance ② (FBSir pattern): shared en, distinct zh ⇒ composite
-    # keys differ field-by-field ⇒ every card survives, dupe does not grow.
+    # Spec acceptance ② (shared-en, distinct-zh pattern): shared en, distinct
+    # zh ⇒ composite keys differ field-by-field ⇒ every card survives, dupe
+    # does not grow.
     rows = [
         _row("board-secretary", displayName_en="Demo Guru", displayName_zh="董秘"),
         _row("long-manuscript", displayName_en="Demo Guru", displayName_zh="长文"),
@@ -214,6 +217,106 @@ def test_same_zh_different_en_not_merged(tmp_path: Path) -> None:
     summary, listings, _ = _build(root, tmp_path / "out")
     assert summary["excluded"]["dupe"] == 0
     assert set(listings) == {"expert.guru-a", "expert.guru-b"}
+
+
+def test_same_name_different_profession_not_merged(tmp_path: Path) -> None:
+    # User adjudication m03754 (shared-brand, distinct-profession pattern):
+    # identical display zh+en but distinct profession_zh ⇒ the 5-tuple keys
+    # differ field-by-field ⇒ all 7 cards survive, dupe does not grow.
+    rows = [
+        _row(
+            f"demo-brand-{i}",
+            displayName_zh="演示品牌",
+            displayName_en="Demo Brand",
+            profession_zh=f"演示职业{i}",
+        )
+        for i in range(1, 8)
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, dedupe = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {f"expert.demo-brand-{i}" for i in range(1, 8)}
+    assert [e for e in dedupe["entries"] if e.get("reason") == "display-name cluster"] == []
+
+
+def test_same_name_same_profession_merged(tmp_path: Path) -> None:
+    # Same display zh+en AND same (non-default) profession ⇒ 5-tuple equal ⇒
+    # merge; the richer body survives, the merged id lands in extra.alias.
+    rows = [
+        _row(
+            "prof-rich", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="课程制作专家", profession_en="Course Maker",
+        ),
+        _row(
+            "prof-lite", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="课程制作专家", profession_en="Course Maker",
+        ),
+    ]
+    bodies = {"prof-rich": "P" * 220, "prof-lite": "P" * 80}
+    root = _corpus(tmp_path, rows, bodies)
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 1
+    assert set(listings) == {"expert.prof-rich"}
+    assert listings["expert.prof-rich"]["extra"]["alias"] == ["expert.prof-lite"]
+
+
+def test_profession_en_difference_not_merged(tmp_path: Path) -> None:
+    # Symmetric tuple: profession_en is its own field — same zh+en+profession_zh
+    # but distinct profession_en ⇒ keys differ ⇒ no merge (no en→zh fallback).
+    rows = [
+        _row(
+            "prof-en-a", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="课程制作专家", profession_en="Course Maker",
+        ),
+        _row(
+            "prof-en-b", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="课程制作专家", profession_en="Lesson Builder",
+        ),
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {"expert.prof-en-a", "expert.prof-en-b"}
+
+
+def test_profession_empty_both_merge(tmp_path: Path) -> None:
+    # Empty profession participates as ("", "") on both rows ⇒ equal ⇒ merge
+    # when display names match (profession absence does not block clustering).
+    rows = [
+        _row(
+            "prof-empty-a", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="", profession_en="",
+        ),
+        _row(
+            "prof-empty-b", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="   ", profession_en="   ",
+        ),
+    ]
+    bodies = {"prof-empty-a": "Q" * 160, "prof-empty-b": "Q" * 60}
+    root = _corpus(tmp_path, rows, bodies)
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 1
+    assert set(listings) == {"expert.prof-empty-a"}
+    assert listings["expert.prof-empty-a"]["extra"]["alias"] == ["expert.prof-empty-b"]
+
+
+def test_profession_empty_vs_set_not_merged(tmp_path: Path) -> None:
+    # ("", "") != (prof, prof): a profession-less twin never merges with a
+    # profession-bearing row even when the display names are identical.
+    rows = [
+        _row(
+            "prof-set", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="课程制作专家", profession_en="Course Maker",
+        ),
+        _row(
+            "prof-none", displayName_zh="演示导师", displayName_en="Demo Guru",
+            profession_zh="", profession_en="",
+        ),
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {"expert.prof-set", "expert.prof-none"}
 
 
 def test_zh_empty_vs_set_not_merged(tmp_path: Path) -> None:
@@ -257,7 +360,7 @@ def test_both_names_empty_never_clusters(tmp_path: Path) -> None:
 
 
 def test_cross_kind_same_displayname_not_merged(tmp_path: Path) -> None:
-    # Spec acceptance ⑤: kind is part of the triple — expert/team stay apart.
+    # Spec acceptance ⑤: kind is part of the 5-tuple key — expert/team stay apart.
     rows = [
         _row("guru-expert", displayName_zh="演示导师", displayName_en="Demo Guru"),
         _row("guru-team", displayName_zh="演示导师", displayName_en="Demo Guru", expertType="team"),
@@ -398,7 +501,7 @@ def test_merge_displayname_pairs_unit_composite_and_id_tiebreak() -> None:
     # to (0,0) and equal updatedAt ties level 3 ⇒ level-4 id ordinal decides.
     zeta = _unit_payload("zeta", en="Demo Guru", updated="2026-01-01")
     alpha = _unit_payload("alpha", en="demo guru", updated="2026-01-01")
-    assert _displayname_cluster_key(zeta) == ("expert", "", "demo guru")
+    assert _displayname_cluster_key(zeta) == ("expert", "", "demo guru", "", "")
     kept, dropped = merge_displayname_pairs([zeta, alpha])
     assert dropped == 1
     assert kept == [alpha]
