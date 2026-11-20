@@ -5506,7 +5506,14 @@
       "outdatedTip": "インストール済み {from}／インデックス {to}",
       "notInstallable": "インストール不可",
       "uninstallTip": "インストール済みの場合は削除します",
-      "kind": "種別"
+      "kind": "種別",
+      "installed": "インストール済み",
+      "installedTip": "このゲートウェイで有効化済み——再起動なしで利用できます",
+      "missingSkills": "不足スキル: {count}",
+      "missingSkillsTip": "この項目が参照するスキルの一部が未インストールです",
+      "chat": "チャットを開始",
+      "busyChat": "開いています…",
+      "chatTip": "このエージェントで新しい会話を開きます"
     },
     "drawer": {
       "title": "リスティング詳細",
@@ -5520,7 +5527,12 @@
       "identifier": "識別子",
       "revision": "リビジョン",
       "digest": "ダイジェスト",
-      "homepage": "ホームページ"
+      "homepage": "ホームページ",
+      "teamTitle": "チームメンバー（{count}）",
+      "lead": "リード",
+      "missingSkillsTitle": "不足スキル",
+      "missingSkillsNote": "ペルソナはこれらのスキルを参照していますが、未インストールです。インストールまで関連機能は利用できません。",
+      "idCollision": "エージェント ID が {ids} と重複しています。インストールが拒否される場合があります。"
     },
     "risk": {
       "T1:visibility": "ソースで可視性が制限されています（T1）",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "ゲートウェイがリスクの明示的な確認を要求しました",
       "uninstallTitle": "このリスティングをアンインストールしますか？",
       "uninstallBody": "「{name}」をこのコンピュータから削除し、レジストリからマウント解除します。",
-      "uninstallAccept": "アンインストール"
+      "uninstallAccept": "アンインストール",
+      "uninstallAgentNote": "有効化されたエージェントも削除され、新しい会話ではそのペルソナを利用できなくなります。"
     },
     "toast": {
       "installOk": "「{name}」をインストールしました",
@@ -5543,7 +5556,9 @@
       "installFailed": "「{name}」のインストールに失敗しました",
       "installCancelled": "インストールをキャンセルしました（リスク未同意）",
       "uninstallOk": "「{name}」をアンインストールしました",
-      "uninstallFailed": "「{name}」のアンインストールに失敗しました"
+      "uninstallFailed": "「{name}」のアンインストールに失敗しました",
+      "missingSkills": "{name} をインストールしましたが、不足スキル: {skills}",
+      "personaWarnings": "{name}: ペルソナ警告 — {warnings}"
     },
     "sources": {
       "title": "ソースとインデックス",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "更新",
       "failedSources": "失敗したソース"
+    },
+    "chat": {
+      "error": {
+        "not-found": "エージェントが見つかりません。アンインストールされた可能性があります。",
+        "unsupported": "このゲートウェイはセッション作成に対応していません。",
+        "forbidden": "この会話を開始する権限がありません。",
+        "conflict": "セッションキーが既存のセッションと競合しています。",
+        "unavailable": "エージェントのワークスペースが利用できません。再インストールをお試しください。",
+        "invalid": "この項目には対話できるエージェントがありません。"
+      }
     }
   }
 }

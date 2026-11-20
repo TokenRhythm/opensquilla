@@ -5506,7 +5506,14 @@
       "outdatedTip": "已安装 {from}；索引现为 {to}",
       "notInstallable": "不可安装",
       "uninstallTip": "若该条目已安装则将其移除",
-      "kind": "类型"
+      "kind": "类型",
+      "installed": "已安装",
+      "installedTip": "已在本网关激活，无需重启即可使用",
+      "missingSkills": "缺失技能 {count}",
+      "missingSkillsTip": "该条目引用的部分技能尚未安装",
+      "chat": "开始对话",
+      "busyChat": "正在打开…",
+      "chatTip": "以该智能体开启新会话"
     },
     "drawer": {
       "title": "条目详情",
@@ -5520,7 +5527,12 @@
       "identifier": "标识",
       "revision": "修订",
       "digest": "摘要",
-      "homepage": "主页"
+      "homepage": "主页",
+      "teamTitle": "团队成员（{count}）",
+      "lead": "队长",
+      "missingSkillsTitle": "缺失技能",
+      "missingSkillsNote": "人格引用了这些技能但尚未安装，补齐前相关能力不可用。",
+      "idCollision": "智能体 ID 与 {ids} 冲突，安装可能被拒绝。"
     },
     "risk": {
       "T1:visibility": "来源限制了可见性（T1）",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "网关要求显式确认风险",
       "uninstallTitle": "卸载该条目？",
       "uninstallBody": "将把「{name}」从本机移除，并从运行中的注册表卸载。",
-      "uninstallAccept": "卸载"
+      "uninstallAccept": "卸载",
+      "uninstallAgentNote": "这将同时移除已激活的智能体，新会话将无法再使用该人格。"
     },
     "toast": {
       "installOk": "已安装「{name}」",
@@ -5543,7 +5556,9 @@
       "installFailed": "「{name}」安装失败",
       "installCancelled": "已取消安装——未确认风险",
       "uninstallOk": "已卸载「{name}」",
-      "uninstallFailed": "「{name}」卸载失败"
+      "uninstallFailed": "「{name}」卸载失败",
+      "missingSkills": "{name} 已安装，但缺失技能：{skills}",
+      "personaWarnings": "{name}：人格警告——{warnings}"
     },
     "sources": {
       "title": "来源与索引",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "刷新",
       "failedSources": "失败来源"
+    },
+    "chat": {
+      "error": {
+        "not-found": "未找到该智能体，可能已被卸载。",
+        "unsupported": "当前网关不支持创建会话。",
+        "forbidden": "没有权限开启该会话。",
+        "conflict": "会话键与已有会话冲突。",
+        "unavailable": "智能体工作目录不可用，请尝试重新安装该条目。",
+        "invalid": "该条目没有可对话的智能体。"
+      }
     }
   }
 }

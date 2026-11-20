@@ -5506,7 +5506,14 @@
       "outdatedTip": "Installed {from}; index now at {to}",
       "notInstallable": "Not installable",
       "uninstallTip": "Remove this listing if it is installed",
-      "kind": "Kind"
+      "kind": "Kind",
+      "installed": "Installed",
+      "installedTip": "Activated in this gateway — live without a restart",
+      "missingSkills": "Missing skills: {count}",
+      "missingSkillsTip": "Some skills referenced by this listing are not installed",
+      "chat": "Start chat",
+      "busyChat": "Opening…",
+      "chatTip": "Open a new conversation with this agent"
     },
     "drawer": {
       "title": "Listing details",
@@ -5520,7 +5527,12 @@
       "identifier": "Identifier",
       "revision": "Revision",
       "digest": "Digest",
-      "homepage": "Homepage"
+      "homepage": "Homepage",
+      "teamTitle": "Team members ({count})",
+      "lead": "Lead",
+      "missingSkillsTitle": "Missing skills",
+      "missingSkillsNote": "The persona references these skills, but they are not installed. Related capabilities stay unavailable until they are.",
+      "idCollision": "Agent id overlaps with: {ids}. The install may be refused."
     },
     "risk": {
       "T1:visibility": "Visibility restricted at the source (T1)",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "The gateway requested explicit risk confirmation",
       "uninstallTitle": "Uninstall this listing?",
       "uninstallBody": "“{name}” will be removed from this machine and unmounted from the running registry.",
-      "uninstallAccept": "Uninstall"
+      "uninstallAccept": "Uninstall",
+      "uninstallAgentNote": "This also removes the activated agent(s); new conversations can no longer use the persona."
     },
     "toast": {
       "installOk": "Installed “{name}”",
@@ -5543,7 +5556,9 @@
       "installFailed": "Install failed for “{name}”",
       "installCancelled": "Install cancelled — risk not acknowledged",
       "uninstallOk": "Uninstalled “{name}”",
-      "uninstallFailed": "Uninstall failed for “{name}”"
+      "uninstallFailed": "Uninstall failed for “{name}”",
+      "missingSkills": "{name} installed, but missing skills: {skills}",
+      "personaWarnings": "{name}: persona warnings — {warnings}"
     },
     "sources": {
       "title": "Sources & index",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "Refresh",
       "failedSources": "Failed sources"
+    },
+    "chat": {
+      "error": {
+        "not-found": "Agent not found — it may have been uninstalled.",
+        "unsupported": "This gateway does not support creating sessions.",
+        "forbidden": "You do not have permission to start this conversation.",
+        "conflict": "The session key conflicts with an existing session.",
+        "unavailable": "The agent workspace is unavailable; try reinstalling the listing.",
+        "invalid": "This listing has no chat target agent."
+      }
     }
   }
 }

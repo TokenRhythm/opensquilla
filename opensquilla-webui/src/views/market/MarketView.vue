@@ -83,7 +83,7 @@
         </div>
         <template v-else>
           <p v-if="market.rows.value.length" class="mk-count" data-testid="market-count">
-            {{ t('market.view.resultCount', { count: market.rows.value.length }) }}
+            {{ t('market.view.resultCount', { count: market.searchTotal.value || market.rows.value.length }) }}
             <span v-if="market.searchPartial.value" class="mk-count__partial">{{ t('market.view.partial') }}</span>
           </p>
           <div v-if="market.rows.value.length" class="mk-grid">
@@ -94,9 +94,14 @@
               :outdated="market.outdatedByListing.value[row.id] ?? null"
               :busy="market.busyByListing.value[row.id] ?? null"
               :can-install="canManage"
+              :installed="market.isListingInstalled(row)"
+              :can-chat="canManage && market.conversationAgentId(row) !== ''"
+              :chat-busy="market.chatBusyByListing.value[row.id] ?? false"
+              :missing-skill-count="market.missingSkillsFor(row).length"
               @open="openDetails"
               @install="installListing"
               @uninstall="uninstallListing"
+              @chat="chatListing"
             />
           </div>
           <div v-else-if="market.searched.value" class="mk-empty">
@@ -118,10 +123,14 @@
         :error="market.infoError.value"
         :busy="market.busyByListing.value[selectedId] ?? null"
         :can-install="canManage"
+        :installed="selectedRow ? market.isListingInstalled(selectedRow) : false"
+        :can-chat="canManage && (selectedRow ? market.conversationAgentId(selectedRow) !== '' : false)"
+        :chat-busy="market.chatBusyByListing.value[selectedId] ?? false"
         @close="selectedId = ''"
         @retry="openDetails"
         @install="installListing"
         @uninstall="uninstallListing"
+        @chat="chatListing"
       />
 
       <MarketSourcesPanel
@@ -139,29 +148,44 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MarketCard from '@/components/market/MarketCard.vue'
 import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
-import { localizedListingField, useMarket } from '@/composables/market/useMarket'
+import { localizedListingField, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
-import { useRpcStore } from '@/stores/rpc'
 
 // Market panel (t4): browse / search / detail / install / risk-confirm over
 // the existing gateway `market.*` RPC surface — no new HTTP endpoints.
+// SPEC-008 (t5): expert/team activation adds the installed badge, member
+// preview, missing-skill marks and a "start chat" entry riding sessions.create.
 
 const { t, te, locale } = useI18n()
-const rpc = useRpcStore()
 const market = useMarket()
 const { confirm } = useConfirm()
 const { pushToast } = useToasts()
+const router = useRouter()
 
 const query = ref('')
 const kind = ref('')
 const selectedId = ref('')
+
+/**
+ * Minimal {id, kind} reference for the open drawer: the search row when
+ * present, else the info payload (the drawer can outlive a search change).
+ */
+const selectedRow = computed<MarketRowRef | null>(() => {
+  const id = selectedId.value
+  if (!id) return null
+  const row = market.rows.value.find(candidate => candidate.id === id)
+  if (row) return row
+  const listing = market.infoListing.value
+  return listing?.id === id ? { id, kind: listing.kind } : null
+})
 
 // t12-②: number of installed listings whose pinned artifact moved upstream.
 // market.outdated only inspects lockfile entries, so a non-zero count means
@@ -171,7 +195,7 @@ const outdatedCount = computed(() => Object.keys(market.outdatedByListing.value)
 // U3 (captain ruling): guests never see install/uninstall affordances; the
 // server-side UNAUTHORIZED refusal stays as the fallback message path.
 const canManage = computed(
-  () => market.installSupported.value && rpc.isLocalOwner,
+  () => market.installSupported.value && market.isLocalOwner.value,
 )
 
 async function runSearch(): Promise<void> {
@@ -184,7 +208,7 @@ async function refreshSidebar(): Promise<void> {
 
 onMounted(async () => {
   if (!market.searchSupported.value) return
-  await Promise.all([runSearch(), refreshSidebar()])
+  await Promise.all([runSearch(), refreshSidebar(), market.refreshAgents()])
 })
 
 function openDetails(listingId: string): void {
@@ -242,19 +266,42 @@ async function installListing(listingId: string): Promise<void> {
         : t('market.toast.installOk', { name }),
       { tone: 'ok' },
     )
+    // SPEC-008 §5/§2: surface the activation's missing-skill marks and persona
+    // warnings as their own toasts — the install itself still succeeded.
+    const missing = (result.missingSkills ?? []).filter(skill => typeof skill === 'string')
+    if (missing.length) {
+      pushToast(t('market.toast.missingSkills', { name, skills: missing.join(', ') }), { tone: 'warn' })
+    }
+    const warnings = (result.personaWarnings ?? []).filter(warning => typeof warning === 'string')
+    if (warnings.length) {
+      pushToast(t('market.toast.personaWarnings', { name, warnings: warnings.join('; ') }), { tone: 'info' })
+    }
     await refreshSidebar()
   } else {
     pushToast(result.message || t('market.toast.installFailed', { name }), { tone: 'danger' })
   }
 }
 
+/** Kind of a listing from the search rows, falling back to the open info payload. */
+function listingKind(listingId: string): MarketRowRef['kind'] | null {
+  const row = market.rows.value.find(candidate => candidate.id === listingId)
+  if (row) return row.kind
+  const listing = market.infoListing.value
+  return listing?.id === listingId ? listing.kind : null
+}
+
 async function uninstallListing(listingId: string): Promise<void> {
   const name = displayName(listingId, listingId)
   // Uninstall is destructive: always double-confirm (hub removal + registry
-  // unmount happen server-side).
+  // unmount happen server-side). For expert/team listings SPEC-008 §7 makes
+  // the agent deletion explicit — this is delete_agent, not a disable toggle.
+  const kind = listingKind(listingId)
+  const agentNote = kind === 'expert' || kind === 'team'
+    ? `\n${t('market.confirm.uninstallAgentNote')}`
+    : ''
   const accepted = await confirm({
     title: t('market.confirm.uninstallTitle'),
-    body: t('market.confirm.uninstallBody', { name }),
+    body: `${t('market.confirm.uninstallBody', { name })}${agentNote}`,
     primaryLabel: t('market.confirm.uninstallAccept'),
   })
   if (!accepted) return
@@ -267,6 +314,26 @@ async function uninstallListing(listingId: string): Promise<void> {
   } else {
     pushToast(result.message || t('market.toast.uninstallFailed', { name }), { tone: 'danger' })
   }
+}
+
+/**
+ * SPEC-008 §9 "start chat": create a fresh webchat session bound to the
+ * listing's agent (the expert itself, or the team lead) and route to it.
+ * Failures map the lifecycle's semantic code to a localized toast — e.g.
+ * agent.not_found after an uninstall, or INTERNAL_ERROR "unavailable" when
+ * the persona directory is missing.
+ */
+async function chatListing(listingId: string): Promise<void> {
+  const kind = listingKind(listingId)
+  if (!kind) return
+  const row = market.rows.value.find(candidate => candidate.id === listingId)
+  const name = displayName(listingId, row?.name ?? listingId)
+  const result = await market.startConversation({ id: listingId, kind }, name)
+  if (result.ok) {
+    await router.push({ path: '/chat', query: { session: result.key } })
+    return
+  }
+  pushToast(t(`market.chat.error.${result.code}`), { tone: 'danger' })
 }
 </script>
 

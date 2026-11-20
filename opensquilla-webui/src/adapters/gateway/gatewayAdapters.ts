@@ -55,7 +55,9 @@ import { createV4SessionMaintenance } from './sessionMaintenanceV4'
 import type { Observability } from '@/modules/observability'
 import { createV4Observability } from './observabilityV4'
 import type { SkillCatalog } from '@/modules/skillCatalog'
+import type { MarketCatalog } from '@/modules/marketCatalog'
 import { createV4SkillCatalog } from './skillCatalogV4'
+import { createV4MarketCatalog } from './marketCatalogV4'
 import type { AgentCatalog } from '@/modules/agentCatalog'
 import { createV4AgentCatalog } from './agentCatalogV4'
 import type { CronScheduler } from '@/modules/cronScheduler'
@@ -119,6 +121,7 @@ export interface GatewayAdapters {
   readonly sessionMaintenance: SessionMaintenance
   readonly observability: Observability
   readonly skillCatalog: SkillCatalog
+  readonly marketCatalog: MarketCatalog
   readonly agentCatalog: AgentCatalog
   readonly cronScheduler: CronScheduler
   readonly channelAdministration: ChannelAdministration
@@ -130,6 +133,7 @@ export interface GatewayAdapters {
 
 export interface GatewayAdapterOptions {
   http?: HttpTransport
+  isLocalOwner?: () => boolean
 }
 
 /** Wire Gateway-backed domain Adapters without leaking generic transports. */
@@ -204,6 +208,9 @@ export function createGatewayAdapters(
       transports.rpc, http, () => gatewayAccess.supportBundleUnavailableReason,
     ),
     skillCatalog: createV4SkillCatalog(transports.rpc),
+    marketCatalog: createV4MarketCatalog(transports.rpc, {
+      isLocalOwner: options.isLocalOwner,
+    }),
     agentCatalog: createV4AgentCatalog(transports.rpc),
     cronScheduler: createV4CronScheduler(transports.rpc, transports.events),
     channelAdministration: createV4ChannelAdministration(transports.rpc, transports.events),

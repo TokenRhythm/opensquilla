@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { createApp, nextTick } from 'vue'
+import { AGENT_CATALOG_KEY } from '@/modules/agentCatalog'
+import { MARKET_CATALOG_KEY } from '@/modules/marketCatalog'
+import { SESSION_LIFECYCLE_KEY, SessionLifecycleError, type SessionLifecycle } from '@/modules/sessionLifecycle'
 import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,21 +32,25 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(async (_options: unknown) => true),
   pushToast: vi.fn(),
   owner: { value: true },
+  routerPush: vi.fn(async (_location: unknown) => undefined),
+  agents: { value: [] as Array<{ id: string }> },
+  agentListCalls: { value: 0 },
+  sessionCreate: vi.fn(async (_request: unknown) => ({
+    key: 'agent:demo-code-reviewer:webchat:cafe1234',
+    sessionId: 'sess-demo',
+  })),
 }))
 
-vi.mock('@/stores/rpc', () => ({
-  useRpcStore: () => ({
-    supportsMethod: (name: string) => mocks.methods.includes(name),
-    // The real pinia store exposes isLocalOwner as an unwrapped boolean.
-    get isLocalOwner() {
-      return mocks.owner.value
-    },
-    call: async (method: string, params?: unknown) => {
-      mocks.calls.push({ method, params })
-      return mocks.handler(method, params)
-    },
-  }),
-}))
+// v0.5.8 RPC architecture: the view (and its composable) only see the Market
+// Adapter; the composition root provides it, so the test provides a fake.
+const marketCatalog = {
+  supports: (name: string) => mocks.methods.includes(name),
+  isLocalOwner: () => mocks.owner.value,
+  request: async <T,>(method: string, params?: Record<string, unknown>): Promise<T> => {
+    mocks.calls.push({ method, params })
+    return mocks.handler(method, params) as T
+  },
+}
 
 vi.mock('@/composables/useConfirm', () => ({
   useConfirm: () => ({ confirm: mocks.confirm }),
@@ -52,6 +59,23 @@ vi.mock('@/composables/useConfirm', () => ({
 vi.mock('@/composables/useToasts', () => ({
   useToasts: () => ({ pushToast: mocks.pushToast }),
 }))
+
+// SPEC-008 §9 chat entry navigates via useRouter; the view is mounted without a
+// real router, so the composition seam is mocked (same pattern as ChannelsView).
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mocks.routerPush }),
+}))
+
+const agentCatalog = {
+  list: async () => {
+    mocks.agentListCalls.value += 1
+    return mocks.agents.value
+  },
+}
+
+const sessionLifecycle = {
+  create: (request: unknown) => mocks.sessionCreate(request),
+} as unknown as SessionLifecycle
 
 const alpha: MarketSearchRow = {
   id: 'demo.alpha',
@@ -126,6 +150,9 @@ function mountView(): HTMLDivElement {
   document.body.appendChild(host)
   app = createApp(MarketView)
   app.use(i18n)
+  app.provide(MARKET_CATALOG_KEY, marketCatalog)
+  app.provide(AGENT_CATALOG_KEY, agentCatalog)
+  app.provide(SESSION_LIFECYCLE_KEY, sessionLifecycle)
   app.mount(host)
   return host
 }
@@ -162,6 +189,15 @@ beforeEach(() => {
   mocks.confirm.mockReset()
   mocks.confirm.mockImplementation(async () => true)
   mocks.pushToast.mockReset()
+  mocks.routerPush.mockReset()
+  mocks.routerPush.mockImplementation(async () => undefined)
+  mocks.agents.value = []
+  mocks.agentListCalls.value = 0
+  mocks.sessionCreate.mockReset()
+  mocks.sessionCreate.mockImplementation(async () => ({
+    key: 'agent:demo-code-reviewer:webchat:cafe1234',
+    sessionId: 'sess-demo',
+  }))
 })
 
 afterEach(() => {
@@ -508,5 +544,256 @@ describe('MarketView', () => {
     expect(root.querySelector('.mk-notice')?.textContent)
       .toContain('market.*')
     expect(mocks.calls).toHaveLength(0)
+  })
+})
+
+// SPEC-008 §9 surfaces: expert/team activation badges, team member preview,
+// missing-skills marking and the sessions.create chat entry. Neutral fixtures
+// only (demo.*), matching the spec's fork-local examples.
+const expertRow: MarketSearchRow = {
+  id: 'expert:demo.code-reviewer',
+  kind: 'expert',
+  name: 'Code Reviewer',
+  summary: 'Reviews code against the team conventions',
+  tags: ['demo'],
+  version: '1.0.0',
+  adapter: 'bundled',
+  installable: true,
+}
+
+const teamRow: MarketSearchRow = {
+  id: 'team:demo-squad',
+  kind: 'team',
+  name: 'Demo Squad',
+  summary: 'A two-member demo team',
+  tags: ['demo'],
+  version: '1.0.0',
+  adapter: 'bundled',
+  installable: true,
+}
+
+const TEAM_MEMBERS_COLUMN =
+  'demo-lead[lead] 队长|Lead|统筹|lead.md| ;; demo-dev[member] 开发|Dev|编码|dev.md|'
+
+function rowsEnvelope(rows: MarketSearchRow[]) {
+  return { ok: true, data: { success: true, data: rows, total: rows.length } }
+}
+
+function teamInfoEnvelope() {
+  return {
+    ok: true,
+    data: {
+      success: true,
+      item: {
+        ...teamRow,
+        extra: {
+          members: TEAM_MEMBERS_COLUMN,
+          memberCount: 2,
+          missing_skills: ['demo.deploy'],
+          id_collision_with: ['demo-squad'],
+        },
+        source: { adapter: 'bundled', identifier: 'team:demo-squad' },
+      },
+      data: [{
+        riskMarkers: [],
+        installable: true,
+        sourceResolution: { source: 'bundled', identifier: 'team:demo-squad' },
+      }],
+    },
+  }
+}
+
+function expertTeamHandler(method: string, params?: unknown): unknown {
+  if (method === 'market.search') return rowsEnvelope([expertRow, teamRow])
+  if (method === 'market.info') {
+    const listingId = (params as { listingId?: string } | undefined)?.listingId ?? ''
+    if (listingId === teamRow.id) return teamInfoEnvelope()
+    return {
+      ok: true,
+      data: {
+        success: true,
+        item: { ...expertRow, source: { adapter: 'bundled', identifier: expertRow.id } },
+        data: [{
+          riskMarkers: [],
+          installable: true,
+          sourceResolution: { source: 'bundled', identifier: expertRow.id },
+        }],
+      },
+    }
+  }
+  return defaultHandler(method, params)
+}
+
+describe('MarketView SPEC-008 expert/team activation surface', () => {
+  it('badges the installed expert, marks missing skills and offers chat after install', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      if (method === 'market.install') {
+        return {
+          ok: true,
+          data: {
+            success: true,
+            operation: 'install',
+            agentIds: ['demo-code-reviewer'],
+            missingSkills: ['demo.lint'],
+            personaWarnings: [],
+          },
+        }
+      }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+    expect(root.querySelector('.mk-card__installed')).toBeNull()
+    expect(root.querySelector('.mk-card__chat')).toBeNull()
+
+    click(root.querySelector('.mk-card__install'))
+    await settle()
+
+    expect(installCalls()).toHaveLength(1)
+    expect(root.querySelector('.mk-card__installed')?.textContent).toContain('Installed')
+    expect(root.querySelector('.mk-card__missing')?.textContent).toContain('Missing skills: 1')
+    expect(root.querySelector('.mk-card__chat')?.textContent).toContain('Start chat')
+    // SPEC-008 §5: the install result is one of the three missing-skill marks.
+    expect(mocks.pushToast.mock.calls.some(entry => String(entry[0]).includes('demo.lint'))).toBe(true)
+  })
+
+  it('opens a webchat session with the expert agent and navigates to it', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    // Installed state derives from agents.list membership (SPEC-008 §9).
+    expect(root.querySelector('.mk-card__installed')?.textContent).toContain('Installed')
+    click(root.querySelector('.mk-card__chat'))
+    await settle()
+
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1)
+    expect(mocks.sessionCreate.mock.calls[0][0]).toEqual({
+      agentId: 'demo-code-reviewer',
+      kind: 'webchat',
+      title: 'Code Reviewer',
+    })
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      path: '/chat',
+      query: { session: 'agent:demo-code-reviewer:webchat:cafe1234' },
+    })
+  })
+
+  it('toasts the semantic error and stays put when session creation fails', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.sessionCreate.mockRejectedValue(new SessionLifecycleError('not-found', 'Agent not found'))
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    click(root.querySelector('.mk-card__chat'))
+    await settle()
+
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+    expect(mocks.pushToast.mock.calls.some(entry => String(entry[0]).includes('Agent not found'))).toBe(true)
+  })
+
+  it('previews team members, missing skills and id collisions in the drawer', async () => {
+    mocks.handler = expertTeamHandler
+    const root = mountView()
+    await settle()
+
+    click(root.querySelectorAll('.mk-card')[1]?.querySelector('.mk-card__head'))
+    await settle()
+
+    const members = root.querySelector('[data-testid="drawer-team-members"]')
+    expect(members?.textContent).toContain('Team members (2)')
+    expect(members?.textContent).toContain('Lead')
+    expect(members?.textContent).toContain('Dev')
+    const missing = root.querySelector('[data-testid="drawer-missing-skills"]')
+    expect(missing?.textContent).toContain('demo.deploy')
+    const collision = root.querySelector('[data-testid="drawer-id-collision"]')
+    expect(collision?.textContent).toContain('demo-squad')
+  })
+
+  it('badges the team card and chats with the lead once the full roster is registered', async () => {
+    mocks.agents.value = [{ id: 'demo-lead' }, { id: 'demo-dev' }]
+    mocks.handler = expertTeamHandler
+    const root = mountView()
+    await settle()
+
+    click(root.querySelectorAll('.mk-card')[1]?.querySelector('.mk-card__head'))
+    await settle()
+
+    expect(root.querySelectorAll('.mk-card')[1]?.querySelector('.mk-card__installed')?.textContent)
+      .toContain('Installed')
+    const chatBtn = root.querySelector('.mk-drawer__chat')
+    expect(chatBtn).not.toBeNull()
+    click(chatBtn)
+    await settle()
+
+    expect(mocks.sessionCreate.mock.calls[0][0]).toMatchObject({ agentId: 'demo-lead', kind: 'webchat' })
+    expect(mocks.routerPush).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not badge the team or offer chat when only part of the roster is registered', async () => {
+    mocks.agents.value = [{ id: 'demo-lead' }]
+    mocks.handler = expertTeamHandler
+    const root = mountView()
+    await settle()
+
+    click(root.querySelectorAll('.mk-card')[1]?.querySelector('.mk-card__head'))
+    await settle()
+
+    expect(root.querySelectorAll('.mk-card')[1]?.querySelector('.mk-card__installed')).toBeNull()
+    expect(root.querySelector('.mk-drawer__chat')).toBeNull()
+  })
+
+  it('adds the agent-removal note to the expert uninstall confirmation', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    click(root.querySelector('.mk-card__uninstall'))
+    await settle()
+
+    const options = mocks.confirm.mock.calls[0][0] as { body: string }
+    expect(options.body).toContain('This also removes the activated agent(s)')
+    const uninstall = mocks.calls.find(entry => entry.method === 'market.uninstall')
+    expect(uninstall?.params).toMatchObject({ listingId: 'expert:demo.code-reviewer' })
+  })
+
+  it('keeps the skill uninstall confirmation free of the agent note', async () => {
+    const root = mountView()
+    await settle()
+
+    click(root.querySelector('.mk-card__uninstall'))
+    await settle()
+
+    const options = mocks.confirm.mock.calls[0][0] as { body: string }
+    expect(options.body).not.toContain('activated agent')
+  })
+
+  it('hides install, uninstall and chat for non-owner sessions but keeps the installed badge', async () => {
+    mocks.owner.value = false
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    expect(root.querySelector('.mk-card__installed')?.textContent).toContain('Installed')
+    expect(root.querySelector('.mk-card__install')).toBeNull()
+    expect(root.querySelector('.mk-card__uninstall')).toBeNull()
+    expect(root.querySelector('.mk-card__chat')).toBeNull()
+    expect(mocks.sessionCreate).not.toHaveBeenCalled()
   })
 })

@@ -5506,7 +5506,14 @@
       "outdatedTip": "Instalado {from}; índice ahora en {to}",
       "notInstallable": "No instalable",
       "uninstallTip": "Quitar esta entrada si está instalada",
-      "kind": "Tipo"
+      "kind": "Tipo",
+      "installed": "Instalado",
+      "installedTip": "Activado en esta puerta de enlace: disponible sin reiniciar",
+      "missingSkills": "Habilidades faltantes: {count}",
+      "missingSkillsTip": "Algunas habilidades referenciadas por esta ficha no están instaladas",
+      "chat": "Iniciar chat",
+      "busyChat": "Abriendo…",
+      "chatTip": "Abrir una nueva conversación con este agente"
     },
     "drawer": {
       "title": "Detalles de la entrada",
@@ -5520,7 +5527,12 @@
       "identifier": "Identificador",
       "revision": "Revisión",
       "digest": "Resumen",
-      "homepage": "Página de inicio"
+      "homepage": "Página de inicio",
+      "teamTitle": "Miembros del equipo ({count})",
+      "lead": "Líder",
+      "missingSkillsTitle": "Habilidades faltantes",
+      "missingSkillsNote": "La persona referencia estas habilidades, pero no están instaladas. Las capacidades asociadas seguirán sin estar disponibles hasta instalarlas.",
+      "idCollision": "El id de agente coincide con: {ids}. La instalación puede ser rechazada."
     },
     "risk": {
       "T1:visibility": "Visibilidad restringida en la fuente (T1)",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "La puerta de enlace solicita confirmación explícita del riesgo",
       "uninstallTitle": "¿Desinstalar esta entrada?",
       "uninstallBody": "«{name}» se quitará de esta máquina y desmontará del registro en ejecución.",
-      "uninstallAccept": "Desinstalar"
+      "uninstallAccept": "Desinstalar",
+      "uninstallAgentNote": "Esto también elimina los agentes activados; las nuevas conversaciones ya no podrán usar la persona."
     },
     "toast": {
       "installOk": "«{name}» instalado",
@@ -5543,7 +5556,9 @@
       "installFailed": "Falló la instalación de «{name}»",
       "installCancelled": "Instalación cancelada — riesgo no aceptado",
       "uninstallOk": "«{name}» desinstalado",
-      "uninstallFailed": "Falló la desinstalación de «{name}»"
+      "uninstallFailed": "Falló la desinstalación de «{name}»",
+      "missingSkills": "{name} instalado, pero faltan habilidades: {skills}",
+      "personaWarnings": "{name}: avisos de persona — {warnings}"
     },
     "sources": {
       "title": "Fuentes e índice",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "Actualizar",
       "failedSources": "Fuentes fallidas"
+    },
+    "chat": {
+      "error": {
+        "not-found": "Agente no encontrado: puede haber sido desinstalado.",
+        "unsupported": "Esta puerta de enlace no admite la creación de sesiones.",
+        "forbidden": "No tienes permiso para iniciar esta conversación.",
+        "conflict": "La clave de sesión entra en conflicto con una sesión existente.",
+        "unavailable": "El espacio de trabajo del agente no está disponible; intenta reinstalar la ficha.",
+        "invalid": "Esta ficha no tiene ningún agente con el que conversar."
+      }
     }
   }
 }

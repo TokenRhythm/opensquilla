@@ -39,6 +39,7 @@ import { CLARIFICATION_SUBMISSION_KEY } from './modules/clarificationSubmission'
 import { SESSION_MAINTENANCE_KEY } from './modules/sessionMaintenance'
 import { OBSERVABILITY_KEY } from './modules/observability'
 import { SKILL_CATALOG_KEY } from './modules/skillCatalog'
+import { MARKET_CATALOG_KEY } from './modules/marketCatalog'
 import { AGENT_CATALOG_KEY } from './modules/agentCatalog'
 import { CRON_SCHEDULER_KEY } from './modules/cronScheduler'
 import { ARTIFACT_WORKBENCH_KEY } from './modules/artifactWorkbench'
@@ -76,6 +77,7 @@ const rpcStore = useRpcStore()
 rpcStore.init()
 const gatewayAdapters = createGatewayAdapters(rpcStore, {
   http: createPrivateHttpTransport(),
+  isLocalOwner: () => rpcStore.isLocalOwner,
 })
 const durableDelivery = createDurableDelivery({
   commands: gatewayAdapters.turnCommands,
@@ -159,6 +161,7 @@ app.provide(CLARIFICATION_SUBMISSION_KEY, gatewayAdapters.clarificationSubmissio
 app.provide(SESSION_MAINTENANCE_KEY, gatewayAdapters.sessionMaintenance)
 app.provide(OBSERVABILITY_KEY, gatewayAdapters.observability)
 app.provide(SKILL_CATALOG_KEY, gatewayAdapters.skillCatalog)
+app.provide(MARKET_CATALOG_KEY, gatewayAdapters.marketCatalog)
 app.provide(AGENT_CATALOG_KEY, gatewayAdapters.agentCatalog)
 app.provide(CRON_SCHEDULER_KEY, gatewayAdapters.cronScheduler)
 app.provide(CHANNEL_ADMINISTRATION_KEY, gatewayAdapters.channelAdministration)

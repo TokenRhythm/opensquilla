@@ -2,6 +2,10 @@
   <aside class="mk-drawer" role="dialog" aria-modal="false" :aria-label="t('market.drawer.title')">
     <header class="mk-drawer__head">
       <h2 class="mk-drawer__title">{{ displayName }}</h2>
+      <span v-if="installed" class="mk-drawer__installed">
+        <Icon name="check" :size="12" />
+        <span>{{ t('market.list.installed') }}</span>
+      </span>
       <button
         type="button"
         class="btn btn--ghost mk-drawer__close"
@@ -48,6 +52,46 @@
           <li v-for="tag in listing.tags" :key="tag" class="mk-drawer__tag">{{ tag }}</li>
         </ul>
       </section>
+
+      <section
+        v-if="teamMembers.length"
+        class="mk-drawer__section"
+        aria-labelledby="mk-team-title"
+        data-testid="drawer-team-members"
+      >
+        <h3 id="mk-team-title" class="mk-drawer__section-title">
+          <Icon name="agents" :size="14" />
+          <span>{{ t('market.drawer.teamTitle', { count: teamMembers.length }) }}</span>
+        </h3>
+        <ul class="mk-drawer__members">
+          <li v-for="member in teamMembers" :key="member.id" class="mk-drawer__member">
+            <span class="mk-drawer__member-name">{{ memberName(member) }}</span>
+            <span v-if="member.role === 'lead'" class="mk-drawer__member-lead">{{ t('market.drawer.lead') }}</span>
+            <span v-if="memberRole(member)" class="mk-drawer__member-role">{{ memberRole(member) }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <section
+        v-if="missingSkills.length"
+        class="mk-drawer__section"
+        aria-labelledby="mk-missing-title"
+        data-testid="drawer-missing-skills"
+      >
+        <h3 id="mk-missing-title" class="mk-drawer__section-title mk-drawer__section-title--warn">
+          <Icon name="info" :size="14" />
+          <span>{{ t('market.drawer.missingSkillsTitle') }}</span>
+        </h3>
+        <p class="mk-drawer__missing-note">{{ t('market.drawer.missingSkillsNote') }}</p>
+        <ul class="mk-drawer__missing">
+          <li v-for="skill in missingSkills" :key="skill" class="mk-drawer__missing-item">{{ skill }}</li>
+        </ul>
+      </section>
+
+      <p v-if="idCollisions.length" class="mk-drawer__collision" role="note" data-testid="drawer-id-collision">
+        <Icon name="info" :size="12" />
+        <span>{{ t('market.drawer.idCollision', { ids: idCollisions.join(', ') }) }}</span>
+      </p>
 
       <section class="mk-drawer__section" aria-labelledby="mk-risk-title">
         <h3 id="mk-risk-title" class="mk-drawer__section-title">
@@ -106,6 +150,18 @@
 
       <footer v-if="canInstall" class="mk-drawer__actions">
         <button
+          v-if="installed && canChat"
+          type="button"
+          class="btn btn--primary mk-drawer__chat"
+          :disabled="chatBusy || busy !== null"
+          :aria-busy="chatBusy"
+          :title="t('market.list.chatTip')"
+          @click="emit('chat', listing.id)"
+        >
+          <Icon name="chat-plus" :size="14" />
+          <span>{{ chatBusy ? t('market.list.busyChat') : t('market.list.chat') }}</span>
+        </button>
+        <button
           v-if="installable"
           type="button"
           class="btn btn--primary"
@@ -137,7 +193,13 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
-import { localizedListingField, riskMarkerTone } from '@/composables/market/useMarket'
+import { localizedListingField, riskMarkerTone, listingLocaleKey } from '@/composables/market/useMarket'
+import {
+  idCollisionsOf,
+  missingSkillsOf,
+  parseTeamMembers,
+  type MarketTeamMember,
+} from '@/composables/market/activation'
 import type { MarketInfoMeta, MarketListingPayload, MarketOutdatedRow } from '@/types/market'
 
 const props = defineProps<{
@@ -150,6 +212,10 @@ const props = defineProps<{
   canInstall?: boolean
   /** t12-②: this listing's market.outdated row when its pin moved upstream. */
   outdated?: MarketOutdatedRow | null
+  /** SPEC-008: expert/team activation state + chat entry. */
+  installed?: boolean
+  canChat?: boolean
+  chatBusy?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -157,6 +223,7 @@ const emit = defineEmits<{
   (e: 'retry', listingId: string): void
   (e: 'install', listingId: string): void
   (e: 'uninstall', listingId: string): void
+  (e: 'chat', listingId: string): void
 }>()
 
 const { t, te, locale } = useI18n()
@@ -198,6 +265,25 @@ const outdatedTip = computed(() => {
   const to = row.indexVersion || row.indexDigest || row.indexRevision || '?'
   return t('market.list.outdatedTip', { from, to })
 })
+
+// SPEC-008 §3/§5/§8: roster preview, missing-skill marks and id-collision
+// advisory all come from the info payload's `extra` — never fabricated.
+const teamMembers = computed(() =>
+  props.listing?.kind === 'team' ? parseTeamMembers(props.listing.extra?.members) : [])
+
+const missingSkills = computed(() => missingSkillsOf(props.listing))
+const idCollisions = computed(() => idCollisionsOf(props.listing))
+
+function memberName(member: MarketTeamMember): string {
+  const zh = listingLocaleKey(String(locale.value)) === 'zh'
+  return (zh ? member.nameZh || member.nameEn : member.nameEn || member.nameZh) || member.id
+}
+
+function memberRole(member: MarketTeamMember): string {
+  // The members column only carries a zh role label; show it verbatim when
+  // present rather than inventing a translation.
+  return member.roleZh
+}
 </script>
 
 <style scoped>
@@ -370,5 +456,92 @@ const outdatedTip = computed(() => {
   gap: var(--sp-2);
   padding-top: var(--sp-2);
   border-top: 1px solid var(--hairline);
+}
+
+.mk-drawer__installed {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--border));
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+}
+
+.mk-drawer__members {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mk-drawer__member {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+.mk-drawer__member-name {
+  color: var(--text);
+}
+
+.mk-drawer__member-lead {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: var(--radius-pill);
+}
+
+.mk-drawer__member-role {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+}
+
+.mk-drawer__section-title--warn {
+  color: var(--warn);
+}
+
+.mk-drawer__missing-note {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.mk-drawer__missing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mk-drawer__missing-item {
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono, monospace);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+  border-radius: var(--radius-pill);
+}
+
+.mk-drawer__collision {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 25%, var(--border));
+  border-radius: var(--radius-card);
 }
 </style>

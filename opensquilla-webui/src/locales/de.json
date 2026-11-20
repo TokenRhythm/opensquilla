@@ -5506,7 +5506,14 @@
       "outdatedTip": "Installiert {from}; Index jetzt {to}",
       "notInstallable": "Nicht installierbar",
       "uninstallTip": "Diesen Eintrag entfernen, falls installiert",
-      "kind": "Art"
+      "kind": "Art",
+      "installed": "Installiert",
+      "installedTip": "In diesem Gateway aktiviert — ohne Neustart verfügbar",
+      "missingSkills": "Fehlende Skills: {count}",
+      "missingSkillsTip": "Einige von diesem Eintrag referenzierte Skills sind nicht installiert",
+      "chat": "Chat starten",
+      "busyChat": "Wird geöffnet…",
+      "chatTip": "Neue Unterhaltung mit diesem Agenten öffnen"
     },
     "drawer": {
       "title": "Einzelheiten zum Eintrag",
@@ -5520,7 +5527,12 @@
       "identifier": "Kennung",
       "revision": "Revision",
       "digest": "Digest",
-      "homepage": "Homepage"
+      "homepage": "Homepage",
+      "teamTitle": "Teammitglieder ({count})",
+      "lead": "Leitung",
+      "missingSkillsTitle": "Fehlende Skills",
+      "missingSkillsNote": "Die Persona referenziert diese Skills, sie sind aber nicht installiert. Zugehörige Fähigkeiten bleiben bis zur Installation nicht verfügbar.",
+      "idCollision": "Agenten-ID überschneidet sich mit: {ids}. Die Installation kann abgelehnt werden."
     },
     "risk": {
       "T1:visibility": "Sichtbarkeit in der Quelle eingeschränkt (T1)",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "Das Gateway verlangt eine ausdrückliche Risiko­bestätigung",
       "uninstallTitle": "Diesen Eintrag deinstallieren?",
       "uninstallBody": "„{name}“ wird von diesem Rechner entfernt und aus der laufenden Registry ausgesteckt.",
-      "uninstallAccept": "Deinstallieren"
+      "uninstallAccept": "Deinstallieren",
+      "uninstallAgentNote": "Dadurch werden auch die aktivierten Agenten entfernt; neue Unterhaltungen können die Persona nicht mehr nutzen."
     },
     "toast": {
       "installOk": "„{name}“ installiert",
@@ -5543,7 +5556,9 @@
       "installFailed": "Installation von „{name}“ fehlgeschlagen",
       "installCancelled": "Installation abgebrochen — Risiko nicht bestätigt",
       "uninstallOk": "„{name}“ deinstalliert",
-      "uninstallFailed": "Deinstallation von „{name}“ fehlgeschlagen"
+      "uninstallFailed": "Deinstallation von „{name}“ fehlgeschlagen",
+      "missingSkills": "{name} installiert, aber fehlende Skills: {skills}",
+      "personaWarnings": "{name}: Persona-Warnungen — {warnings}"
     },
     "sources": {
       "title": "Quellen und Index",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "Aktualisieren",
       "failedSources": "Fehlgeschlagene Quellen"
+    },
+    "chat": {
+      "error": {
+        "not-found": "Agent nicht gefunden — er wurde möglicherweise deinstalliert.",
+        "unsupported": "Dieses Gateway unterstützt keine Sitzungserstellung.",
+        "forbidden": "Keine Berechtigung, diese Unterhaltung zu starten.",
+        "conflict": "Der Sitzungsschlüssel kollidiert mit einer bestehenden Sitzung.",
+        "unavailable": "Der Agenten-Arbeitsbereich ist nicht verfügbar; versuchen Sie eine Neuinstallation.",
+        "invalid": "Dieser Eintrag hat keinen Agenten für ein Gespräch."
+      }
     }
   }
 }

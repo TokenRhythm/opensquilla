@@ -73,6 +73,7 @@ describe('Gateway Adapter composition', () => {
       'sessionMaintenance',
       'observability',
       'skillCatalog',
+      'marketCatalog',
       'agentCatalog',
       'cronScheduler',
       'channelAdministration',

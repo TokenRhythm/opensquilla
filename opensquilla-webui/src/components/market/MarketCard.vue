@@ -10,6 +10,19 @@
           class="mk-card__outdated"
           :title="outdatedTip"
         >{{ t('market.list.outdated') }}</span>
+        <span
+          v-if="installed"
+          class="mk-card__installed"
+          :title="t('market.list.installedTip')"
+        >
+          <Icon name="check" :size="11" />
+          {{ t('market.list.installed') }}
+        </span>
+        <span
+          v-if="(missingSkillCount ?? 0) > 0"
+          class="mk-card__missing"
+          :title="t('market.list.missingSkillsTip')"
+        >{{ t('market.list.missingSkills', { count: missingSkillCount ?? 0 }) }}</span>
       </span>
     </button>
     <p class="mk-card__summary">{{ row.summary }}</p>
@@ -17,6 +30,18 @@
       <li v-for="tag in row.tags.slice(0, 6)" :key="tag" class="mk-card__tag">{{ tag }}</li>
     </ul>
     <footer class="mk-card__actions">
+      <button
+        v-if="installed && canChat"
+        type="button"
+        class="btn btn--primary mk-card__chat"
+        :disabled="chatBusy || busy !== null"
+        :aria-busy="chatBusy"
+        :title="t('market.list.chatTip')"
+        @click="emit('chat', row.id)"
+      >
+        <Icon name="chat-plus" :size="14" />
+        <span>{{ chatBusy ? t('market.list.busyChat') : t('market.list.chat') }}</span>
+      </button>
       <button
         v-if="row.installable && canInstall"
         type="button"
@@ -60,12 +85,19 @@ const props = defineProps<{
   outdated?: MarketOutdatedRow | null
   busy?: 'install' | 'uninstall' | null
   canInstall?: boolean
+  /** SPEC-008: expert/team activation state (agents.list / session install). */
+  installed?: boolean
+  /** Whether a chat target agent is known (team lead resolved). */
+  canChat?: boolean
+  chatBusy?: boolean
+  missingSkillCount?: number
 }>()
 
 const emit = defineEmits<{
   (e: 'open', listingId: string): void
   (e: 'install', listingId: string): void
   (e: 'uninstall', listingId: string): void
+  (e: 'chat', listingId: string): void
 }>()
 
 const { t, te } = useI18n()
@@ -130,7 +162,9 @@ const outdatedTip = computed(() => {
 
 .mk-card__kind,
 .mk-card__version,
-.mk-card__outdated {
+.mk-card__outdated,
+.mk-card__installed,
+.mk-card__missing {
   padding: 1px var(--sp-2);
   font-size: var(--fs-xs);
   border-radius: var(--radius-pill);
@@ -147,6 +181,29 @@ const outdatedTip = computed(() => {
 .mk-card__kind--skill {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+}
+
+.mk-card__kind--expert {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+
+.mk-card__kind--team {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 40%, var(--border));
+}
+
+.mk-card__installed {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.mk-card__missing {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
 }
 
 .mk-card__outdated {

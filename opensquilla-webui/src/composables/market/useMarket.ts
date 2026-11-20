@@ -1,6 +1,14 @@
-import { computed, ref } from 'vue'
-import { useRpcStore } from '@/stores/rpc'
+import { computed, getCurrentInstance, inject, ref } from 'vue'
+import { MARKET_CATALOG_KEY, type MarketCatalog } from '@/modules/marketCatalog'
+import { AGENT_CATALOG_KEY, type AgentCatalog } from '@/modules/agentCatalog'
+import {
+  SESSION_LIFECYCLE_KEY,
+  SessionLifecycleError,
+  type SessionLifecycle,
+  type SessionLifecycleErrorCode,
+} from '@/modules/sessionLifecycle'
 import type {
+  MarketActivation,
   MarketEnvelope,
   MarketIndexStamp,
   MarketInfoMeta,
@@ -10,6 +18,14 @@ import type {
   MarketSearchRow,
   MarketSourceRow,
 } from '@/types/market'
+import {
+  activationOf,
+  agentIdForListing,
+  listingAgentIds,
+  missingSkillsOf,
+  parseTeamMembers,
+  teamLead,
+} from './activation'
 
 /**
  * Market panel state over the gateway `market.*` RPC surface (SPEC-006 §2).
@@ -73,17 +89,54 @@ function asRows<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : []
 }
 
-export function useMarket() {
-  const rpc = useRpcStore()
+/** Outcome of a "start chat" attempt: a session key, or a semantic failure. */
+export type MarketChatResult =
+  | { ok: true; key: string }
+  | { ok: false; code: SessionLifecycleErrorCode; message: string }
 
-  const searchSupported = computed(() => rpc.supportsMethod('market.search'))
-  const installSupported = computed(() => rpc.supportsMethod('market.install'))
+/** Minimal listing reference the activation helpers need (row or info payload). */
+export type MarketRowRef = Pick<MarketSearchRow, 'id' | 'kind'>
+
+export function useMarket(
+  catalogOverride?: MarketCatalog | null,
+  agentCatalogOverride?: AgentCatalog | null,
+  sessionLifecycleOverride?: Pick<SessionLifecycle, 'create'> | null,
+) {
+  // The panel never touches the RPC store (v0.5.8 architecture gate): the
+  // composition root provides the Gateway-backed market Adapter, and tests
+  // hand in their own fake through `catalogOverride`.
+  const injected = getCurrentInstance() ? inject(MARKET_CATALOG_KEY, null) : null
+  const catalog = catalogOverride ?? injected
+
+  // SPEC-008 §9: the installed badge matches `agents.list`, and the chat entry
+  // rides the existing `sessions.create` seam. Both are optional injections so
+  // the read-only panel still works when a host omits them (and tests can hand
+  // in fakes without a component instance).
+  const injectedAgents = getCurrentInstance() ? inject(AGENT_CATALOG_KEY, null) : null
+  const agentCatalog = agentCatalogOverride ?? injectedAgents
+  const injectedLifecycle = getCurrentInstance() ? inject(SESSION_LIFECYCLE_KEY, null) : null
+  const sessionLifecycle = sessionLifecycleOverride ?? injectedLifecycle
+
+  const supports = (method: string): boolean => catalog?.supports(method) ?? false
+  const request = async <T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+  ): Promise<T> => {
+    if (!catalog) throw new Error('The market Adapter is not available.')
+    return await catalog.request<T>(method, params)
+  }
+
+  const searchSupported = computed(() => supports('market.search'))
+  const installSupported = computed(() => supports('market.install'))
+  /** U3: guests never see install/uninstall affordances. */
+  const isLocalOwner = computed(() => catalog?.isLocalOwner() ?? false)
 
   // -- search ---------------------------------------------------------------
   const rows = ref<MarketSearchRow[]>([])
   const searchBusy = ref(false)
   const searchError = ref<string | null>(null)
   const searchPartial = ref(false)
+  const searchTotal = ref(0)
   const searched = ref(false)
 
   async function search(query: string, kind = ''): Promise<void> {
@@ -91,20 +144,26 @@ export function useMarket() {
     searchBusy.value = true
     searchError.value = null
     try {
-      const envelope = await rpc.call<MarketEnvelope>('market.search', {
+      const envelope = await request<MarketEnvelope>('market.search', {
         query,
         ...(kind ? { kind } : {}),
       })
       const data = envelope?.data ?? {}
       if (envelope?.ok && data.success !== false) {
         rows.value = asRows<MarketSearchRow>(data.data)
+        // SPEC-005 T7: the server caps the rows it returns and reports the true
+        // match count separately, so the header must not equal rows.length.
+        const total = Number(data.total)
+        searchTotal.value = Number.isFinite(total) && total > 0 ? total : rows.value.length
         searchPartial.value = Boolean(data.partial)
       } else {
         rows.value = []
+        searchTotal.value = 0
         searchError.value = marketFailureMessage(data) || null
       }
     } catch (error) {
       rows.value = []
+      searchTotal.value = 0
       searchError.value = error instanceof Error ? error.message : String(error)
     } finally {
       searchBusy.value = false
@@ -116,9 +175,9 @@ export function useMarket() {
   const outdatedByListing = ref<Record<string, MarketOutdatedRow>>({})
 
   async function refreshOutdated(): Promise<void> {
-    if (!rpc.supportsMethod('market.outdated')) return
+    if (!supports('market.outdated')) return
     try {
-      const envelope = await rpc.call<MarketEnvelope>('market.outdated')
+      const envelope = await request<MarketEnvelope>('market.outdated')
       const list = envelope?.ok ? asRows<MarketOutdatedRow>(envelope.data?.data) : []
       const next: Record<string, MarketOutdatedRow> = {}
       for (const row of list) {
@@ -148,6 +207,12 @@ export function useMarket() {
   }
   const infoCache = new Map<string, MarketInfoEntry>()
   const infoInflight = new Map<string, Promise<MarketInfoEntry>>()
+  /**
+   * Reactive tick for the non-reactive `infoCache`: installed-state and lead
+   * resolution for team rows read cached rosters, so template callers must
+   * re-evaluate when a cache entry lands or is invalidated (SPEC-008 §9).
+   */
+  const infoCacheVersion = ref(0)
   let activeInfoId = ''
 
   /** One fetch per listing id; failures are never cached, so retry re-fetches. */
@@ -155,7 +220,7 @@ export function useMarket() {
     const inflight = infoInflight.get(listingId)
     if (inflight) return inflight
     const promise = (async (): Promise<MarketInfoEntry> => {
-      const envelope = await rpc.call<MarketEnvelope>('market.info', { listingId })
+      const envelope = await request<MarketEnvelope>('market.info', { listingId })
       const data = envelope?.data ?? {}
       if (envelope?.ok && data.success !== false) {
         return {
@@ -177,10 +242,11 @@ export function useMarket() {
   /** Drop the cached detail for one listing (mutations change it server-side). */
   function invalidateInfo(listingId: string): void {
     infoCache.delete(listingId)
+    infoCacheVersion.value += 1
   }
 
   async function openInfo(listingId: string): Promise<void> {
-    if (!rpc.supportsMethod('market.info')) return
+    if (!supports('market.info')) return
     activeInfoId = listingId
     const cached = infoCache.get(listingId)
     if (cached) {
@@ -198,6 +264,7 @@ export function useMarket() {
     try {
       const entry = await ensureInfo(listingId)
       infoCache.set(listingId, entry)
+      infoCacheVersion.value += 1
       if (activeInfoId !== listingId) return
       infoListing.value = entry.listing
       infoMeta.value = entry.meta
@@ -223,10 +290,10 @@ export function useMarket() {
   const sourcesBusy = ref(false)
 
   async function refreshSources(): Promise<void> {
-    if (!rpc.supportsMethod('market.sources')) return
+    if (!supports('market.sources')) return
     sourcesBusy.value = true
     try {
-      const envelope = await rpc.call<MarketEnvelope>('market.sources')
+      const envelope = await request<MarketEnvelope>('market.sources')
       const data = envelope?.data ?? {}
       sourceRows.value = asRows<MarketSourceRow>(data.data)
       indexStamp.value = (data.item ?? null) as MarketIndexStamp | null
@@ -285,7 +352,7 @@ export function useMarket() {
   ): Promise<MarketResultData | null> {
     setBusy(listingId, 'install')
     try {
-      const envelope = await rpc.call<MarketEnvelope>('market.install', {
+      const envelope = await request<MarketEnvelope>('market.install', {
         listingId,
         confirmRisk,
       })
@@ -295,6 +362,14 @@ export function useMarket() {
         // cached detail and record the install for the empty-state hint.
         invalidateInfo(listingId)
         markInstalled(listingId)
+        // SPEC-008 §9: remember the activation block (roster/lead/missing
+        // skills) and re-read agents.list — hot-mount makes the new agents
+        // visible without a restart.
+        const activation = activationOf(result)
+        if (activation) {
+          activations.value = { ...activations.value, [listingId]: activation }
+        }
+        void refreshAgents()
       }
       return result
     } catch (error) {
@@ -314,7 +389,7 @@ export function useMarket() {
   ): Promise<MarketResultData | null> {
     setBusy(listingId, 'uninstall')
     try {
-      const envelope = await rpc.call<MarketEnvelope>('market.uninstall', {
+      const envelope = await request<MarketEnvelope>('market.uninstall', {
         listingId,
         ...(installId ? { installId } : {}),
       })
@@ -324,6 +399,14 @@ export function useMarket() {
         // and the session install set no longer contains this listing.
         invalidateInfo(listingId)
         markUninstalled(listingId)
+        // SPEC-008 §7: uninstall deletes the agents; forget the activation
+        // record and re-read agents.list so the badge/entry retire at once.
+        if (activations.value[listingId]) {
+          const next = { ...activations.value }
+          delete next[listingId]
+          activations.value = next
+        }
+        void refreshAgents()
       }
       return result
     } catch (error) {
@@ -337,14 +420,143 @@ export function useMarket() {
     }
   }
 
+  // -- SPEC-008 installed state + chat entry ---------------------------------
+  /**
+   * Agent ids currently registered in the gateway (`agents.list`). Market
+   * activations hot-mount without a restart (spike ①), so a fresh listing is
+   * visible here as soon as the install resolves. Decorative: a failed refresh
+   * keeps the previous set rather than blocking the panel.
+   */
+  const installedAgentIds = ref<ReadonlySet<string>>(new Set())
+  const agentsBusy = ref(false)
+
+  async function refreshAgents(): Promise<void> {
+    if (!agentCatalog) return
+    agentsBusy.value = true
+    try {
+      const agents = await agentCatalog.list()
+      installedAgentIds.value = new Set(
+        agents
+          .map(agent => agent.id)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      )
+    } catch {
+      // Keep the previous snapshot; the badge is best-effort.
+    } finally {
+      agentsBusy.value = false
+    }
+  }
+
+  /**
+   * Activation blocks returned by successful expert/team installs this page
+   * session (§9). They supply the team roster + lead when the slim search row
+   * and the (possibly unopened) info cache cannot.
+   */
+  const activations = ref<Record<string, MarketActivation>>({})
+
+  /** Agent ids a listing is expected to register, from the best source available. */
+  function expectedAgentIds(row: MarketRowRef): string[] {
+    // Reactive dependency: cached rosters land outside Vue's reactivity.
+    void infoCacheVersion.value
+    if (row.kind === 'expert') return [agentIdForListing(row.id)]
+    if (row.kind === 'team') {
+      const activation = activations.value[row.id]
+      if (activation?.agentIds?.length) return activation.agentIds
+      const cached = infoCache.get(row.id)?.listing
+      if (cached) return listingAgentIds(cached)
+      return []
+    }
+    return []
+  }
+
+  /**
+   * Installed badge for expert/team cards. True when this session installed the
+   * listing, or when every agent id it should register is present in
+   * `agents.list`. Skill/plugin rows keep the legacy session-only signal and do
+   * not surface the agent badge.
+   */
+  function isListingInstalled(row: MarketRowRef): boolean {
+    if (row.kind !== 'expert' && row.kind !== 'team') return false
+    if (sessionInstalls.value[row.id]) return true
+    const expected = expectedAgentIds(row)
+    if (!expected.length) return false
+    return expected.every(id => installedAgentIds.value.has(id))
+  }
+
+  /** The agent a "start chat" entry opens: the expert itself, or the team lead. */
+  function conversationAgentId(row: MarketRowRef): string {
+    void infoCacheVersion.value
+    if (row.kind === 'expert') return agentIdForListing(row.id)
+    if (row.kind === 'team') {
+      const activation = activations.value[row.id]
+      if (activation?.leadAgentId) return activation.leadAgentId
+      const cached = infoCache.get(row.id)?.listing
+      const lead = teamLead(parseTeamMembers(cached?.extra?.members))
+      return lead?.agentId ?? ''
+    }
+    return ''
+  }
+
+  /**
+   * Missing-skill marks for a listing (§5): the install activation block when
+   * present, else the index-time `extra.missing_skills` from the info payload.
+   * Never fabricated — an unknown listing reports an empty list.
+   */
+  function missingSkillsFor(row: MarketRowRef): string[] {
+    void infoCacheVersion.value
+    const activation = activations.value[row.id]
+    if (activation?.missingSkills?.length) return activation.missingSkills
+    return missingSkillsOf(infoCache.get(row.id)?.listing)
+  }
+
+  const chatBusyByListing = ref<Record<string, boolean>>({})
+
+  /**
+   * Open a new webchat session bound to the listing's agent (§9:
+   * `sessions.create{agentId, kind:"webchat"}`), returning the session key the
+   * view routes to. Errors surface as the lifecycle's semantic code so the view
+   * can pick a localized message (agent.not_found → not-found, etc.).
+   */
+  async function startConversation(
+    row: MarketRowRef,
+    title?: string,
+  ): Promise<MarketChatResult> {
+    const agentId = conversationAgentId(row)
+    if (!agentId) {
+      return { ok: false, code: 'invalid', message: 'No agent is available for this listing.' }
+    }
+    if (!sessionLifecycle) {
+      return { ok: false, code: 'unsupported', message: 'Session lifecycle is not available.' }
+    }
+    chatBusyByListing.value = { ...chatBusyByListing.value, [row.id]: true }
+    try {
+      const created = await sessionLifecycle.create({
+        agentId,
+        kind: 'webchat',
+        ...(title ? { title } : {}),
+      })
+      return { ok: true, key: created.key }
+    } catch (error) {
+      const code = error instanceof SessionLifecycleError ? error.code : 'unavailable'
+      const message = error instanceof Error ? error.message : String(error)
+      return { ok: false, code, message }
+    } finally {
+      const next = { ...chatBusyByListing.value }
+      delete next[row.id]
+      chatBusyByListing.value = next
+    }
+  }
+
   return {
     searchSupported,
     installSupported,
+    isLocalOwner,
     // search
     rows,
     searchBusy,
     searchError,
     searchPartial,
+    searchTotal,
     searched,
     search,
     // outdated
@@ -371,6 +583,16 @@ export function useMarket() {
     attemptUninstall,
     sessionInstalls,
     hasSessionInstalls,
+    // SPEC-008 activation: installed badge + chat entry
+    installedAgentIds,
+    agentsBusy,
+    refreshAgents,
+    activations,
+    isListingInstalled,
+    conversationAgentId,
+    missingSkillsFor,
+    chatBusyByListing,
+    startConversation,
   }
 }
 

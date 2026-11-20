@@ -5506,7 +5506,14 @@
       "outdatedTip": "Installé {from} ; index à {to}",
       "notInstallable": "Non installable",
       "uninstallTip": "Retirer cette entrée si elle est installée",
-      "kind": "Type"
+      "kind": "Type",
+      "installed": "Installé",
+      "installedTip": "Activé dans cette passerelle — actif sans redémarrage",
+      "missingSkills": "Compétences manquantes : {count}",
+      "missingSkillsTip": "Certaines compétences référencées par cette fiche ne sont pas installées",
+      "chat": "Démarrer un chat",
+      "busyChat": "Ouverture…",
+      "chatTip": "Ouvrir une nouvelle conversation avec cet agent"
     },
     "drawer": {
       "title": "Détails de l’entrée",
@@ -5520,7 +5527,12 @@
       "identifier": "Identifiant",
       "revision": "Révision",
       "digest": "Empreinte",
-      "homepage": "Page d’accueil"
+      "homepage": "Page d’accueil",
+      "teamTitle": "Membres de l'équipe ({count})",
+      "lead": "Chef",
+      "missingSkillsTitle": "Compétences manquantes",
+      "missingSkillsNote": "Le persona référence ces compétences, mais elles ne sont pas installées. Les capacités associées restent indisponibles jusque-là.",
+      "idCollision": "L'identifiant d'agent chevauche : {ids}. L'installation peut être refusée."
     },
     "risk": {
       "T1:visibility": "Visibilité restreinte à la source (T1)",
@@ -5535,7 +5547,8 @@
       "riskUnspecified": "La passerelle demande une confirmation explicite du risque",
       "uninstallTitle": "Désinstaller cette entrée ?",
       "uninstallBody": "« {name} » sera retiré de cette machine et démon té du registre actif.",
-      "uninstallAccept": "Désinstaller"
+      "uninstallAccept": "Désinstaller",
+      "uninstallAgentNote": "Cela supprime aussi le ou les agents activés ; les nouvelles conversations ne pourront plus utiliser le persona."
     },
     "toast": {
       "installOk": "« {name} » installé",
@@ -5543,7 +5556,9 @@
       "installFailed": "Échec de l’installation de « {name} »",
       "installCancelled": "Installation annulée — risque non accepté",
       "uninstallOk": "« {name} » désinstallé",
-      "uninstallFailed": "Échec de la désinstallation de « {name} »"
+      "uninstallFailed": "Échec de la désinstallation de « {name} »",
+      "missingSkills": "{name} installé, mais compétences manquantes : {skills}",
+      "personaWarnings": "{name} : avertissements de persona — {warnings}"
     },
     "sources": {
       "title": "Sources et index",
@@ -5559,6 +5574,16 @@
     "toolbar": {
       "refresh": "Actualiser",
       "failedSources": "Sources en échec"
+    },
+    "chat": {
+      "error": {
+        "not-found": "Agent introuvable — il a peut-être été désinstallé.",
+        "unsupported": "Cette passerelle ne prend pas en charge la création de sessions.",
+        "forbidden": "Vous n'avez pas la permission de démarrer cette conversation.",
+        "conflict": "La clé de session est en conflit avec une session existante.",
+        "unavailable": "L'espace de travail de l'agent est indisponible ; essayez de réinstaller la fiche.",
+        "invalid": "Cette fiche n'a aucun agent avec lequel discuter."
+      }
     }
   }
 }

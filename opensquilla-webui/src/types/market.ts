@@ -35,6 +35,22 @@ export interface MarketSearchRow {
   installable: boolean
 }
 
+/**
+ * Index-build annotations carried on the raw listing payload (SPEC-008
+ * §3/§5/§8). `members` is the team roster column verbatim; `missing_skills`
+ * and `id_collision_with` are computed at index time, never fabricated.
+ */
+export interface MarketListingExtra {
+  /** Team roster column: ` ;; `-separated `id[lead|member] zh|en|role|file|avatar` segments. */
+  members?: string
+  memberCount?: number
+  /** Skills referenced by the persona but absent from the local skill registry. */
+  missing_skills?: string[]
+  /** Other listing ids whose normalized agent id collides with this one. */
+  id_collision_with?: string[]
+  [key: string]: unknown
+}
+
 /** Raw listing payload echoed verbatim by `market.info` (SPEC-001 I3). */
 export interface MarketListingPayload {
   id: string
@@ -47,6 +63,7 @@ export interface MarketListingPayload {
   /** i18n map: locale code ("zh" / "en") → field → translated value. */
   i18n?: Record<string, Record<string, string>>
   source?: { adapter?: string; identifier?: string; homepage?: string }
+  extra?: MarketListingExtra
   [key: string]: unknown
 }
 
@@ -99,6 +116,19 @@ export interface MarketOutdatedRow {
   indexRevision?: string
 }
 
+/**
+ * SPEC-008 §9 activation block: expert/team installs answer with the agent
+ * ids they registered (team: lead + members), plus the index-time skill gap
+ * and persona warnings. Fields ride flat on the operation result `data`.
+ */
+export interface MarketActivation {
+  agentIds: string[]
+  leadAgentId?: string
+  memberAgentIds?: string[]
+  missingSkills: string[]
+  personaWarnings: string[]
+}
+
 /** Shared `data` shape for read results and operation results. */
 export interface MarketResultData {
   success?: boolean
@@ -120,6 +150,12 @@ export interface MarketResultData {
   confirmationToken?: string
   resolution?: Record<string, unknown>
   audit?: Record<string, unknown>
+  // SPEC-008 §9 activation fields (expert/team install/uninstall only):
+  agentIds?: string[]
+  leadAgentId?: string
+  memberAgentIds?: string[]
+  missingSkills?: string[]
+  personaWarnings?: string[]
 }
 
 /** Envelope every `market.*` method resolves to through the RPC client. */
