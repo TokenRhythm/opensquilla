@@ -21,7 +21,7 @@
 
 | 目标字段 | 取值规则（确定性） | 依据 |
 |---|---|---|
-| `id`（agent_id） | `normalize_agent_id(listing.id 去掉 expert:/team: 前缀)`：strip→lower→`[^a-z0-9_-]`替换为`-`→去首尾`-`→截断 64 字符；空/default→main（main 即拒，见 §8） | `src/opensquilla/agent_ids.py:12-18,22-33`；`registry.py:159-164` |
+| `id`（agent_id） | `normalize_agent_id(listing.id 去掉 kind 前缀)`：strip→lower→`[^a-z0-9_-]`替换为`-`→去首尾`-`→截断 64 字符；空/default→main（main 即拒，见 §8）。**kind 前缀 canonical 为点号 `expert.`/`team.`/`skill.`（ID_RE 禁冒号）；`persona_agent_id` 兼容剥离遗留冒号前缀（back-compat）** | `src/opensquilla/agent_ids.py:12-18,22-33`；`registry.py:159-164`；`agent_install.py:202-209` |
 | `name` | `i18n.en`（非空）→ 否则 `i18n.zh` → 否则 `listing.name` → 否则 agent_id；≤128 字符截断 | SPEC-001 i18n（ADR 0005）；`registry.py:63-64` name 回落逻辑 |
 | `description` | `listing.summary`（≤1024） | SPEC-001 I2 |
 | `workspace` | **绝对路径字符串** `$OPEN_SQUILLA_HOME/market/personas/<agent_id>/`（安装期 expanduser 后落盘，不留 `~`）；引用式，目录归 market 所有 | 裁决；`registry.py:90-94` `Path(entry.workspace).expanduser()`；`src/opensquilla/agents/scope.py:100-120` enabled entry.workspace 优先 |
@@ -30,6 +30,7 @@
 | `model` / `tools` / `agent_dir` / `subagents` / `routing` | 全 `None`（继承网关默认；v3 不做 per-agent 工具裁剪） | `config.py:2343-2368` |
 
 - **id 形态示例**：`demo.code-reviewer`→`demo-code-reviewer`（点号转横杠）；`SoftwareCompany`→`softwarecompany`；`AIShifuExpert`→`aishifuexpert`。listing.id 允许 128 字符而 agent_id 截断 64 ⇒ 截断/替换碰撞必须检查（§8）。
+- **listing.id 前缀 canonical（t8，F5 对齐；captain 点头）**：本 SPEC 示意例一律用 **canonical 点前缀**（`expert.demo.code-reviewer`/`team.demo-squad`/`skill.demo-pack`），对齐 built 真实形——listing.id 经 `ID_RE`（`contracts.py:112` `^[a-z0-9][a-z0-9._-]{0,127}$`，**禁冒号**、禁大写），build-time id 为 `expert.<stem>`/`team.<stem>`（`base.py` 映射 + `build_catalog` stamp）。代码 `persona_agent_id`（`agent_install.py:202-209`）**仍兼容剥离遗留冒号前缀**（`expert:`/`team:`，back-compat 注释成立，无需改代码）；冒号/点号混淆曾致 F5，文档统一对齐点前缀。
 - **注册调用**：`registry.create_agent(agent_id=…, name=…, description=…, workspace=…, enabled=True)`（`src/opensquilla/agents/registry.py:49-78`，签名 `(*, agent_id, name=None, description=None, model=None, workspace=None, agent_dir=None, tools=None, enabled=True, system_prompt=None) -> dict`）。重复 id raise `ValueError(f'Agent "{normalized}" already exists')`（`registry.py:63-64`）——安装前置检查必须先于调用（§8），不得依赖异常做流程控制。
 - **持久化语义**：`create_agent` 同步改内存 `config.agents` → `_persist()`（`registry.py:166-175`）→ `persist_config(restart_required=True)` 原子写 TOML（`src/opensquilla/onboarding/config_store.py:910-1039`）。`restart_required=True` 只是标志，无重启事件、非约束（spike ①；wired 实例 `src/opensquilla/boot.py:3451` `persist_changes=True`）。
 - **顺序不变量（先目录后注册）**：人格目录与文件必须先于 `create_agent` 落盘。execution workspace 绑定走 `Path(path).expanduser().resolve(strict=True)`，目录不存在即 `ProjectWorkspaceStateError("unavailable")`（`src/opensquilla/execution_workspaces.py:108-117`，strict resolve 在 :112；spike ⑤）。注意该文件在 `src/opensquilla/` 顶层，**不是** `gateway/execution_workspaces.py`（后者仅 46 行，无此逻辑）。
@@ -169,7 +170,7 @@
 - **形状**：`extra.missing_skills = sorted(set(所有 persona frontmatter skills) - skill_ids)`（list[str]，升序去重；team 为 lead+成员并集）。无缺失 ⇒ 空数组 `[]`（键恒在，便于 GUI 统一渲染）。
 - **精确 JSON 例**（中立 demo expert，声明两技能、catalog 仅含其一）：
   ```json
-  {"id": "expert:demo.code-reviewer", "kind": "expert",
+  {"id": "expert.demo.code-reviewer", "kind": "expert",
    "extra": {"missing_skills": ["demo-lint-pack"]}}
   ```
   （frontmatter skills=[demo-review-pack, demo-lint-pack]，catalog skill 集含 demo-review-pack ⇒ 仅 demo-lint-pack 缺失。）
@@ -200,7 +201,7 @@
   1. 内置 `main`（normalize 后 ==main ⇒ 拒，`registry.py:159-164` `ValueError("Cannot modify builtin agent: main")`）；
   2. registry 现存全部条目（`list_agents`，`registry.py:42-47`）；
   3. 同批安装的其他候选（团队内部 + 批内跨 listing）；
-  4. **规范化碰撞**：两个不同 listing.id 规范化后同值（如 `Foo.Bar` 与 `foo-bar`；128→64 截断碰撞同理）⇒ 双方均拒。
+  4. **规范化碰撞**：两个不同 listing.id 规范化后同值（如 `expert.foo.bar` 与 `expert.foo-bar`，stem 经 lowercase+dots→dashes 同值 `foo-bar`；128→64 截断碰撞同理）⇒ 双方均拒。
 - **拒装形态**：`{ok:false, diagnostics:[{phase:"ACTIVATE", code:"AGENT_ID_CONFLICT", agentId, conflictsWith}]}`（SPEC-006 响应包络）；团队整团拒装（§3 全有或全无）。
 - **index build 期预警（非拒装；t8 钉死形状，F1；详见 §8.1）**：在 `build_catalog` 合并后全目录 pass，按 `persona_agent_id(listing.id)`（`agent_install.py:197-199`，§1 规范化）对 expert/team payload 聚类；碰撞簇（同 agent_id 的不同 listing.id，含 normalize→main 者）各 listing 记 `listing.extra.id_collision_with`（list[str]，**其他**碰撞方 listing.id，升序去重），listing 保留（数据审计风格）；拒装发生在安装 preflight。**现实现缺口**：全 src grep `id_collision|collision_with` 0 命中，由实现任务按本节补齐。
 - 常量名 `AGENT_ID_CONFLICT_CHECK`（与 SPEC-003 `NAME_CONFLICT_CHECK` 同风格）。
@@ -209,16 +210,16 @@
 
 - **计算位置**：`build_catalog`（`base.py:1706`）合并后全目录 pass（与 §5.1 同段，跨源）。
 - **算法（确定性）**：对每个 expert/team listing 计 `aid = persona_agent_id(listing.id)`（去 kind 前缀 → `normalize_agent_id`，`agent_ids.py:12-18,22-33`）；按 `aid` 分组；组内 listing 数 >1 ⇒ 互为碰撞方；`aid == "main"` 者亦标记（与内置 main 冲突，安装必拒）。每 listing 的 `extra.id_collision_with = sorted(set(组内其他 listing.id))`（不含自身）。无碰撞 ⇒ `[]`（键恒在）。
-- **形状**：list[str]，元素为**其他碰撞方的 listing.id**（带 kind 前缀，如 `expert:foo-bar`），升序去重。
-- **精确 JSON 例**（中立 demo：`expert:Foo.Bar` 与 `expert:foo-bar` 规范化后同为 `foo-bar`）：
+- **形状**：list[str]，元素为**其他碰撞方的 listing.id**（带 kind 点前缀，如 `expert.foo-bar`），升序去重。
+- **精确 JSON 例**（中立 demo：`expert.foo.bar` 与 `expert.foo-bar` 规范化后同为 `foo-bar`）：
   ```json
-  {"id": "expert:Foo.Bar", "kind": "expert", "extra": {"id_collision_with": ["expert:foo-bar"]}}
-  {"id": "expert:foo-bar", "kind": "expert", "extra": {"id_collision_with": ["expert:Foo.Bar"]}}
+  {"id": "expert.foo.bar", "kind": "expert", "extra": {"id_collision_with": ["expert.foo-bar"]}}
+  {"id": "expert.foo-bar", "kind": "expert", "extra": {"id_collision_with": ["expert.foo.bar"]}}
   ```
   （128→64 截断碰撞同理：两长 id 截断后同值 ⇒ 互标。）
 - **GUI 徽标数据源**：`market.info` → `item.extra.id_collision_with`（同 §5.1，走 info 不走 search 行）。徽标提示「安装将因 id 冲突被拒」，但 listing 在索引中保留（预警非拒装）。
 - **与安装 preflight 一致**：安装期 §8 四级比对（main/registry/批内/规范化碰撞）拒装 `AGENT_ID_CONFLICT`；index-time 预警只覆盖**规范化碰撞**（跨 listing 静态可知），registry 现存/批内碰撞仍由安装 preflight 动态判（index 无法预知运行时 registry）。
-- **验收**：`test_spec008_index_id_collision`——中立 fixture：`expert:Foo.Bar`+`expert:foo-bar` ⇒ 互标 id_collision_with；截断碰撞对 ⇒ 互标；normalize→main 者标记；无碰撞 ⇒ []；跨源碰撞生效。
+- **验收**：`test_spec008_index_id_collision`——中立 fixture：`expert.foo.bar`+`expert.foo-bar` ⇒ 互标 id_collision_with；截断碰撞对 ⇒ 互标；normalize→main 者标记；无碰撞 ⇒ []；跨源碰撞生效。
 
 ## 9. surfaces 增量（CLI/RPC/GUI；不改 SPEC-006 正文）
 
@@ -244,19 +245,19 @@
 - **精确 JSON 例**：
   - expert install（无缺失技能/无警告）：
     ```json
-    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "expert:demo.code-reviewer", "kind": "expert",
+    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "expert.demo.code-reviewer", "kind": "expert",
       "activation": {"agentIds": ["demo-code-reviewer"], "missingSkills": [], "personaWarnings": []}}}
     ```
   - team install（有缺失技能 + 预算警告）：
     ```json
-    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "team:demo-squad", "kind": "team",
+    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "team.demo-squad", "kind": "team",
       "activation": {"agentIds": ["demo-squad-dev", "demo-squad-qa", "demo-squad-lead"],
         "leadAgentId": "demo-squad-lead", "memberAgentIds": ["demo-squad-dev", "demo-squad-qa"],
         "missingSkills": ["demo-lint-pack"], "personaWarnings": ["persona_body_exceeds_injection_budget"]}}}
     ```
   - skill install（**activation 键不出现**，wire 不变）：
     ```json
-    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "skill:demo-pack", "kind": "skill"}}
+    {"ok": true, "data": {"success": true, "operation": "install", "listingId": "skill.demo-pack", "kind": "skill"}}
     ```
 - **验收**：`test_spec008_activation_wire`——expert/team/skill 三例逐键断言（含空数组恒在、leadAgentId/memberAgentIds 仅 team、skill 无 activation 键）；前端 activationOf 消费 `data.activation` 路径断言。
 
@@ -315,7 +316,7 @@
 | A9 | 已存 id/ main / 规范化碰撞 / 批内碰撞 ⇒ AGENT_ID_CONFLICT 拒装零变更 | registry.py:63-64,159-164；agent_ids.py:12-18,22-33；§8 |
 | A10 | sessions.create 参数/键格式/错误码按 §9；webchat 草稿 session_key 约束 | rpc_sessions.py:2550-2557,3074,3300-3310；session_lifecycle.py:149-245,342-348；spike ⑤ |
 | A11 | 目录先于注册；缺目录时 sessions.create → unavailable | execution_workspaces.py:108-117；spike ⑤ |
-| A12 | SPEC-007 §7 条款4（**复合键**，t8 修订+captain 事实更正 m00404/m00409）：AiShifu/AIShifuExpert（zh+en+profession 全同，真重复）仍合并、AIShifuExpert 进 extra.alias；Mia/Morgan 对（zh 各异 en 同）**保留不合并**（稳定）；FBSir×7（zh+en 全同=福帮手/FBSir、profession 各异）合并结局 **HOLD**（profession 扩键裁决：扩则 7 保留、不扩则 7→1）；计数 deduper 现测（不扩键）dupe=69/kept=371、+curated=9/kept=362，最终⟨t11 回填⟩ | SPEC-007 §7（t8 修订）；base.py:1208-1230,1299+ |
+| A12 | SPEC-007 §7 条款4（**五元组**，t8 修订+用户裁决 m03754 扩键含职业+captain 事实更正 m00404/m00409+⟨t11⟩ 回填 m00533）：AiShifu/AIShifuExpert（zh+en+profession 全同，真重复）仍合并单卡、AIShifuExpert 进 extra.alias（**条款4 合并清单仅此 1 条** `expert.aishifuexpert→expert.aishifu`，residual_composite_clusters={}）；Mia/Morgan 对（zh 各异 en 同）**保留不合并**（稳定）；FBSir×7（zh+en 全同=福帮手/FBSir、profession_zh 各异）**五元组下全保留不合并**，继由 L-CURATED 剔 3 低值 id（fbsirmomdialogueexpert/fbsirbeikeyi/liuxueyanxueexpert）⇒ FBSir 品牌最终 5 卡（董秘助手/长文档写作与改稿专家/产业园招商专家/超级独董会 4 + 行业场景研究员 1，后者本不在簇）；omics 系（zh+en 全同 profession 各异）条款4 不合并、3 存活（其余 6 由条款1–3 去重）；**最终计数（真实语料 fork-local，deduper t11 `55247f4f3`、captain 复跑 tests/market 342 绿 exit0 full）：五元组 no-curated excluded={brand:70,broken:10,dupe:61,curated:0}/kept=379，+L-CURATED12 excluded={brand:70,broken:10,dupe:61,curated:12}/kept=367** | SPEC-007 §7（t8 修订）；base.py:1208-1230,1299+ |
 | A13 | activation wire（C）：expert/team/skill 三 JSON 例逐键断言——data.activation 嵌套、agentIds/missingSkills/personaWarnings 恒在（空数组也出现）、leadAgentId/memberAgentIds 仅 team、skill 无 activation 键；前端 activationOf 读 data.activation | §9.1；transaction.py:545-548,568-569；agent_install.py:1059-1078,1150-1157；rpc_market.py:91,95 |
 | A14 | members wire（D）：extra.members 为已解析数组、键集合/可缺性按 §3.1、malformed→{raw}、[] 跳过；GUI 不读 member_json/原始字符串 | §3.1；base.py:596-629,1010-1014；agent_install.py:777 |
 | A15 | installable_kind（E）：persona build 后 installable==true、search/info 行 installable==true、artifact.sha256 64-hex；skill/plugin 回归不变；spec_lint INSTALLABLE_KINDS 含四 kind | §9.2；contracts.py:241-245,1105-1122,966-990；base.py:1784-1792；read_surface.py:298,469；spec_lint.py:688 |
