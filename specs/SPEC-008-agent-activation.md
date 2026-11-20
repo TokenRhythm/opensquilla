@@ -315,7 +315,7 @@
 | A9 | 已存 id/ main / 规范化碰撞 / 批内碰撞 ⇒ AGENT_ID_CONFLICT 拒装零变更 | registry.py:63-64,159-164；agent_ids.py:12-18,22-33；§8 |
 | A10 | sessions.create 参数/键格式/错误码按 §9；webchat 草稿 session_key 约束 | rpc_sessions.py:2550-2557,3074,3300-3310；session_lifecycle.py:149-245,342-348；spike ⑤ |
 | A11 | 目录先于注册；缺目录时 sessions.create → unavailable | execution_workspaces.py:108-117；spike ⑤ |
-| A12 | SPEC-007 §7 条款4（**复合键**，t8 修订）：AiShifu/AIShifuExpert（zh+en 全同）仍合并、AIShifuExpert 进 extra.alias；FBSir×7（zh 各异）/Mia-Morgan 对**不再合并**；excluded.dupe 当前基线=60（单键期），复合键后实测⟨t11 回填⟩ | SPEC-007 §7（t8 修订）；base.py:1208-1230,1299+ |
+| A12 | SPEC-007 §7 条款4（**复合键**，t8 修订+captain 事实更正 m00404/m00409）：AiShifu/AIShifuExpert（zh+en+profession 全同，真重复）仍合并、AIShifuExpert 进 extra.alias；Mia/Morgan 对（zh 各异 en 同）**保留不合并**（稳定）；FBSir×7（zh+en 全同=福帮手/FBSir、profession 各异）合并结局 **HOLD**（profession 扩键裁决：扩则 7 保留、不扩则 7→1）；计数 deduper 现测（不扩键）dupe=69/kept=371、+curated=9/kept=362，最终⟨t11 回填⟩ | SPEC-007 §7（t8 修订）；base.py:1208-1230,1299+ |
 | A13 | activation wire（C）：expert/team/skill 三 JSON 例逐键断言——data.activation 嵌套、agentIds/missingSkills/personaWarnings 恒在（空数组也出现）、leadAgentId/memberAgentIds 仅 team、skill 无 activation 键；前端 activationOf 读 data.activation | §9.1；transaction.py:545-548,568-569；agent_install.py:1059-1078,1150-1157；rpc_market.py:91,95 |
 | A14 | members wire（D）：extra.members 为已解析数组、键集合/可缺性按 §3.1、malformed→{raw}、[] 跳过；GUI 不读 member_json/原始字符串 | §3.1；base.py:596-629,1010-1014；agent_install.py:777 |
 | A15 | installable_kind（E）：persona build 后 installable==true、search/info 行 installable==true、artifact.sha256 64-hex；skill/plugin 回归不变；spec_lint INSTALLABLE_KINDS 含四 kind | §9.2；contracts.py:241-245,1105-1122,966-990；base.py:1784-1792；read_surface.py:298,469；spec_lint.py:688 |
