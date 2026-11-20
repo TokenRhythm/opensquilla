@@ -71,19 +71,42 @@
 - `test_spec007_broken`：12 条断链 id 不出现在 catalog、出现在 `audit/broken.json`。
 - 审计脚本进 `_tools/` 即随仓库版本化；每次 `sq market index build --source local` 输出含 `excluded={brand:70,broken:12,dupe:17}` 计数行。
 
-## 7. L-DUPE 条款4 —— 显示名聚类合并（v3 增量，t2；规范性扩展 SPEC-002 §2.6 L-DUPE）
+## 7. L-DUPE 条款4 —— 显示名聚类合并（v3 增量，t2；t8 修订复合键；规范性扩展 SPEC-002 §2.6 L-DUPE）
 
 > 增量节：§1–6 批准正文不动。任务口径「SPEC-007 §2.6 增条款4」中的 §2.6 实指 **SPEC-002 §2.6** 的 L-DUPE 规则族（SPEC-007 本身无 §2.6）；本节即条款4 的规范落点，与 SPEC-002 §2.6 条款1–3 叠加生效。
+> **t8 修订（用户裁决 m03620）**：聚类键由 t2 的单键（en 优先、回落 zh）改为 **zh+en 复合键元组全等**；单键实现见 `src/opensquilla/market/sources/base.py:1208-1230` `_displayname_cluster_key`（现 `(kind, casefold(strip(displayName_en)))`、en→zh 回落、双空回落 i18n 表）与 `:1299+` `merge_displayname_pairs`，由 deduper t11 按本节改写。tie-break 链与合并语义不变。
 
-- **管线顺序（确定性）**：L-BRAND → L-BROKEN → L-DUPE 条款1–3（同 id 双账本 / 正文全重复 / 既有近重复）→ **条款4**。已被前序规则剔除的条目不参与聚类（不重复计数）。
-- **聚类键**：同 `kind` 内（expert 与 team 各自聚类，团/单同身分 kind 的 §4 裁定不变），键 = `casefold(strip(displayName_en))`；**en 空/缺 ⇒ 回落 `casefold(strip(displayName_zh))`**；两者皆空 ⇒ 不参与条款4（回落条款1–3）。
-- **留最富者（确定性 tie-break 链，逐级判定）**：
+- **管线顺序（确定性）**：L-BRAND → L-BROKEN → L-DUPE 条款1–3（同 id 双账本 / 正文全重复 / 既有近重复）→ **条款4** → **L-CURATED（§8）**。已被前序规则剔除的条目不参与聚类（不重复计数）。
+- **聚类键（复合键，t8）**：同 `kind` 内（expert 与 team 各自聚类，团/单同身分 kind 的 §4 裁定不变），键 = 三元组 `(kind, casefold(strip(displayName_zh)), casefold(strip(displayName_en)))`，**元组逐字段全等才合并**。
+  - 空/缺字段以 **空串 `""`** 参与比较（不回落、不跳过单字段）：zh 空 en 同 ⇒ 键 `("", en)` 与 `(zh, en)` 不等 ⇒ 不合并。
+  - **zh 与 en 双空 ⇒ 不参与条款4**（键返回 None，回落条款1–3）。
+  - **取消** t2 的 en→zh 回落与 i18n 表回落：以原始行 `displayName_zh`/`displayName_en` 值为准（`base.py:1218-1221` 读 `_record.payload` 原始行的口径保留；`:1222-1227` 的回落分支删除）。`listing.name` 仍故意不做回落（默认=id）。
+  - `strip` 去首尾空白、`casefold` 大小写无关，逐字段施加。
+- **留最富者（确定性 tie-break 链，逐级判定；t8 不变）**：
   1. 人格正文长度（去 frontmatter 后字符数，即 `expert_tiers.json` 的 `body_len` 口径）大者胜；
   2. 平 ⇒ frontmatter 已知键（name/description/displayName/profession/color/vibe/emoji/maxTurns/skills）命中数多者胜；
   3. 平 ⇒ `updatedAt` 新者胜；
   4. 平 ⇒ listing.id 字典序（ordinal）小者胜——终局确定性回落，无随机。
-- **合并语义**：存活 listing 记 `extra.alias`（list[str]，被并 listing id 数组；**新约定键**，I3 兼容，SPEC-001 正文不动）；`source` 按条款1 同规则合并数组；被并 id 计入 `excluded.dupe`（与条款1–3 同一计数器）。`extra.dedupe_of` 语义不变（条款1–3 专用），条款4 专用 `extra.alias`，两键不混用。
-- **点名例（语料实例基线，ADR 0004 口径）**：`AiShifu`（experts.csv L305，plugin=ai-shifu，displayName zh=AI师傅 / en=AI-Shifu，author=heshaofu，visibility=all，updatedAt 2026/8/5，正文 1170 字符）与 `AIShifuExpert`（L194，plugin=ai-shifu-expert，displayName 完全相同，author 空，visibility 空，updatedAt 2026/6/29，正文 693 字符）同键聚类 ⇒ **AiShifu 存活**（tie-break 第1级 1170>693 即决；第2/3级同向：frontmatter 更富、更新更晚），`extra.alias=["AIShifuExpert"]`，source 合并 [ai-shifu, ai-shifu-expert]。注：§4「AIShifuExpert promptFile 指向不存在文件」为审计时点快照口径；当前语料快照两文件均在盘（ai-shifu.md 2196B / ai-shifu-expert.md 1207B），条款4 按当前 listing 状态执行，不与 L-BROKEN 历史口径冲突。
-- **计数修订（覆盖 §6 预期，不改 §6 正文）**：`excluded.dupe` 基线 = 17（条款1–3）+ 1（AiShifu 簇）= **18**；§4 净量式 `465−70−12−17−1≈365` 中的「−1」即本条款形式化，净量 ≈365 不变。`sq market index build --source local` 计数行变为 `excluded={brand:70,broken:12,dupe:18}`。
-- **边界用例**：en 缺省回落 zh（构造 en 空/zh 同值的两条目断言合并）；zh/en 皆空不聚类；跨 kind 同显示名不合并；`AI-Shifu` vs `ai-shifu` casefold 同键；首尾空白 strip 后同键；tie-break 第4级构造（正文等长、键数等同、日期同 ⇒ id 字典序小者存活）。
-- **验收（并入 V2）**：`test_spec007_dedupe_displayname`——中立 fixture：两 expert 同显示名（`Demo Guru`/`demo guru`）不同 id，正文 200 vs 100 字符 ⇒ 留 200 者、`extra.alias` 记被并 id、`excluded.dupe` +1；tie-break 逐级构造断言；跨 kind 不合并断言。AiShifu 实例断言（存活=AiShifu、alias=[AIShifuExpert]、dupe=18）仅 fork-local 审计复跑，不进上游 PR（PR 中立）。
+- **合并语义（t8 不变）**：存活 listing 记 `extra.alias`（list[str]，被并 listing id 数组；**新约定键**，I3 兼容，SPEC-001 正文不动）；`source` 按条款1 同规则合并数组；被并 id 计入 `excluded.dupe`（与条款1–3 同一计数器）。`extra.dedupe_of` 语义不变（条款1–3 专用），条款4 专用 `extra.alias`，两键不混用。
+- **点名例（语料实例基线，ADR 0004 口径；t8 复合键裁定）**：
+  - **仍合并**：`AiShifu`（experts.csv L305，plugin=ai-shifu，displayName zh=AI师傅 / en=AI-Shifu，author=heshaofu，visibility=all，updatedAt 2026/8/5，正文 1170 字符）与 `AIShifuExpert`（L194，plugin=ai-shifu-expert，displayName **zh+en 完全相同**，author 空，visibility 空，updatedAt 2026/6/29，正文 693 字符）复合键全等 ⇒ **AiShifu 存活**（tie-break 第1级 1170>693 即决），`extra.alias=["AIShifuExpert"]`，source 合并 [ai-shifu, ai-shifu-expert]。注：§4「AIShifuExpert promptFile 指向不存在文件」为审计时点快照口径；当前语料快照两文件均在盘（ai-shifu.md 2196B / ai-shifu-expert.md 1207B），条款4 按当前 listing 状态执行，不与 L-BROKEN 历史口径冲突。
+  - **不再合并（复合键收紧）**：`FBSir` 系 7 条（共享 displayName_en，但 **displayName_zh 各异**）单键期被聚为一簇，复合键下 zh 字段不等 ⇒ **7 条各自保留**；`Mia`/`Morgan` 对（zh 名各异、en 同名）同理 **保留不合并**。点名依据 = t8 任务书（m00223，引 deduper 实测与用户裁决 m03620）；各条精确 zh/en 值以 deduper t11 报告回填，本节不臆造字面。
+- **计数注记（t8 改当前基线；覆盖 §6 预期，不改 §6 正文）**：当前语料快照（单键条款4 实现期）实测 `excluded={brand:…, broken:10, dupe:60}`、`kept=380`（expert+team；t8 任务书口径）。**复合键改写后** dupe/kept 实测数由 deduper t11 提供，先留占位 `dupe=⟨t11⟩ / kept=⟨t11⟩`（FBSir×7、Mia/Morgan 等簇解散 ⇒ dupe 下降、kept 上升）。§6 历史审计快照 `excluded={brand:70,broken:12,dupe:17}` 与 §4 净量式不改写（审计时点口径）；t2 的「dupe=18」预期作废。
+- **边界用例（t8 复合键，每条可测）**：zh+en 双字段全等 ⇒ 合并；**同 en 异 zh ⇒ 不合并**（FBSir 型）；**同 zh 异 en ⇒ 不合并**；zh 空 en 同 ⇒ 键 `("",en)`≠`(zh,en)` 不合并；zh/en 双空 ⇒ 不聚类；跨 kind 同显示名不合并；`AI-Shifu` vs `ai-shifu` casefold 同键；首尾空白 strip 后同键；tie-break 第4级构造（正文等长、键数等同、日期同 ⇒ id 字典序小者存活）。
+- **验收（并入 V2；t8 复合键 fixture）**：`test_spec007_dedupe_displayname`——中立 fixture：①两 expert zh+en 双字段同值（`Demo Guru`/`demo guru` 大小写变体）不同 id、正文 200 vs 100 字符 ⇒ 留 200 者、`extra.alias` 记被并 id、`excluded.dupe` +1；②两 expert 同 en 异 zh ⇒ **两条均保留**、dupe 不增；③同 zh 异 en ⇒ 两条均保留；④zh/en 双空 ⇒ 不聚类；⑤跨 kind 不合并；⑥tie-break 逐级构造断言。AiShifu 实例断言（存活=AiShifu、alias=[AIShifuExpert]）与复合键后 dupe/kept 计数仅 fork-local 审计复跑（计数=⟨t11⟩），不进上游 PR（PR 中立）。
+
+## 8. L-CURATED —— 低价值专家清单剔除（v3 增量，t8；通用机制，PR 中立）
+
+> 增量节：§1–7 不动。用户裁决（m03620 同轮）：低价值专家按**本地源配置清单**剔除。机制通用、与具体语料解耦——**具体 id 是本地数据，不入仓**；代码/测试只用中立 demo id（ADR 0004 / SPEC-007 PR 中立注先例）。
+
+- **配置落点（源级字段）**：`<market home>/market/sources.json` 的 local 源条目增 `exclude_ids` 数组（与既有 `root` 同级；sources.json 形态见 `src/opensquilla/market/read_surface.py:20-27` docstring `{"local":{"<name>":{"root":…}}}`）：
+  ```json
+  {"local": {"corpus": {"root": "<本地语料目录>", "exclude_ids": ["expert:demo-low-value", "team:demo-stale-squad"]}}}
+  ```
+  `exclude_ids` 缺省/空数组 ⇒ 无操作（不剔除）。该文件属用户本地配置，**不进上游 PR**。
+- **匹配口径（确定性）**：按剔除行**本应携带的 listing.id**（kind 前缀 + 原始 id，与 `base.py:802-806` `_audit_listing_id` 同一推导）精确匹配（区分大小写、 ordinal）；命中即剔除。清单只匹配 listing.id，不做模糊/子串/显示名匹配。
+- **管线顺序**：L-BRAND → L-BROKEN → L-DUPE 条款1–4 → **L-CURATED（末位）**。挂在 `merge_displayname_pairs`（`base.py:777`）之后、`_parse_listing_payload`（`base.py:779`）之前；已被前序规则剔除的行不重复计入 curated。
+- **reason 标签 + 独立计数**：剔除记 `reason="curated"`；`excluded.curated` 为**独立计数器**（不并入 dupe/brand/broken）。落点：`build_catalog` totals 字典增 `"curated"`（`base.py:1749`）、per-source audit 文件三元组增 `("curated","curated_excluded.json")`（`base.py:1853`）、`count_line`（`base.py:1905-1906`）输出 `excluded={brand:…,broken:…,dupe:…,curated:…} kept=N`。
+- **审计工件**：每 local 源 `curated_excluded.json`，逐条 `{id:<listing.id>, reason:"curated", source:<源 identifier>}`（与 branded_excluded.json/broken.json 同风格，`base.py:1853`）。
+- **禁止**：不把具体语料 id 硬编码进适配器/测试；不在代码内建「低价值」启发式（剔除完全由用户本地清单驱动，确定性、可审计、可撤销）。
+- **验收（并入 V2）**：`test_spec007_curated_exclude`——中立 fixture：源配置 `exclude_ids=["expert:demo-low-value"]` ⇒ build 后该 listing 不在 catalog、`excluded.curated=1`、`curated_excluded.json` 记 reason=curated；未列名 id 不受影响；`exclude_ids` 空/缺 ⇒ curated=0 无操作；清单含已被 L-BRAND/L-DUPE 剔除的 id ⇒ 不重复计数（curated 只计前序存活者）。
