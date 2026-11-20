@@ -207,8 +207,15 @@ async function refreshSidebar(): Promise<void> {
 }
 
 onMounted(async () => {
+  // F9: the installed-badge cross-check reads the live agents.list roster, which
+  // is a general gateway capability independent of the market.* surface. Refresh
+  // it on every mount even when market capabilities negotiate late (the guard
+  // below would otherwise skip it on a fresh navigation, leaving the persisted
+  // activations without a live roster to verify against). refreshAgents awaits
+  // rpc readiness internally, so calling it before the guard is safe.
+  void market.refreshAgents()
   if (!market.searchSupported.value) return
-  await Promise.all([runSearch(), refreshSidebar(), market.refreshAgents()])
+  await Promise.all([runSearch(), refreshSidebar()])
 })
 
 function openDetails(listingId: string): void {

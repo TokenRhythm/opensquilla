@@ -6,6 +6,9 @@ import {
   marketFailureMessage,
   riskMarkerTone,
   useMarket,
+  MARKET_ACTIVATIONS_STORAGE_KEY,
+  loadPersistedActivations,
+  savePersistedActivations,
 } from '@/composables/market/useMarket'
 import { SessionLifecycleError } from '@/modules/sessionLifecycle'
 import type { MarketListingPayload, MarketResultData, MarketSearchRow } from '@/types/market'
@@ -332,6 +335,8 @@ describe('useMarket SPEC-008 activation surface', () => {
     agentMocks.listCalls = 0
     sessionMocks.calls = []
     sessionMocks.error = null
+    // F9: persistence tests share localStorage; isolate every case.
+    localStorage.clear()
   })
 
   it('marks an expert installed only when its normalized id is in agents.list', async () => {
@@ -499,5 +504,131 @@ describe('useMarket SPEC-008 activation surface', () => {
     // Team lead unknown: no info cached, no activation recorded.
     expect(await market.startConversation(TEAM_ROW)).toMatchObject({ ok: false, code: 'invalid' })
     expect(sessionMocks.calls).toHaveLength(0)
+  })
+})
+
+// F9 (t14): the team roster/lead must survive a page reload. The slim search row
+// carries no extra.members and the info cache is lazy, so the activation map is
+// persisted to localStorage and re-hydrated by a fresh composable instance. The
+// installed badge still cross-checks the live agents.list, so an uninstall
+// elsewhere (or a partial roster) retires the badge even with a persisted map.
+const TEAM_ACTIVATION = {
+  agentIds: ['demo-dev', 'demo-lead'],
+  leadAgentId: 'demo-lead',
+  memberAgentIds: ['demo-dev'],
+  missingSkills: ['demo.deploy'],
+  personaWarnings: [],
+}
+
+function installActivationHandler(block: Record<string, unknown>) {
+  return (method: string) => {
+    if (method === 'market.install') {
+      return { ok: true, data: { success: true, activation: block } }
+    }
+    return { ok: true, data: { success: true } }
+  }
+}
+
+describe('useMarket F9 activation persistence across reload', () => {
+  beforeEach(() => {
+    mocks.calls = []
+    mocks.methods = [...MARKET_METHODS_ALL]
+    mocks.handler = installActivationHandler(TEAM_ACTIVATION)
+    agentMocks.agents = []
+    agentMocks.listCalls = 0
+    sessionMocks.calls = []
+    sessionMocks.error = null
+    localStorage.clear()
+  })
+
+  it('keeps the team installed badge + chat lead after a reload (no drawer opened)', async () => {
+    // Session A installs the team; the activation map is persisted.
+    const a = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await a.attemptInstall(TEAM_ROW.id, false)
+    expect(localStorage.getItem(MARKET_ACTIVATIONS_STORAGE_KEY)).toBeTruthy()
+
+    // Session B = a fresh page load: new instance, full roster registered, and
+    // crucially NO openInfo — the roster must come from persisted storage.
+    agentMocks.agents = [{ id: 'demo-dev' }, { id: 'demo-lead' }]
+    const b = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await b.refreshAgents()
+    expect(b.isListingInstalled(TEAM_ROW)).toBe(true)
+    expect(b.conversationAgentId(TEAM_ROW)).toBe('demo-lead')
+    expect(b.missingSkillsFor(TEAM_ROW)).toEqual(['demo.deploy'])
+    // The slim row alone (no info cache) still resolves the roster.
+    expect(infoCallCount()).toBe(0)
+  })
+
+  it('keeps the expert installed badge after a reload (no regression)', async () => {
+    mocks.handler = installActivationHandler({
+      agentIds: ['demo-code-reviewer'],
+      missingSkills: [],
+      personaWarnings: [],
+    })
+    const a = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await a.attemptInstall(EXPERT_ROW.id, false)
+
+    agentMocks.agents = [{ id: 'demo-code-reviewer' }]
+    const b = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await b.refreshAgents()
+    expect(b.isListingInstalled(EXPERT_ROW)).toBe(true)
+    expect(b.conversationAgentId(EXPERT_ROW)).toBe('demo-code-reviewer')
+  })
+
+  it('drops the team badge after uninstall + reload (persisted map cleared)', async () => {
+    const a = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await a.attemptInstall(TEAM_ROW.id, false)
+    agentMocks.agents = []
+    await a.attemptUninstall(TEAM_ROW.id)
+    // Uninstall removes the persisted entry entirely.
+    expect(localStorage.getItem(MARKET_ACTIVATIONS_STORAGE_KEY)).toBeNull()
+
+    // Even with the roster still registered elsewhere, a fresh load has no
+    // activation record and no session signal -> no badge.
+    agentMocks.agents = [{ id: 'demo-dev' }, { id: 'demo-lead' }]
+    const b = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await b.refreshAgents()
+    expect(b.isListingInstalled(TEAM_ROW)).toBe(false)
+    expect(b.conversationAgentId(TEAM_ROW)).toBe('')
+  })
+
+  it('cross-checks the live agents.list: a partial roster retires the badge despite persistence', async () => {
+    const a = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await a.attemptInstall(TEAM_ROW.id, false)
+
+    // Uninstall elsewhere removed one member; the persisted map still lists both.
+    agentMocks.agents = [{ id: 'demo-lead' }]
+    const b = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await b.refreshAgents()
+    expect(b.isListingInstalled(TEAM_ROW)).toBe(false)
+
+    // Full roster restored -> badge returns without any new install.
+    agentMocks.agents = [{ id: 'demo-dev' }, { id: 'demo-lead' }]
+    await b.refreshAgents()
+    expect(b.isListingInstalled(TEAM_ROW)).toBe(true)
+  })
+
+  it('ignores malformed persisted storage and invalid entries', () => {
+    localStorage.setItem(MARKET_ACTIVATIONS_STORAGE_KEY, '{not json')
+    expect(loadPersistedActivations()).toEqual({})
+
+    localStorage.setItem(MARKET_ACTIVATIONS_STORAGE_KEY, JSON.stringify([1, 2]))
+    expect(loadPersistedActivations()).toEqual({})
+
+    localStorage.setItem(MARKET_ACTIVATIONS_STORAGE_KEY, JSON.stringify({
+      'team.bad': { agentIds: [] }, // no agents -> dropped by the §9.1 gate
+      'team.ok': TEAM_ACTIVATION,
+      'team.null': null,
+    }))
+    const map = loadPersistedActivations()
+    expect(Object.keys(map)).toEqual(['team.ok'])
+    expect(map['team.ok'].leadAgentId).toBe('demo-lead')
+  })
+
+  it('removes the storage key when the persisted map empties', () => {
+    savePersistedActivations({ 'team.demo-squad': TEAM_ACTIVATION })
+    expect(localStorage.getItem(MARKET_ACTIVATIONS_STORAGE_KEY)).toBeTruthy()
+    savePersistedActivations({})
+    expect(localStorage.getItem(MARKET_ACTIVATIONS_STORAGE_KEY)).toBeNull()
   })
 })

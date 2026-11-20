@@ -198,6 +198,8 @@ beforeEach(() => {
     key: 'agent:demo-code-reviewer:webchat:cafe1234',
     sessionId: 'sess-demo',
   }))
+  // F9: activations persist to localStorage; isolate every mounted view.
+  localStorage.clear()
 })
 
 afterEach(() => {

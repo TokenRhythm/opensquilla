@@ -97,6 +97,52 @@ export type MarketChatResult =
 /** Minimal listing reference the activation helpers need (row or info payload). */
 export type MarketRowRef = Pick<MarketSearchRow, 'id' | 'kind'>
 
+/**
+ * F9 (t14): the team roster/lead only exists in the install activation block or
+ * the lazy info cache — the slim search row carries no `extra.members`. A page
+ * reload loses both, so the installed badge/chat entry vanished for teams
+ * (experts survive because their agent id derives from the listing id). Persist
+ * the activation map across reloads; the badge still cross-checks the live
+ * `agents.list`, so an uninstall elsewhere retires it correctly.
+ */
+export const MARKET_ACTIVATIONS_STORAGE_KEY = 'opensquilla.market.activations.v1'
+
+/**
+ * Read the persisted activation map. Each entry is re-validated through
+ * `activationOf` (the same §9.1 shape gate as a live install result), so
+ * malformed or stale storage never injects a bad roster. Absent/blocked storage
+ * (private mode, SSR, quota) degrades to an empty map — the badge is best-effort.
+ */
+export function loadPersistedActivations(): Record<string, MarketActivation> {
+  try {
+    if (typeof localStorage === 'undefined') return {}
+    const raw = localStorage.getItem(MARKET_ACTIVATIONS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, MarketActivation> = {}
+    for (const [listingId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const activation = activationOf({ activation: value } as MarketResultData)
+      if (activation) out[listingId] = activation
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Persist the activation map; storage failures are non-fatal. */
+export function savePersistedActivations(map: Record<string, MarketActivation>): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const entries = Object.entries(map)
+    if (!entries.length) localStorage.removeItem(MARKET_ACTIVATIONS_STORAGE_KEY)
+    else localStorage.setItem(MARKET_ACTIVATIONS_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Quota / private-mode failures must not break the panel.
+  }
+}
+
 export function useMarket(
   catalogOverride?: MarketCatalog | null,
   agentCatalogOverride?: AgentCatalog | null,
@@ -368,6 +414,8 @@ export function useMarket(
         const activation = activationOf(result)
         if (activation) {
           activations.value = { ...activations.value, [listingId]: activation }
+          // F9: persist so the team roster/lead survive a reload.
+          savePersistedActivations(activations.value)
         }
         void refreshAgents()
       }
@@ -400,12 +448,12 @@ export function useMarket(
         invalidateInfo(listingId)
         markUninstalled(listingId)
         // SPEC-008 §7: uninstall deletes the agents; forget the activation
-        // record and re-read agents.list so the badge/entry retire at once.
-        if (activations.value[listingId]) {
-          const next = { ...activations.value }
-          delete next[listingId]
-          activations.value = next
-        }
+        // record (memory + persisted) and re-read agents.list so the badge/entry
+        // retire at once.
+        const next = { ...activations.value }
+        delete next[listingId]
+        activations.value = next
+        savePersistedActivations(next)
         void refreshAgents()
       }
       return result
@@ -448,11 +496,12 @@ export function useMarket(
   }
 
   /**
-   * Activation blocks returned by successful expert/team installs this page
-   * session (§9). They supply the team roster + lead when the slim search row
-   * and the (possibly unopened) info cache cannot.
+   * Activation blocks from successful expert/team installs (§9), hydrated from
+   * localStorage so the team roster + lead survive a page reload (F9). They
+   * supply the roster when the slim search row and the (possibly unopened) info
+   * cache cannot. The installed badge still cross-checks the live `agents.list`.
    */
-  const activations = ref<Record<string, MarketActivation>>({})
+  const activations = ref<Record<string, MarketActivation>>(loadPersistedActivations())
 
   /** Agent ids a listing is expected to register, from the best source available. */
   function expectedAgentIds(row: MarketRowRef): string[] {
