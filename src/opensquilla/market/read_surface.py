@@ -621,7 +621,15 @@ def configured_sources(
     for name, entry in _local_entries(registry).items():
         root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
         root = Path(root_raw) if root_raw else None
-        sources.append(LocalSource(root, brand_lexicon=brand_lexicon))
+        # L-CURATED (SPEC-007 §8): the source-level exclude_ids list rides
+        # beside root in the user's registry; absent/empty ⇒ no-op.
+        exclude_raw = entry.get("exclude_ids") if isinstance(entry, dict) else None
+        exclude_ids = (
+            [str(item) for item in exclude_raw]
+            if isinstance(exclude_raw, (list, tuple))
+            else []
+        )
+        sources.append(LocalSource(root, brand_lexicon=brand_lexicon, exclude_ids=exclude_ids))
     pending_taps: list[tuple[str, str]] = []
     for repo in add_taps:
         pending_taps.append((str(repo), ""))

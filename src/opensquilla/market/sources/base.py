@@ -31,7 +31,7 @@ import json
 import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -568,9 +568,36 @@ def _listing_safe_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], "Dra
     return safe, record if isinstance(record, DraftRecord) else None
 
 
+def _pending_bundle_digest(payload: dict[str, Any], diagnostics: Sequence[Any]) -> bool:
+    """SPEC-008 §9.2: a local bundle row whose only parse failure is the missing
+    artifact digest.  Local rows intentionally carry no digest until index-build
+    stamping (``map_row_to_listing`` drops the empty-sha artifact), so the
+    transient I2 ``LISTING_ARTIFACT_MISSING`` must not drop the draft before the
+    stamp loop supplies the real sha256.
+    """
+
+    if not payload.get("description_file") or payload.get("artifact") is not None:
+        return False
+    return {getattr(d, "code", "") for d in diagnostics} == {"LISTING_ARTIFACT_MISSING"}
+
+
 def _parse_listing_payload(payload: dict[str, Any]) -> tuple["contracts.Listing | None", "DraftRecord | None"]:
     safe, record = _listing_safe_payload(payload)
-    listing, _ = contracts.Listing.try_from_payload(safe)
+    listing, diagnostics = contracts.Listing.try_from_payload(safe)
+    if listing is None and _pending_bundle_digest(safe, diagnostics):
+        # Parse with a transient well-formed bundle artifact so the draft
+        # survives, then null it: the stamp loop keys on ``artifact is None or
+        # not artifact.sha256`` and fills the real digest (a placeholder sha
+        # would otherwise short-circuit stamping).
+        probe = dict(safe)
+        probe["artifact"] = {
+            "mode": "bundle",
+            "ref": str(safe.get("description_file", "")),
+            "sha256": "0" * 64,
+        }
+        candidate, _probe_diags = contracts.Listing.try_from_payload(probe)
+        if candidate is not None:
+            listing = replace(candidate, artifact=None)
     return listing, record
 
 
@@ -656,6 +683,7 @@ class LocalSource:
         brand_lexicon: lf.BrandLexicon | None = None,
         brand_lexicon_path: Path | None = None,
         records: Sequence[Mapping[str, Any]] | None = None,
+        exclude_ids: Sequence[str] | None = None,
     ) -> None:
         if brand_lexicon is None and brand_lexicon_path is not None:
             brand_lexicon = lf.load_brand_lexicon(brand_lexicon_path)
@@ -668,6 +696,10 @@ class LocalSource:
         self._root = Path(root) if root is not None else None
         self._lexicon = brand_lexicon
         self._records = list(records) if records is not None else None
+        #: L-CURATED (SPEC-007 §8): listing ids the user's local source config
+        #: excludes at build time.  Exact, case-sensitive ordinal match against
+        #: the normalized listing.id; empty/missing ⇒ no-op.
+        self._exclude_ids = frozenset(str(item) for item in (exclude_ids or ()))
         self.id = f"local:{self._root.name}" if self._root is not None else "local:records"
         self.last_audit: dict[str, Any] = {}
         #: featuredScenes.csv drafts, kept out of the row pipeline (see
@@ -776,8 +808,33 @@ class LocalSource:
         # so earlier drops never cluster (and never double-count).
         kept, displayname_merged = merge_displayname_pairs(kept, root=self._root)
 
+        # L-CURATED (SPEC-007 §8): pipeline-last exclusion by the user's
+        # source-configured listing ids.  Runs on the clause-4 survivors, so
+        # rows earlier rules already dropped never reach here (no double
+        # count).  ``kept`` stays the pre-curated survivor list for the dedupe
+        # audit below — a cluster whose survivor is curated away still keeps
+        # its merge provenance; curation is a separate rule with its own tally.
+        curated_entries: list[dict[str, Any]] = []
+        kept_for_drafts = kept
+        if self._exclude_ids:
+            kept_for_drafts = []
+            for payload in kept:
+                listing_id = str(payload.get("id", ""))
+                if listing_id in self._exclude_ids:
+                    source_obj = payload.get("source")
+                    identifier = (
+                        str(source_obj.get("identifier", ""))
+                        if isinstance(source_obj, dict)
+                        else str(source_obj or "")
+                    )
+                    curated_entries.append(
+                        {"id": listing_id, "reason": "curated", "source": identifier}
+                    )
+                else:
+                    kept_for_drafts.append(payload)
+
         drafts: list[ListingDraft] = []
-        for payload in kept:
+        for payload in kept_for_drafts:
             listing, record = _parse_listing_payload(payload)
             if listing is None:
                 continue
@@ -791,7 +848,10 @@ class LocalSource:
             builder=BUILDER,
             source_id=self.id,
             dedupe_pairs=dedupe_entries,
-            extra_sections={"mention": mention_entries(outcome.brand_mention_ids, outcome.kept)},
+            extra_sections={
+                "mention": mention_entries(outcome.brand_mention_ids, outcome.kept),
+                "curated": curated_entries,
+            },
             row_id_of=None,
         )
         audit["counts"]["kept"] = len(drafts)
@@ -1205,29 +1265,26 @@ _UPDATED_AT_FORMATS = (
 )
 
 
-def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str] | None:
-    """``(kind, casefold(strip(displayName_en)))`` — SPEC-007 §7 cluster key.
+def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    """``(kind, casefold(strip(zh)), casefold(strip(en)))`` — SPEC-007 §7
+    composite cluster key (t8 revision).
 
-    Empty/missing ``displayName_en`` falls back to ``displayName_zh``; both
-    empty ⇒ ``None`` (the row never joins a clause-4 cluster).  The raw row
-    values are read first (the mapped i18n name is length-capped); payloads
-    without a DraftRecord fall back to the i18n table.  The listing ``name``
-    field is deliberately NOT a fallback — it defaults to the id.
+    The triple must match field-by-field: the same ``en`` with a different
+    ``zh`` (or vice versa) never merges.  Empty/missing fields participate as
+    the empty string ``""`` (no fallback, no single-field skip); ``zh`` and
+    ``en`` both empty ⇒ ``None`` (the row never joins a clause-4 cluster).
+    Only the raw row ``displayName_zh``/``displayName_en`` values are read —
+    the t2 en→zh and i18n-table fallbacks are removed, and the listing
+    ``name`` field is deliberately NOT a fallback (it defaults to the id).
     """
 
     record = payload.get("_record")
     raw = record.payload if isinstance(record, DraftRecord) else {}
-    en = _row_get(raw, "displayName_en").strip()
-    zh = _row_get(raw, "displayName_zh").strip()
-    if not en and not zh:
-        i18n = payload.get("i18n")
-        if isinstance(i18n, dict):
-            en = str((i18n.get("en") or {}).get("name", "")).strip()
-            zh = str((i18n.get("zh") or {}).get("name", "")).strip()
-    label = en or zh
-    if not label:
+    zh = _row_get(raw, "displayName_zh").strip().casefold()
+    en = _row_get(raw, "displayName_en").strip().casefold()
+    if not zh and not en:
         return None
-    return (str(payload.get("kind", "")), label.casefold())
+    return (str(payload.get("kind", "")), zh, en)
 
 
 def _prompt_richness_of(payload: Mapping[str, Any], root: Path | None) -> tuple[int, int]:
@@ -1303,10 +1360,11 @@ def merge_displayname_pairs(
 
     Runs AFTER clauses 1–3 (``dedupe_records`` / ``dedupe_same_payload`` /
     ``merge_alias_pairs``): rows those rules already dropped never reach
-    this pass, so nothing is counted twice.  Within one ``kind``, rows
-    sharing ``casefold(strip(displayName_en))`` (empty en falls back to zh;
-    both empty ⇒ no cluster) fold into the richest survivor under a
-    four-level deterministic tie-break:
+    this pass, so nothing is counted twice.  Within one ``kind``, rows whose
+    composite key ``(kind, casefold(strip(displayName_zh)),
+    casefold(strip(displayName_en)))`` matches field-by-field (empty fields
+    participate as ""; both empty ⇒ no cluster) fold into the richest
+    survivor under a four-level deterministic tie-break:
 
     1. prompt body length (frontmatter stripped) — longer wins;
     2. frontmatter known-key count — more wins;
@@ -1622,6 +1680,7 @@ def _map_and_filter_records(
     lexicon: lf.BrandLexicon,
     *,
     root: Path | None,
+    exclude_ids: Sequence[str] = (),
 ) -> tuple[list[ListingDraft], dict[str, Any]]:
     """The shared local pipeline: filter → map → merge → parse (SPEC-002 §2.6).
 
@@ -1632,7 +1691,7 @@ def _map_and_filter_records(
     ``kept_ids`` so the caller can retarget collision provenance into it).
     """
 
-    drafts_source = LocalSource(root, brand_lexicon=lexicon, records=records)
+    drafts_source = LocalSource(root, brand_lexicon=lexicon, records=records, exclude_ids=exclude_ids)
     if root is not None:
         drafts_source.id = f"local:{Path(root).name}"
     drafts, audit = drafts_source._map_and_filter(records)
@@ -1729,6 +1788,7 @@ def build_catalog(
     local_records: dict[str, list[Any]] = {}
     local_roots: dict[str, Path | None] = {}
     local_lexicons: dict[str, lf.BrandLexicon] = {}
+    local_excludes: dict[str, frozenset[str]] = {}
     foreign: list[Any] = []
     for source in sources:
         if isinstance(source, LocalSource):
@@ -1736,6 +1796,7 @@ def build_catalog(
             key = f"local:{source._root}" if source._root is not None else source.id
             local_records.setdefault(key, []).extend(records)
             local_roots.setdefault(key, source._root)
+            local_excludes[key] = local_excludes.get(key, frozenset()) | source._exclude_ids
             lex = source._lexicon
             if lex is not None and key not in local_lexicons:
                 local_lexicons[key] = lex
@@ -1746,11 +1807,11 @@ def build_catalog(
 
     drafts, audits, _ = discover_all(foreign)
     audits = list(audits)
-    totals = {"brand": 0, "broken": 0, "dupe": 0, "mention": 0}
+    totals = {"brand": 0, "broken": 0, "dupe": 0, "curated": 0, "mention": 0}
     local_audits: list[dict[str, Any]] = []
     for audit in audits:
         counts = audit.setdefault("counts", {})
-        for rule in ("brand", "broken", "dupe", "mention"):
+        for rule in ("brand", "broken", "dupe", "curated", "mention"):
             value = counts.get(rule)
             if isinstance(value, int):
                 totals[rule] += value
@@ -1763,12 +1824,17 @@ def build_catalog(
 
     for key, records in local_records.items():
         lexicon = local_lexicons.get(key) or local_lexicons.get("default") or lf.BrandLexicon()
-        local_drafts, audit = _map_and_filter_records(records, lexicon, root=local_roots[key])
+        local_drafts, audit = _map_and_filter_records(
+            records,
+            lexicon,
+            root=local_roots[key],
+            exclude_ids=sorted(local_excludes.get(key, frozenset())),
+        )
         drafts.extend(local_drafts)
         audits.append(audit)
         local_audits.append(audit)
         audit_counts = audit.setdefault("counts", {})
-        for rule in ("brand", "broken", "mention"):
+        for rule in ("brand", "broken", "curated", "mention"):
             value = audit_counts.get(rule)
             if isinstance(value, int):
                 totals[rule] += value
@@ -1850,7 +1916,7 @@ def build_catalog(
         _write_json_atomic(audit_dir / f"{source_name}.audit.json", audit)
         # SPEC-002 §2.6 audit file names for the local rules
         if str(audit.get("source", "")).startswith("local"):
-            for rule, file_name in (("brand", "branded_excluded.json"), ("broken", "broken.json"), ("dupe", "dedupe.json")):
+            for rule, file_name in (("brand", "branded_excluded.json"), ("broken", "broken.json"), ("dupe", "dedupe.json"), ("curated", "curated_excluded.json")):
                 entries = (audit.get("rules") or {}).get(rule) or []
                 _write_json_atomic(
                     audit_dir / file_name,
@@ -1905,10 +1971,11 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 def count_line(summary: Mapping[str, Any]) -> str:
     """The SPEC-002 §2.6 / SPEC-007 §6 count line: ``excluded={...} kept=N``.
 
-    Rules print in their §2.6 declaration order (brand, broken, dupe)
-    regardless of the order totals happen to carry.
+    Rules print in their §2.6 declaration order (brand, broken, dupe) plus
+    the SPEC-007 §8 L-CURATED tally (curated), regardless of the order totals
+    happen to carry.
     """
 
     excluded = summary.get("excluded", {})
-    parts = ",".join(f"{rule}:{excluded.get(rule, 0)}" for rule in ("brand", "broken", "dupe"))
+    parts = ",".join(f"{rule}:{excluded.get(rule, 0)}" for rule in ("brand", "broken", "dupe", "curated"))
     return f"excluded={{{parts}}} kept={summary.get('kept', 0)}"

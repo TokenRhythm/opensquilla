@@ -1,5 +1,5 @@
-"""SPEC-002 §2.6 / SPEC-007 §6: every count line must report the exclusion
-totals — ``excluded={brand:N,broken:N,dupe:N}`` — per source build.
+"""SPEC-002 §2.6 / SPEC-007 §6/§8: every count line must report the exclusion
+totals — ``excluded={brand:N,broken:N,dupe:N,curated:N}`` — per source build.
 
 The corpus build (session fixture) is the canonical case; the bundled source
 is the no-filter case (persona/skill rows carry nothing to exclude); a tap
@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parents[2]
 CORPUS = REPO / "tests" / "market" / "fixtures" / "corpus"
 
 COUNT_LINE_RE = re.compile(
-    r"^excluded=\{brand:(\d+),broken:(\d+),dupe:(\d+)\} kept=(\d+)$"
+    r"^excluded=\{brand:(\d+),broken:(\d+),dupe:(\d+),curated:(\d+)\} kept=(\d+)$"
 )
 
 
@@ -32,8 +32,9 @@ def test_corpus_count_line_reports_baseline(corpus_run):
     line = corpus_run["count_line"]
     match = COUNT_LINE_RE.match(line)
     assert match, f"count line malformed: {line!r}"
-    brand, broken, dupe, kept = (int(g) for g in match.groups())
+    brand, broken, dupe, curated, kept = (int(g) for g in match.groups())
     assert (brand, broken, dupe) == (70, 12, 17), line
+    assert curated == 0, line  # L-CURATED is opt-in; the fixture excludes none
     assert kept == corpus_run["summary"]["kept"]
     ground = corpus_run["ground"]["counts"]
     assert {"brand": brand, "broken": broken, "dupe": dupe} == {
@@ -69,7 +70,7 @@ def test_bundled_source_count_line_is_zero_exclusions(tmp_path):
     )
     line = count_line(summary)
     assert expected_kept > 0, "bundled tree unexpectedly empty"
-    assert line == f"excluded={{brand:0,broken:0,dupe:0}} kept={expected_kept}"
+    assert line == f"excluded={{brand:0,broken:0,dupe:0,curated:0}} kept={expected_kept}"
     assert summary["kept"] == expected_kept
 
 

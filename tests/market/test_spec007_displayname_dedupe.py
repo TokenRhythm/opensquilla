@@ -1,12 +1,15 @@
-"""SPEC-007 §7 (L-DUPE clause 4): display-name cluster merge.
+"""SPEC-007 §7 (L-DUPE clause 4): display-name cluster merge — composite key.
 
-The shared fixture corpus carries no residual display-name cluster (its
+t8 revision: the cluster key is the triple ``(kind, casefold(strip(zh)),
+casefold(strip(en)))`` matched field-by-field.  Empty fields participate as
+""; both empty ⇒ no cluster; the t2 en→zh / i18n fallbacks are gone.  The
+shared fixture corpus carries no residual composite cluster (its
 AishiFu/AishiLegacy pair has *different* display names and merges under the
 clause-3 alias_of rule), so every test here builds its own neutral
 mini-corpus under tmp_path — the spec's acceptance pair is two experts
-sharing "Demo Guru" with bodies of 200 vs 100 characters.  Rebuild evidence
-(count line, kept ids, extra.alias, dedupe sidecar) is asserted end-to-end
-through build_catalog; no real corpus path appears in this file.
+sharing zh+en "Demo Guru" with bodies of 200 vs 100 characters.  Rebuild
+evidence (count line, kept ids, extra.alias, dedupe sidecar) is asserted
+end-to-end through build_catalog; no real corpus path appears in this file.
 """
 
 from __future__ import annotations
@@ -17,7 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from opensquilla.market.sources import LocalSource, build_catalog, count_line
-from opensquilla.market.sources.base import merge_displayname_pairs
+from opensquilla.market.sources.base import (
+    _displayname_cluster_key,
+    coerce_record,
+    map_row_to_listing,
+    merge_displayname_pairs,
+)
 
 HEADER = [
     "source", "id", "expertType", "plugin",
@@ -97,13 +105,42 @@ def _build(root: Path, out: Path) -> tuple[dict[str, Any], dict[str, Any], dict[
     return summary, listings, dedupe
 
 
+def _unit_payload(
+    row_id: str,
+    *,
+    zh: str = "",
+    en: str = "",
+    kind: str = "agent",
+    updated: str = "2026-01-01",
+    source: str = "ledger-a",
+    row: int = 2,
+) -> dict[str, Any]:
+    """A mapped listing payload carrying a real DraftRecord (raw columns)."""
+
+    fields = {
+        "id": row_id,
+        "expertType": kind,
+        "source": source,
+        "displayName_zh": zh,
+        "displayName_en": en,
+        "promptFile": f"plugins/{row_id.lower()}/agents/persona.md",
+        "updatedAt": updated,
+        "category": "02-Engineering",
+        "desc_zh": "中性",
+        "desc_en": "neutral",
+        "source_file": "unit.csv",
+        "row": row,
+    }
+    return map_row_to_listing(coerce_record(fields))
+
+
 def test_spec007_dedupe_displayname(tmp_path: Path) -> None:
-    """Spec acceptance: same displayName, bodies 200 vs 100 ⇒ keep the 200
-    one, record the merged id in extra.alias, excluded.dupe grows by 1."""
+    """Spec acceptance ①: zh+en both equal (case variants), bodies 200 vs 100
+    ⇒ keep the 200 one, record the merged id in extra.alias, dupe grows by 1."""
 
     rich = _row("demo-guru-rich", displayName_en="Demo Guru", displayName_zh="演示导师")
     lite = _row(
-        "demo-guru-lite", displayName_en="demo guru", displayName_zh="演示导师轻量版",
+        "demo-guru-lite", displayName_en="demo guru", displayName_zh="演示导师",
         source="ledger-b",
     )
     control = _row("control-plain", displayName_en="Control Plain")
@@ -118,8 +155,8 @@ def test_spec007_dedupe_displayname(tmp_path: Path) -> None:
     # Full rebuild with the twin: exactly one new dupe row, one card left.
     root = _corpus(tmp_path / "full", [rich, lite, control], bodies)
     summary, listings, dedupe = _build(root, tmp_path / "full-out")
-    assert summary["excluded"] == {"brand": 0, "broken": 0, "dupe": 1, "mention": 0}
-    assert count_line(summary) == "excluded={brand:0,broken:0,dupe:1} kept=2"
+    assert summary["excluded"] == {"brand": 0, "broken": 0, "dupe": 1, "curated": 0, "mention": 0}
+    assert count_line(summary) == "excluded={brand:0,broken:0,dupe:1,curated:0} kept=2"
     assert summary["excluded"]["dupe"] == base_summary["excluded"]["dupe"] + 1
     assert set(listings) == {"expert.demo-guru-rich", "expert.control-plain"}
     survivor = listings["expert.demo-guru-rich"]
@@ -137,9 +174,10 @@ def test_spec007_dedupe_displayname(tmp_path: Path) -> None:
 
 
 def test_displayname_casefold_and_strip(tmp_path: Path) -> None:
+    # strip + casefold apply per field; both zh and en fold to the same key.
     rows = [
-        _row("guru-one", displayName_en="Demo Guru"),
-        _row("guru-two", displayName_en="  DEMO GURU  "),
+        _row("guru-one", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("guru-two", displayName_zh="  演示导师  ", displayName_en="  DEMO GURU  "),
     ]
     bodies = {"guru-one": "B" * 150, "guru-two": "B" * 50}
     root = _corpus(tmp_path, rows, bodies)
@@ -149,7 +187,52 @@ def test_displayname_casefold_and_strip(tmp_path: Path) -> None:
     assert listings["expert.guru-one"]["extra"]["alias"] == ["expert.guru-two"]
 
 
-def test_en_empty_falls_back_to_zh(tmp_path: Path) -> None:
+def test_same_en_different_zh_not_merged(tmp_path: Path) -> None:
+    # Spec acceptance ② (FBSir pattern): shared en, distinct zh ⇒ composite
+    # keys differ field-by-field ⇒ every card survives, dupe does not grow.
+    rows = [
+        _row("board-secretary", displayName_en="Demo Guru", displayName_zh="董秘"),
+        _row("long-manuscript", displayName_en="Demo Guru", displayName_zh="长文"),
+        _row("investment", displayName_en="Demo Guru", displayName_zh="招商"),
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, dedupe = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {
+        "expert.board-secretary", "expert.long-manuscript", "expert.investment",
+    }
+    assert [e for e in dedupe["entries"] if e.get("reason") == "display-name cluster"] == []
+
+
+def test_same_zh_different_en_not_merged(tmp_path: Path) -> None:
+    # Spec acceptance ③: shared zh, distinct en ⇒ composite keys differ.
+    rows = [
+        _row("guru-a", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("guru-b", displayName_zh="演示导师", displayName_en="Demo Master"),
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {"expert.guru-a", "expert.guru-b"}
+
+
+def test_zh_empty_vs_set_not_merged(tmp_path: Path) -> None:
+    # Spec §7: ("", en) != (zh, en) — an empty zh participates as "", it does
+    # NOT fall back to en, so a zh-less twin never merges with a zh-named row.
+    rows = [
+        _row("with-zh", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("no-zh", displayName_zh="", displayName_en="Demo Guru"),
+    ]
+    root = _corpus(tmp_path, rows, {})
+    summary, listings, _ = _build(root, tmp_path / "out")
+    assert summary["excluded"]["dupe"] == 0
+    assert set(listings) == {"expert.with-zh", "expert.no-zh"}
+
+
+def test_zh_only_rows_cluster_on_composite_key(tmp_path: Path) -> None:
+    # en empty/whitespace ⇒ "" participates; identical zh ⇒ ("演示大师", "")
+    # equal on both rows ⇒ merge.  This is composite equality, NOT the removed
+    # en→zh fallback.
     rows = [
         _row("zh-rich", displayName_en="", displayName_zh="演示大师"),
         _row("zh-lite", displayName_en="   ", displayName_zh="演示大师"),
@@ -163,9 +246,9 @@ def test_en_empty_falls_back_to_zh(tmp_path: Path) -> None:
 
 
 def test_both_names_empty_never_clusters(tmp_path: Path) -> None:
-    # Both display names empty ⇒ no clause-4 key.  (Such rows also fail the
-    # SPEC-001 I2 non-empty-name parse, which is orthogonal: the assertion
-    # here is that clause 4 fabricates no merge event for them.)
+    # Spec acceptance ④: both display names empty ⇒ no clause-4 key.  (Such
+    # rows also fail the SPEC-001 I2 non-empty-name parse, which is orthogonal:
+    # the assertion here is that clause 4 fabricates no merge event for them.)
     rows = [_row("nameless-one"), _row("nameless-two")]
     root = _corpus(tmp_path, rows, {})
     summary, _, dedupe = _build(root, tmp_path / "out")
@@ -174,9 +257,10 @@ def test_both_names_empty_never_clusters(tmp_path: Path) -> None:
 
 
 def test_cross_kind_same_displayname_not_merged(tmp_path: Path) -> None:
+    # Spec acceptance ⑤: kind is part of the triple — expert/team stay apart.
     rows = [
-        _row("guru-expert", displayName_en="Demo Guru"),
-        _row("guru-team", displayName_en="Demo Guru", expertType="team"),
+        _row("guru-expert", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("guru-team", displayName_zh="演示导师", displayName_en="Demo Guru", expertType="team"),
     ]
     bodies = {"guru-expert": "D" * 120, "guru-team": "D" * 300}
     root = _corpus(tmp_path, rows, bodies)
@@ -192,8 +276,8 @@ def test_tiebreak_level2_frontmatter_keys(tmp_path: Path) -> None:
     fm_rich = "---\nname: Rich\ndescription: d\nprofession: p\n---\n"
     fm_lite = "---\nname: Lite\ncustomKey: v\n---\n"
     rows = [
-        _row("fm-rich", displayName_en="Demo Guru"),
-        _row("fm-lite", displayName_en="Demo Guru"),
+        _row("fm-rich", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("fm-lite", displayName_zh="演示导师", displayName_en="Demo Guru"),
     ]
     bodies = {"fm-rich": fm_rich + "E" * 120, "fm-lite": fm_lite + "E" * 120}
     root = _corpus(tmp_path, rows, bodies)
@@ -221,11 +305,11 @@ def test_tiebreak_level3_updated_at(tmp_path: Path) -> None:
 
 
 def test_tiebreak_level4_id_ordinal_and_order_determinism(tmp_path: Path) -> None:
-    # Equal body / keys / date ⇒ level 4: smaller listing id wins, and the
-    # outcome is invariant under CSV row-order reversal.
+    # Spec acceptance ⑥: equal body / keys / date ⇒ level 4: smaller listing
+    # id wins, and the outcome is invariant under CSV row-order reversal.
     rows = [
-        _row("zzz-twin", displayName_en="Demo Guru"),
-        _row("aaa-twin", displayName_en="Demo Guru"),
+        _row("zzz-twin", displayName_zh="演示导师", displayName_en="Demo Guru"),
+        _row("aaa-twin", displayName_zh="演示导师", displayName_en="Demo Guru"),
     ]
     forward = _build(_corpus(tmp_path / "fwd", rows, {}), tmp_path / "fwd-out")
     backward = _build(_corpus(tmp_path / "bwd", list(reversed(rows)), {}), tmp_path / "bwd-out")
@@ -283,54 +367,58 @@ def test_brand_excluded_twin_does_not_cluster(tmp_path: Path) -> None:
 def test_shared_fixture_corpus_unchanged(corpus_run: dict[str, Any]) -> None:
     # Regression guard: clause 4 is a no-op on the shared fixture baseline
     # (its alias pair has different display names), so the approved SPEC-007
-    # §6 counts stand and no residual display-name cluster survives.
-    assert corpus_run["count_line"] == "excluded={brand:70,broken:12,dupe:17} kept=367"
-    clusters: dict[tuple[str, str], list[str]] = {}
+    # §6 counts stand and no residual composite cluster survives.
+    assert corpus_run["count_line"] == "excluded={brand:70,broken:12,dupe:17,curated:0} kept=367"
+    clusters: dict[tuple[str, str, str], list[str]] = {}
     for item in corpus_run["listings"]:
         i18n = item.get("i18n") or {}
-        label = str((i18n.get("en") or {}).get("name", "")).strip() or str(
-            (i18n.get("zh") or {}).get("name", "")
-        ).strip()
-        if label:
-            clusters.setdefault((item["kind"], label.casefold()), []).append(item["id"])
+        zh = str((i18n.get("zh") or {}).get("name", "")).strip().casefold()
+        en = str((i18n.get("en") or {}).get("name", "")).strip().casefold()
+        if zh or en:
+            clusters.setdefault((item["kind"], zh, en), []).append(item["id"])
     assert {key: ids for key, ids in clusters.items() if len(ids) > 1} == {}
     aishifu = [item for item in corpus_run["listings"] if item["id"] == "expert.aishifu"]
     assert len(aishifu) == 1
     assert "expert.aishilegacy" in aishifu[0]["extra"]["alias"]
 
 
-def test_merge_displayname_pairs_unit_without_record() -> None:
-    # Bare payloads (no DraftRecord): the i18n table supplies the cluster
-    # key; root=None degrades richness to (0,0) so the chain falls to the
-    # id ordinal.  Both-empty names never cluster; kinds stay apart.
-    zeta = {"id": "expert.zeta", "kind": "expert", "i18n": {"en": {"name": "Demo Guru"}}, "extra": {}}
-    alpha = {"id": "expert.alpha", "kind": "expert", "i18n": {"en": {"name": "demo guru"}}, "extra": {}}
+def test_cluster_key_requires_raw_record() -> None:
+    # t8 removed the i18n fallback: a bare payload (no DraftRecord) has no raw
+    # displayName columns ⇒ both empty ⇒ None ⇒ it never joins a cluster.
+    bare = {"id": "expert.bare", "kind": "expert", "i18n": {"en": {"name": "Demo Guru"}}, "extra": {}}
+    other = {"id": "expert.other", "kind": "expert", "i18n": {"en": {"name": "demo guru"}}, "extra": {}}
+    assert _displayname_cluster_key(bare) is None
+    kept, dropped = merge_displayname_pairs([bare, other])
+    assert dropped == 0
+    assert len(kept) == 2
+
+
+def test_merge_displayname_pairs_unit_composite_and_id_tiebreak() -> None:
+    # With raw records the composite key clusters; root=None degrades richness
+    # to (0,0) and equal updatedAt ties level 3 ⇒ level-4 id ordinal decides.
+    zeta = _unit_payload("zeta", en="Demo Guru", updated="2026-01-01")
+    alpha = _unit_payload("alpha", en="demo guru", updated="2026-01-01")
+    assert _displayname_cluster_key(zeta) == ("expert", "", "demo guru")
     kept, dropped = merge_displayname_pairs([zeta, alpha])
     assert dropped == 1
     assert kept == [alpha]
     assert alpha["extra"]["alias"] == ["expert.zeta"]
 
-    blank_a = {"id": "expert.blank-a", "kind": "expert", "i18n": {}, "extra": {}}
-    blank_b = {"id": "expert.blank-b", "kind": "expert", "i18n": {}, "extra": {}}
-    team = {"id": "team.guru", "kind": "team", "i18n": {"en": {"name": "Demo Guru"}}, "extra": {}}
-    kept, dropped = merge_displayname_pairs([blank_a, blank_b, team, dict(alpha, extra={})])
+    # Distinct zh under a shared en never clusters (composite, not en-first).
+    left = _unit_payload("left", zh="董秘", en="Demo Guru")
+    right = _unit_payload("right", zh="长文", en="Demo Guru")
+    kept, dropped = merge_displayname_pairs([left, right])
     assert dropped == 0
-    assert len(kept) == 4
+    assert len(kept) == 2
 
 
 def test_merge_displayname_pairs_transfers_loser_chains() -> None:
     # A clause-4 loser that already carried clause-3 alias / clause-1
     # dedupe_of chains hands them to the winner — no provenance is lost.
-    winner = {
-        "id": "expert.winner", "kind": "expert",
-        "i18n": {"en": {"name": "Demo Guru"}},
-        "extra": {"updated_at": "2026-09-01"},
-    }
-    loser = {
-        "id": "expert.loser", "kind": "expert",
-        "i18n": {"en": {"name": "Demo Guru"}},
-        "extra": {"updated_at": "2026-01-01", "alias": ["expert.older"], "dedupe_of": ["ledger-x"]},
-    }
+    winner = _unit_payload("winner", en="Demo Guru", updated="2026-09-01")
+    loser = _unit_payload("loser", en="Demo Guru", updated="2026-01-01")
+    loser["extra"]["alias"] = ["expert.older"]
+    loser["extra"]["dedupe_of"] = ["ledger-x"]
     kept, dropped = merge_displayname_pairs([loser, winner])
     assert dropped == 1
     assert kept == [winner]
