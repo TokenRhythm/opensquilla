@@ -152,7 +152,7 @@ def market_install(
     """Install one listing through the SPEC-004 cite protocol."""
 
     result = _run(
-        _build_service(actor="cli").install(
+        _build_service(actor="cli", offline=True).install(
             listing_id, confirm_risk=confirm_risk
         )
     )
@@ -176,7 +176,7 @@ def market_uninstall(
         )
         raise typer.Exit(_EXIT_USAGE)
     result = _run(
-        _build_service(actor="cli").uninstall(
+        _build_service(actor="cli", offline=True).uninstall(
             listing_id, install_id=install_id
         )
     )

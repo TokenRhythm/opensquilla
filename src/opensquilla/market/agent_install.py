@@ -58,7 +58,9 @@ __all__ = [
     "ActivationDiagnostic",
     "ContractRewriteError",
     "activate_listing",
+    "activation_preview",
     "activations_path",
+    "annotate_persona_index",
     "deactivate_listing",
     "not_installed_diagnostic",
     "persona_agent_id",
@@ -176,9 +178,12 @@ def registry_unavailable_diagnostic() -> ActivationDiagnostic:
         code=AGENT_REGISTRY_UNAVAILABLE,
         message=(
             "Expert/team activation needs the in-process agent registry; "
-            "this surface was built without one (offline CLI or unwired context)."
+            "this gateway RPC context was built without one (unwired surface)."
         ),
-        hint="Run the install through the gateway (market.install RPC).",
+        hint=(
+            "Wire agent_registry into the gateway RPC context (boot). The offline "
+            "CLI path persists to the config store instead and loads at next boot."
+        ),
     )
 
 
@@ -320,7 +325,15 @@ def rewrite_team_contract(text: str, roster_map: Mapping[str, str]) -> str:
         if "TeamCreate" in line and _OBLIGATION_RE.search(line):
             out.append(indent + R1_SENTENCE)  # R1
             continue
-        if "name" in line and "subagent_type" in line:
+        # R3 fires only on prose lines that mention both tokens WITHOUT a
+        # dispatch literal (SPEC-008 §4.1): a line carrying name:/subagent_type=
+        # literals is a per-member dispatch and falls through to R4 so each id
+        # is rewritten individually and the surrounding prose survives.
+        if (
+            "name" in line
+            and "subagent_type" in line
+            and not _DISPATCH_LITERAL_RE.search(line)
+        ):
             out.append(indent + R3_SENTENCE)  # R3
             continue
         rewritten = _DISPATCH_LITERAL_RE.sub(
@@ -919,6 +932,22 @@ def _persona_dir(market_dir: Path, agent_id: str) -> Path:
     return Path(market_dir) / PERSONAS_DIRNAME / agent_id
 
 
+def _offline_registry() -> Any:
+    """SPEC-008 §9.3: offline CLI activation persists through the public config
+    store.  A fresh :class:`AgentRegistry` over the on-disk config is NOT wired
+    into any running gateway, so ``create_agent``/``delete_agent`` persist the
+    ``[[agents]]`` entries via the public ``persist_config(restart_required=True)``
+    without hot-loading; the change takes effect at the next gateway boot.  No
+    TOML is hand-written here — the registry's public persistence path is reused.
+    """
+
+    from opensquilla.agents.registry import AgentRegistry
+    from opensquilla.onboarding.config_store import load_config
+
+    config = load_config()
+    return AgentRegistry(config, persist_changes=True)
+
+
 # ---------------------------------------------------------------------------
 # §0/§6 activation (install) — directory before registration, hot visibility
 # ---------------------------------------------------------------------------
@@ -960,6 +989,7 @@ async def activate_listing(
     skill_ids: Iterable[str] = (),
     actor: str = "",
     source_roots: Sequence[Path] | None = None,
+    offline: bool = False,
 ) -> MarketOperationResult:
     """SPEC-008 install for one expert/team listing (hot, in-process).
 
@@ -967,11 +997,17 @@ async def activate_listing(
     persona directories land BEFORE ``create_agent`` (strict workspace
     resolve); members register before the lead.  Updates after install must
     go through ``agents.files.set`` (§6) — never a re-install over a live id.
+
+    ``offline=True`` (§9.3) is the CLI path: with no wired registry a fresh
+    registry over the on-disk config persists ``[[agents]]`` via the public
+    config store; the change loads at the next gateway boot, not hot.
     """
 
     market_dir = Path(market_dir)
     if registry is None:
-        return _refused_result("install", listing, listing.id, [registry_unavailable_diagnostic()], actor)
+        if not offline:
+            return _refused_result("install", listing, listing.id, [registry_unavailable_diagnostic()], actor)
+        registry = _offline_registry()
     roots = list(source_roots) if source_roots is not None else _source_roots(market_dir)
     try:
         plans = _build_plan(listing, roots, skill_ids)
@@ -1072,7 +1108,8 @@ async def activate_listing(
         name=listing.name,
         path=str(_persona_dir(market_dir, agent_ids[0])),
         message=(
-            f"Activated {len(agent_ids)} agent(s) for {listing.id!r} (hot, no restart)."
+            f"Activated {len(agent_ids)} agent(s) for {listing.id!r} "
+            + ("(offline; restart required to load)." if offline else "(hot, no restart).")
         ),
         activation=activation,
     )
@@ -1105,10 +1142,15 @@ async def deactivate_listing(
     market_dir: Path,
     actor: str = "",
     listing: Listing | None = None,
+    offline: bool = False,
 ) -> MarketOperationResult:
     """Remove one activation: agents (members first, lead last), persona dirs,
     ledger entry; one ``agent_uninstall`` audit line.  ``config.skills.disabled``
-    is never touched (personas are not skills); v3 has no disable surface."""
+    is never touched (personas are not skills); v3 has no disable surface.
+
+    ``offline=True`` (§9.3) mirrors :func:`activate_listing`: the removal is
+    persisted to the config store and takes effect at the next gateway boot.
+    """
 
     market_dir = Path(market_dir)
     entry = read_activation(market_dir, listing_id)
@@ -1117,7 +1159,9 @@ async def deactivate_listing(
             "uninstall", listing, listing_id, [not_installed_diagnostic(listing_id)], actor
         )
     if registry is None:
-        return _refused_result("uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor)
+        if not offline:
+            return _refused_result("uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor)
+        registry = _offline_registry()
 
     agent_ids = [str(aid) for aid in entry.get("agent_ids") or []]
     lead = str(entry.get("lead_agent_id") or "")
@@ -1164,7 +1208,7 @@ async def deactivate_listing(
         message=(
             f"Deactivated {len(order)} agent(s) for {listing_id!r}"
             + (f" (already absent: {', '.join(already_absent)})" if already_absent else "")
-            + "."
+            + (" (offline; restart required to unload)." if offline else ".")
         ),
         diagnostics=diagnostics,
         activation=activation,
@@ -1185,3 +1229,148 @@ async def deactivate_listing(
         },
     )
     return result
+
+
+# ---------------------------------------------------------------------------
+# §5.1/§8.1 index-time annotation + §9.4 offline activation preview
+# ---------------------------------------------------------------------------
+
+
+def annotate_persona_index(
+    listings: Sequence[Listing], sources: Sequence[Any]
+) -> list[Listing]:
+    """SPEC-008 §5.1/§8.1 index-time annotation pass (called by build_catalog).
+
+    Runs after merge + digest stamping over the whole built catalog.  For every
+    expert/team listing it writes two ``extra`` keys (always present, even when
+    empty):
+
+    * ``missing_skills`` — ``sorted(set(declared persona skills) - catalog skill
+      ids)``; a team unions the lead and every member persona.  Catalog skill ids
+      carry a ``skill.``/``skill:`` kind prefix while frontmatter declares bare
+      names, so both forms are matched (same rule as install-time
+      :func:`missing_skills_for`).
+    * ``id_collision_with`` — ``sorted(set(other listing ids whose normalized
+      agent id collides with this one))``; a listing normalizing to ``main`` is
+      flagged against the builtin.  Advisory only — the install preflight still
+      refuses (§8).
+
+    Non-persona listings pass through untouched.  Persona markdown is read from
+    the local source roots (first hit), exactly like install time.
+    """
+
+    from opensquilla.market.sources.base import LocalSource
+
+    roots: list[Path] = []
+    for source in sources:
+        root = getattr(source, "_root", None)
+        if isinstance(source, LocalSource) and isinstance(root, Path) and root.is_dir():
+            roots.append(root)
+
+    skill_known: set[str] = set()
+    for listing in listings:
+        if listing.kind is ListingKind.SKILL:
+            skill_known.add(listing.id)
+            for prefix in ("skill:", "skill."):
+                if listing.id.startswith(prefix):
+                    skill_known.add(listing.id[len(prefix) :])
+
+    personas = [l for l in listings if l.kind in (ListingKind.EXPERT, ListingKind.TEAM)]
+
+    def _declared_skills(listing: Listing) -> set[str]:
+        refs: list[str] = []
+        if listing.kind is ListingKind.EXPERT:
+            ref = listing.description_file or (listing.artifact.ref if listing.artifact else "")
+            if ref:
+                refs.append(ref)
+        else:
+            if listing.description_file:
+                refs.append(listing.description_file)
+            for member in listing.extra.get("members") or []:
+                if isinstance(member, Mapping) and "raw" not in member:
+                    prompt_file = member.get("prompt_file")
+                    if prompt_file:
+                        refs.append(str(prompt_file))
+        declared: set[str] = set()
+        for ref in refs:
+            path = _resolve_persona_file(roots, ref)
+            if path is None:
+                continue
+            try:
+                text = _read_persona(path)
+            except OSError:
+                continue
+            frontmatter, _body, _warnings = parse_persona_markdown(text)
+            skills = frontmatter.get("skills")
+            if isinstance(skills, str):
+                skills = [skills]
+            if isinstance(skills, (list, tuple)):
+                declared |= {str(item).strip() for item in skills if str(item).strip()}
+        return declared
+
+    declared_by_id = {listing.id: _declared_skills(listing) for listing in personas}
+
+    groups: dict[str, list[str]] = {}
+    for listing in personas:
+        groups.setdefault(persona_agent_id(listing.id), []).append(listing.id)
+
+    annotated: list[Listing] = []
+    for listing in listings:
+        if listing.kind not in (ListingKind.EXPERT, ListingKind.TEAM):
+            annotated.append(listing)
+            continue
+        missing = sorted(declared_by_id[listing.id] - skill_known)
+        agent_id = persona_agent_id(listing.id)
+        peers = set(groups[agent_id]) - {listing.id}
+        if agent_id == "main":
+            # Normalizing to the builtin id collides with the builtin itself.
+            peers.add("main")
+        payload = listing.to_payload()
+        extra = dict(payload.get("extra") or {})
+        extra["missing_skills"] = missing
+        extra["id_collision_with"] = sorted(peers)
+        payload["extra"] = extra
+        reparsed, _diags = Listing.try_from_payload(payload)
+        annotated.append(reparsed if reparsed is not None else listing)
+    return annotated
+
+
+def activation_preview(listing: Listing) -> dict[str, Any]:
+    """SPEC-008 §9.4: offline-computable activation preview for ``market.info``.
+
+    Derives the agent ids statically (no registry needed): an expert maps to one
+    agent; a team to its lead + members (members first, lead last) from the
+    build-time parsed ``extra.members``.  ``missingSkills``/``idCollisionWith``
+    echo the index-time ``extra`` annotations (§5.1/§8.1).
+    """
+
+    missing = [str(sid) for sid in (listing.extra.get("missing_skills") or [])]
+    collisions = [str(cid) for cid in (listing.extra.get("id_collision_with") or [])]
+    if listing.kind is ListingKind.EXPERT:
+        return {
+            "agentIds": [persona_agent_id(listing.id)],
+            "missingSkills": missing,
+            "idCollisionWith": collisions,
+        }
+    lead_id = ""
+    member_ids: list[str] = []
+    for member in listing.extra.get("members") or []:
+        if not isinstance(member, Mapping) or "raw" in member:
+            continue
+        ref = str(member.get("ref") or "").strip()
+        if not ref:
+            continue
+        agent_id = normalize_agent_id(ref)
+        if str(member.get("role") or "").strip() == "lead":
+            lead_id = agent_id
+        else:
+            member_ids.append(agent_id)
+    preview: dict[str, Any] = {
+        "agentIds": member_ids + ([lead_id] if lead_id else []),
+        "missingSkills": missing,
+        "idCollisionWith": collisions,
+        "memberAgentIds": member_ids,
+    }
+    if lead_id:
+        preview["leadAgentId"] = lead_id
+    return preview

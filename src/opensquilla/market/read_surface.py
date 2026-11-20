@@ -457,18 +457,22 @@ def info_listing(
         diagnostics.extend(read_diagnostics)
     for listing in listings:
         if listing.id == listing_id:
+            info = {
+                "riskMarkers": _risk_markers(listing),
+                "sourceResolution": _source_resolution_preview(listing),
+                "installable": listing.installable,
+            }
+            if listing.kind in (ListingKind.EXPERT, ListingKind.TEAM):
+                # SPEC-008 §9.4: offline-computable activation preview.
+                from opensquilla.market import agent_install
+
+                info["activationPreview"] = agent_install.activation_preview(listing)
             return ReadOperationResult(
                 success=True,
                 operation="info",
                 message=f"{listing.id} ({listing.kind.value})",
                 item=listing.to_payload(),
-                data=[
-                    {
-                        "riskMarkers": _risk_markers(listing),
-                        "sourceResolution": _source_resolution_preview(listing),
-                        "installable": listing.installable,
-                    }
-                ],
+                data=[info],
                 diagnostics=diagnostics,
                 total=1,
             )

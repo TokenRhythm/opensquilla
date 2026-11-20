@@ -1905,6 +1905,12 @@ def build_catalog(
         payloads.append(listing)
     _fold_collisions_into_local_audits(local_audits, collisions)
 
+    # SPEC-008 §5.1/§8.1: index-time persona annotation (missing_skills +
+    # id_collision_with) over the whole merged + digest-stamped catalog.
+    from opensquilla.market import agent_install
+
+    payloads = agent_install.annotate_persona_index(payloads, sources)
+
     catalog_payload = build_catalog_payload(payloads, catalog_id=catalog_id, generated_at=generated_at)
     contracts.write_catalog_atomic(
         contracts.Catalog.from_payload(catalog_payload), out_dir / "catalog.json"

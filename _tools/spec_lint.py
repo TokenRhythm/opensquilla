@@ -56,7 +56,7 @@ TIMESTAMP_RE = re.compile(
 )
 
 KINDS = ("skill", "plugin", "expert", "team")
-INSTALLABLE_KINDS = ("skill", "plugin")
+INSTALLABLE_KINDS = ("skill", "plugin", "expert", "team")
 ADAPTERS = ("bundled", "tap", "local", "cite")
 ARTIFACT_MODES = ("bundle", "cite")
 RISK_LEVELS = ("low", "medium", "high")

@@ -144,6 +144,11 @@ def expert_listing(**overrides) -> Listing:
         "summary": "Reviews demo code.",
         "source": {"adapter": "cite", "identifier": "demo/experts.csv"},
         "description_file": "agents/demo-code-reviewer.md",
+        "artifact": {
+            "mode": "bundle",
+            "ref": "agents/demo-code-reviewer.md",
+            "sha256": "0" * 64,
+        },
         "i18n": {
             "en": {"name": "Demo Code Reviewer", "profession": "Code Reviewer"},
             "zh": {"name": "演示代码评审员"},
@@ -186,6 +191,11 @@ def team_listing(members=None, member_count="3", **overrides) -> Listing:
         "summary": "A demo software squad.",
         "source": {"adapter": "cite", "identifier": "demo/teams.csv"},
         "description_file": "agents/demo-lead.md",
+        "artifact": {
+            "mode": "bundle",
+            "ref": "agents/demo-lead.md",
+            "sha256": "0" * 64,
+        },
         "i18n": {"en": {"name": "Demo Squad"}, "zh": {"name": "演示小队"}},
         "license": "MIT",
         "extra": {"members": members, "member_count": member_count},
@@ -239,7 +249,35 @@ def env(tmp_path, monkeypatch):
     return SimpleNamespace(tmp=tmp_path, market_dir=market_dir, registry=registry, config=config)
 
 
+def _stamp_persona_digests(env, listings):
+    """SPEC-008 §9.2: expert/team are installable, so their bundle artifact must
+    carry a real digest.  Fixtures use a ``"0"*64`` placeholder; stamp the actual
+    on-disk persona bytes here (after any test rewrote the md) so install-time
+    ``_verify_digest`` matches.  Explicitly-set digests (digest test good/bad) are
+    left untouched."""
+
+    stamped = []
+    for listing in listings:
+        artifact = listing.artifact
+        if (
+            listing.kind.value in ("expert", "team")
+            and artifact is not None
+            and artifact.mode.value == "bundle"
+            and artifact.sha256 == "0" * 64
+            and listing.description_file
+        ):
+            md_path = env.tmp / "corpus" / listing.description_file
+            if md_path.is_file():
+                real_sha = hashlib.sha256(md_path.read_bytes()).hexdigest()
+                payload = listing.to_payload()
+                payload["artifact"] = {**payload["artifact"], "sha256": real_sha}
+                listing = Listing.from_payload(payload)
+        stamped.append(listing)
+    return stamped
+
+
 def make_env_service(env, monkeypatch, listings):
+    listings = _stamp_persona_digests(env, listings)
     service = make_service(env.tmp, monkeypatch, listings=listings)
     service.agent_registry = env.registry
     return service

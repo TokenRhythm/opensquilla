@@ -45,7 +45,7 @@ PERSONA_LISTING: dict[str, Any] = {
     "id": "demo-persona",
     "kind": "expert",
     "name": "Demo Persona",
-    "summary": "A persona entry: a valid catalog member, never installable.",
+    "summary": "A persona entry: a catalog member activated via the market agent-activation path.",
     "source": {"adapter": "bundled", "identifier": "demo-persona"},
 }
 
@@ -134,8 +134,12 @@ def test_bad_field_reports_its_own_code(mutate: Any, code: str, field: str) -> N
     assert field in [item.field for item in diagnostics]
 
 
-def test_persona_kinds_parse_but_are_not_installable() -> None:
-    for kind, installable in (("skill", True), ("plugin", True), ("expert", False), ("team", False)):
+def test_persona_kinds_are_installable_with_valid_artifact() -> None:
+    """SPEC-008 §9.2 extends installability to expert/team (superseding the
+    SPEC-001 "persona never installable" rule): with a valid artifact all four
+    kinds pass the same installability gate."""
+
+    for kind, installable in (("skill", True), ("plugin", True), ("expert", True), ("team", True)):
         parsed = Listing.from_payload(listing_with(kind=kind))
         assert parsed.installable is installable
         assert contracts.is_installable(parsed) is installable
@@ -150,10 +154,14 @@ def test_installable_entry_without_artifact_is_rejected() -> None:
                for item in diagnostics)
 
 
-def test_persona_kind_without_artifact_is_accepted() -> None:
-    parsed = Listing.from_payload(PERSONA_LISTING)
-    assert parsed.artifact is None
-    assert not parsed.installable
+def test_persona_kind_without_artifact_is_rejected() -> None:
+    """SPEC-008 §9.2: expert/team are installable, so I2 now requires an
+    artifact; a persona payload without one is rejected at parse time."""
+
+    parsed, diagnostics = Listing.try_from_payload(PERSONA_LISTING)
+    assert parsed is None
+    assert any(item.code == "LISTING_ARTIFACT_MISSING" and item.field == "artifact"
+               for item in diagnostics)
 
 
 def test_sha256_must_be_lowercase_64_hex() -> None:
@@ -396,16 +404,16 @@ def test_s_b_state_probe_exists_and_s_c_is_eight_hex() -> None:
 def test_check_artifact_digest_flags_malformed_values() -> None:
     ok = Listing.from_payload(GOOD_LISTING)
     assert contracts.check_artifact_digest(ok) is None
-    # A persona kind may legally carry an artifact for browsing previews, and
-    # its digest is not validated by the installable-kind gate -- construct
-    # one directly to exercise the shape check used by the install path (TC2).
+    # check_artifact_digest is the install-path shape check (TC2) and is
+    # kind-agnostic; swap in a malformed digest to exercise it.  (SPEC-008 §9.2
+    # made persona kinds installable, so a persona base now needs a valid
+    # artifact too -- the skill base exercises the same shape check.)
     artifact = contracts.Artifact(
         mode=contracts.ArtifactMode.BUNDLE,
         url="https://example.invalid/x.zip",
         sha256="not-a-digest",
     )
-    persona = Listing.from_payload(PERSONA_LISTING)
-    suspect = replace(persona, artifact=artifact)
+    suspect = replace(ok, artifact=artifact)
     result = contracts.check_artifact_digest(suspect)
     assert result is not None
     code, message, field, _path = result

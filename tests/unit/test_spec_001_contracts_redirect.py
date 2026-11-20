@@ -53,10 +53,10 @@ test_incremental_rebuild_keeps_listing_bytes_and_replaces_stamp_fields = (
     _contracts.test_incremental_rebuild_keeps_listing_bytes_and_replaces_stamp_fields)
 test_installable_entry_without_artifact_is_rejected = (
     _contracts.test_installable_entry_without_artifact_is_rejected)
-test_persona_kind_without_artifact_is_accepted = (
-    _contracts.test_persona_kind_without_artifact_is_accepted)
-test_persona_kinds_parse_but_are_not_installable = (
-    _contracts.test_persona_kinds_parse_but_are_not_installable)
+test_persona_kind_without_artifact_is_rejected = (
+    _contracts.test_persona_kind_without_artifact_is_rejected)
+test_persona_kinds_are_installable_with_valid_artifact = (
+    _contracts.test_persona_kinds_are_installable_with_valid_artifact)
 test_relative_path_fields_reject_escapes = (
     _contracts.test_relative_path_fields_reject_escapes)
 test_requires_and_install_follow_skill_types_semantics = (

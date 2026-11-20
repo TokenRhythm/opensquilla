@@ -229,8 +229,9 @@ class Diagnostic:
 class ListingKind(StrEnum):
     """SPEC-001 §4 kind enum (ADR 0002: one model, kinds isolate semantics).
 
-    ``expert`` and ``team`` are persona listings: valid catalog members that
-    can never be installed directly (see :func:`is_installable`).
+    ``expert`` and ``team`` are persona listings: catalog members activated
+    through the market agent-activation path (SPEC-008 §9.2); their bundle
+    artifact is the persona prompt file, digest-stamped at index-build time.
     """
 
     SKILL = "skill"
@@ -240,9 +241,18 @@ class ListingKind(StrEnum):
 
     @property
     def installable_kind(self) -> bool:
-        """Whether this kind *may* carry an installable artifact."""
+        """Whether this kind *may* carry an installable artifact.
 
-        return self in (ListingKind.SKILL, ListingKind.PLUGIN)
+        SPEC-008 §9.2: expert/team join skill/plugin — persona activation is
+        an install, gated by the same artifact-validity gate.
+        """
+
+        return self in (
+            ListingKind.SKILL,
+            ListingKind.PLUGIN,
+            ListingKind.EXPERT,
+            ListingKind.TEAM,
+        )
 
 
 class SourceAdapter(StrEnum):
@@ -967,7 +977,7 @@ class Listing:
             sink.append(
                 Diagnostic(
                     "LISTING_ARTIFACT_MISSING",
-                    "an installable listing (kind skill|plugin) requires an artifact "
+                    "an installable listing (kind skill|plugin|expert|team) requires an artifact "
                     "with url or ref plus the S-A digest (SPEC-001 I2)",
                     field="artifact",
                     path=field_path("artifact"),
@@ -1103,7 +1113,8 @@ class Listing:
 
 
 def is_installable(listing: Listing) -> bool:
-    """SPEC-001 §4: installable ⇔ kind ∈ {skill, plugin} and artifact is valid.
+    """SPEC-001 §4 / SPEC-008 §9.2: installable ⇔ kind ∈ {skill, plugin,
+    expert, team} and artifact is valid.
 
     "Valid" means the artifact exists and carries a well-formed S-A sha256;
     a cite artifact is additionally checked for its pinned ref, which the

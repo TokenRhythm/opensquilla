@@ -1004,6 +1004,7 @@ class MarketInstallService:
         crash_hook: Callable[[str], None] | None = None,
         gateway_config: Any = None,
         agent_registry: Any = None,
+        offline: bool = False,
     ) -> None:
         self._management = management
         self._router = router
@@ -1017,6 +1018,9 @@ class MarketInstallService:
         # SPEC-008: the in-process AgentRegistry for expert/team hot activation
         # (rpc_market attaches ctx.agent_registry); None disables persona kinds.
         self._agent_registry = agent_registry
+        # SPEC-008 §9.3: offline surfaces (CLI) persist persona activation to the
+        # config store instead of requiring a wired in-process registry.
+        self._offline = offline
         # Per-context market home seam (rpc_market sets <ctx.market_home>/market);
         # None ⇒ the env-resolved market_home() at operation time.
         self.market_home_override: Path | None = None
@@ -1180,14 +1184,15 @@ class MarketInstallService:
 
         Reuses the hub mutation lock (I-B: one market mutation lock, no second
         lock); ``activations.json`` is a state ledger, not a lock.  The gateway
-        process already holds the profile write lease at runtime; offline
-        surfaces without an agent registry refuse instead of half-installing.
+        process already holds the profile write lease at runtime.  Online RPC
+        surfaces without a wired agent registry refuse; offline surfaces
+        (``offline=True``, §9.3) persist to the config store instead.
         """
 
         from opensquilla.market import agent_install
         from opensquilla.skills.hub.management import mutation_lock_for
 
-        if self._agent_registry is None:
+        if self._agent_registry is None and not self._offline:
             return self._refused(
                 "install",
                 listing.id,
@@ -1201,6 +1206,7 @@ class MarketInstallService:
                 market_dir=self._market_dir(),
                 skill_ids=self.catalog_skill_ids(),
                 actor=self._actor,
+                offline=self._offline,
             )
 
     async def _uninstall_agent_listing(self, listing_id: str) -> MarketOperationResult:
@@ -1210,7 +1216,7 @@ class MarketInstallService:
         from opensquilla.skills.hub.management import mutation_lock_for
 
         listing, _diags = self.find_listing(listing_id)
-        if self._agent_registry is None:
+        if self._agent_registry is None and not self._offline:
             return self._refused(
                 "uninstall",
                 listing_id,
@@ -1224,6 +1230,7 @@ class MarketInstallService:
                 market_dir=self._market_dir(),
                 actor=self._actor,
                 listing=listing,
+                offline=self._offline,
             )
 
     # -- install ----------------------------------------------------------------
@@ -2635,12 +2642,15 @@ def build_market_install_service(
     crash_hook: Callable[[str], None] | None = None,
     gateway_config: Any = None,
     agent_registry: Any = None,
+    offline: bool = False,
 ) -> MarketInstallService:
     """Build the market write path on the default hub management service.
 
     ``router`` overrides the default skill-source router (tests inject a
     fake); ``catalog_path`` defaults to ``<home>/market/index/catalog.json``.
     ``agent_registry`` wires SPEC-008 persona activation (expert/team kinds).
+    ``offline=True`` (§9.3) lets persona activation persist to the config store
+    when no in-process registry is wired (the CLI path).
     """
 
     if router is None:
@@ -2664,4 +2674,5 @@ def build_market_install_service(
         crash_hook=crash_hook,
         gateway_config=gateway_config,
         agent_registry=agent_registry,
+        offline=offline,
     )
