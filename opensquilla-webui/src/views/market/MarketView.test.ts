@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MarketView from '@/views/market/MarketView.vue'
 import en from '@/locales/en.json'
+import zhHans from '@/locales/zh-Hans.json'
 import type { MarketSearchRow } from '@/types/market'
 
 // t4 view contract: the market panel drives browse/search/detail/install/
@@ -144,8 +145,8 @@ function defaultHandler(method: string, params?: unknown): unknown {
 let host: HTMLDivElement | null = null
 let app: ReturnType<typeof createApp> | null = null
 
-function mountView(): HTMLDivElement {
-  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+function mountView(locale = 'en'): HTMLDivElement {
+  const i18n = createI18n({ legacy: false, locale, messages: { en, 'zh-Hans': zhHans } })
   host = document.createElement('div')
   document.body.appendChild(host)
   app = createApp(MarketView)
@@ -223,18 +224,78 @@ describe('MarketView', () => {
       .toContain('2 listing(s)')
   })
 
-  it('filters through the kind selector via market.search params', async () => {
+  it('filters through the kind tab bar via market.search params', async () => {
     const root = mountView()
     await settle()
     mocks.calls = []
 
-    const select = root.querySelector('.mk-kind-filter__select') as HTMLSelectElement
-    select.value = 'plugin'
-    select.dispatchEvent(new Event('change'))
+    const pluginTab = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Plugin')
+    click(pluginTab)
     await settle()
 
     const search = mocks.calls.find(entry => entry.method === 'market.search')
     expect(search?.params).toMatchObject({ query: '', kind: 'plugin' })
+  })
+
+  it('renders five kind tabs with "All kinds" active by default', async () => {
+    const root = mountView()
+    await settle()
+
+    const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+    expect(tabs.map(el => el.textContent?.trim()))
+      .toEqual(['All kinds', 'Skill', 'Plugin', 'Expert', 'Team'])
+    expect(root.querySelector('.mk-kind-tabs')?.getAttribute('role')).toBe('tablist')
+    expect(tabs.every(el => el.getAttribute('role') === 'tab')).toBe(true)
+    expect(tabs[0].classList.contains('is-active')).toBe(true)
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+    expect(tabs.slice(1).every(el => el.getAttribute('aria-selected') === 'false')).toBe(true)
+  })
+
+  it('moves the active highlight to the clicked kind tab', async () => {
+    const root = mountView()
+    await settle()
+
+    click([...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Expert'))
+    await settle()
+
+    const after = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+    const expert = after.find(el => el.textContent?.trim() === 'Expert')
+    expect(expert?.classList.contains('is-active')).toBe(true)
+    expect(expert?.getAttribute('aria-selected')).toBe('true')
+    expect(after[0].classList.contains('is-active')).toBe(false)
+    expect(after.filter(el => el.classList.contains('is-active'))).toHaveLength(1)
+  })
+
+  it('renders localized kind tab labels under zh-Hans', async () => {
+    const root = mountView('zh-Hans')
+    await settle()
+
+    const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+    expect(tabs.map(el => el.textContent?.trim()))
+      .toEqual(['全部类型', '技能', '插件', '专家', '团队'])
+  })
+
+  it('does not re-search when the active kind tab is clicked again', async () => {
+    const root = mountView()
+    await settle()
+    mocks.calls = []
+
+    click([...root.querySelectorAll('.mk-kind-tabs__tab')][0])
+    await settle()
+
+    expect(mocks.calls.some(entry => entry.method === 'market.search')).toBe(false)
+  })
+
+  it('disables the kind tabs when the gateway lacks market.search', async () => {
+    mocks.methods = [...ALL_METHODS].filter(method => method !== 'market.search')
+    const root = mountView()
+    await settle()
+
+    const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+    expect(tabs).toHaveLength(5)
+    expect(tabs.every(el => (el as HTMLButtonElement).disabled)).toBe(true)
   })
 
   it('runs the risk gate: needsConfirmation retries with confirmRisk after an explicit OK', async () => {
@@ -810,5 +871,81 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
     expect(root.querySelector('.mk-card__uninstall')).toBeNull()
     expect(root.querySelector('.mk-card__chat')).toBeNull()
     expect(mocks.sessionCreate).not.toHaveBeenCalled()
+  })
+})
+
+describe('MarketView GUI localization (ADR 0005)', () => {
+  const zhExpert: MarketSearchRow = {
+    ...expertRow,
+    i18n: { zh: { name: '代码审查员', summary: '按团队约定审查代码' } },
+  }
+  const zhTeam: MarketSearchRow = {
+    ...teamRow,
+    i18n: { zh: { name: '演示小队', summary: '两名成员的演示团队' } },
+  }
+
+  it('renders zh name and summary on expert/team cards under zh-Hans', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([zhExpert, zhTeam])
+      return defaultHandler(method, params)
+    }
+    const root = mountView('zh-Hans')
+    await settle()
+    const titles = [...root.querySelectorAll('.mk-card__title')].map(el => el.textContent)
+    expect(titles).toEqual(['代码审查员', '演示小队'])
+    const summaries = [...root.querySelectorAll('.mk-card__summary')].map(el => el.textContent)
+    expect(summaries).toEqual(['按团队约定审查代码', '两名成员的演示团队'])
+  })
+
+  it('falls back to the base name/summary under en even when zh i18n exists', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([zhExpert])
+      return defaultHandler(method, params)
+    }
+    const root = mountView('en')
+    await settle()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('Code Reviewer')
+    expect(root.querySelector('.mk-card__summary')?.textContent)
+      .toBe('Reviews code against the team conventions')
+  })
+
+  it('localizes a bundled skill summary under zh-Hans while the name stays the slug', async () => {
+    const skillRow: MarketSearchRow = {
+      id: 'skill.browser-use',
+      kind: 'skill',
+      name: 'browser-use',
+      summary: 'Operate and verify webpages in the sidebar.',
+      tags: [],
+      version: '',
+      adapter: 'bundled',
+      installable: true,
+      i18n: { zh: { summary: '在侧边栏中操作并验证网页。' } },
+    }
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([skillRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView('zh-Hans')
+    await settle()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('browser-use')
+    expect(root.querySelector('.mk-card__summary')?.textContent).toBe('在侧边栏中操作并验证网页。')
+  })
+
+  it('names the webchat session with the localized row name under zh-Hans', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([zhExpert])
+      return defaultHandler(method, params)
+    }
+    const root = mountView('zh-Hans')
+    await settle()
+    click(root.querySelector('.mk-card__chat'))
+    await settle()
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(1)
+    expect(mocks.sessionCreate.mock.calls[0][0]).toMatchObject({
+      agentId: 'demo-code-reviewer',
+      kind: 'webchat',
+      title: '代码审查员',
+    })
   })
 })

@@ -33,6 +33,8 @@ export interface MarketSearchRow {
   version: string
   adapter: string
   installable: boolean
+  /** Localized name/summary map (ADR 0005); base fields stay the fallback. */
+  i18n?: Record<string, Record<string, string>>
 }
 
 /**

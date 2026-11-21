@@ -45,6 +45,7 @@ from opensquilla.market.contracts import (
     SourceAdapter,
 )
 from opensquilla.market.sources import local_filters as lf
+from opensquilla.market.sources.bundled_i18n import bundled_skill_i18n
 
 __all__ = [
     "BundledSource",
@@ -255,6 +256,11 @@ class BundledSource:
                 "artifact": {"mode": "bundle", "ref": rel, "sha256": _file_sha256(skill_md)},
                 "license": "Apache-2.0",
             }
+            # SPEC-002 §1 / ADR 0005: merge the self-translated zh summary
+            # overlay so bundled skills localize in the GUI (name stays slug).
+            overlay = bundled_skill_i18n(skill_dir.name)
+            if overlay:
+                payload["i18n"] = overlay
             record = DraftRecord("SKILL.md", 0, lf.RowView(row_id=listing_id, kind="skill", display_id=skill_dir.name), payload)
             listing, _ = contracts.Listing.try_from_payload(payload)
             if listing is None or listing.id in seen:

@@ -1,7 +1,7 @@
 <template>
   <article class="mk-card" :data-listing-id="row.id">
-    <button type="button" class="mk-card__head" :aria-label="row.name" @click="emit('open', row.id)">
-      <span class="mk-card__title">{{ row.name }}</span>
+    <button type="button" class="mk-card__head" :aria-label="displayName" @click="emit('open', row.id)">
+      <span class="mk-card__title">{{ displayName }}</span>
       <span class="mk-card__badges">
         <span class="mk-card__kind" :class="`mk-card__kind--${row.kind}`">{{ kindLabel }}</span>
         <span v-if="version" class="mk-card__version">{{ version }}</span>
@@ -25,7 +25,7 @@
         >{{ t('market.list.missingSkills', { count: missingSkillCount ?? 0 }) }}</span>
       </span>
     </button>
-    <p class="mk-card__summary">{{ row.summary }}</p>
+    <p class="mk-card__summary">{{ displaySummary }}</p>
     <ul v-if="row.tags && row.tags.length" class="mk-card__tags">
       <li v-for="tag in row.tags.slice(0, 6)" :key="tag" class="mk-card__tag">{{ tag }}</li>
     </ul>
@@ -78,6 +78,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
+import { localizedListingField } from '@/composables/market/useMarket'
 import type { MarketOutdatedRow, MarketSearchRow } from '@/types/market'
 
 const props = defineProps<{
@@ -100,7 +101,12 @@ const emit = defineEmits<{
   (e: 'chat', listingId: string): void
 }>()
 
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+
+// ADR 0005: localize the card with the same helper as the info drawer so the
+// zh name/summary render here, falling back to the base fields otherwise.
+const displayName = computed(() => localizedListingField(props.row, 'name', String(locale.value)))
+const displaySummary = computed(() => localizedListingField(props.row, 'summary', String(locale.value)))
 
 const kindLabel = computed(() => {
   const key = `market.kind.${props.row.kind}`

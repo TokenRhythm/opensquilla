@@ -96,6 +96,46 @@ describe('localizedListingField', () => {
   })
 })
 
+describe('localizedListingField on search rows (ADR 0005)', () => {
+  const row: MarketSearchRow = {
+    id: 'expert.demo.code-reviewer',
+    kind: 'expert',
+    name: 'Code Reviewer',
+    summary: 'Reviews code against the team conventions',
+    tags: ['demo'],
+    version: '1.0.0',
+    adapter: 'bundled',
+    installable: true,
+    i18n: { zh: { name: '代码审查员', summary: '按团队约定审查代码' } },
+  }
+
+  it('localizes a search row name/summary under zh variants', () => {
+    expect(localizedListingField(row, 'name', 'zh-Hans')).toBe('代码审查员')
+    expect(localizedListingField(row, 'summary', 'ZH_CN')).toBe('按团队约定审查代码')
+  })
+
+  it('falls back to the base fields under en', () => {
+    expect(localizedListingField(row, 'name', 'en')).toBe('Code Reviewer')
+    expect(localizedListingField(row, 'summary', 'en')).toBe('Reviews code against the team conventions')
+  })
+
+  it('keeps the slug name when only the summary is translated (bundled skill)', () => {
+    const skill: MarketSearchRow = {
+      id: 'skill.browser-use',
+      kind: 'skill',
+      name: 'browser-use',
+      summary: 'Operate and verify webpages in the sidebar.',
+      tags: [],
+      version: '',
+      adapter: 'bundled',
+      installable: true,
+      i18n: { zh: { summary: '在侧边栏中操作并验证网页。' } },
+    }
+    expect(localizedListingField(skill, 'summary', 'zh-Hans')).toBe('在侧边栏中操作并验证网页。')
+    expect(localizedListingField(skill, 'name', 'zh-Hans')).toBe('browser-use')
+  })
+})
+
 describe('riskMarkerTone', () => {
   it('flags T3 install-time actions as danger and the rest as warn', () => {
     expect(riskMarkerTone('T3:download-install')).toBe('danger')

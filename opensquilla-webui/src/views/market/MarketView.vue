@@ -18,21 +18,25 @@
             @keydown.enter.prevent="runSearch"
           >
         </div>
-        <label class="mk-kind-filter">
-          <span class="mk-kind-filter__label">{{ t('market.view.kindLabel') }}</span>
-          <select
-            v-model="kind"
-            class="mk-kind-filter__select"
+        <div
+          class="mk-kind-tabs"
+          role="tablist"
+          :aria-label="t('market.view.kindLabel')"
+        >
+          <button
+            v-for="opt in kindOptions"
+            :key="opt.value"
+            type="button"
+            role="tab"
+            class="mk-kind-tabs__tab"
+            :class="{ 'is-active': kind === opt.value }"
+            :aria-selected="kind === opt.value"
             :disabled="!market.searchSupported.value"
-            @change="runSearch"
+            @click="selectKind(opt.value)"
           >
-            <option value="">{{ t('market.view.kindAll') }}</option>
-            <option value="skill">{{ t('market.kind.skill') }}</option>
-            <option value="plugin">{{ t('market.kind.plugin') }}</option>
-            <option value="expert">{{ t('market.kind.expert') }}</option>
-            <option value="team">{{ t('market.kind.team') }}</option>
-          </select>
-        </label>
+            {{ t(opt.labelKey) }}
+          </button>
+        </div>
         <button
           type="button"
           class="btn btn--ghost"
@@ -174,6 +178,17 @@ const query = ref('')
 const kind = ref('')
 const selectedId = ref('')
 
+// Segmented kind filter (t3): mirrors the route-hub tab visuals but stays an
+// in-view filter bound to the same `kind` ref — no route switching. "All" ('')
+// remains the default so converting the old <select> loses no option.
+const kindOptions = [
+  { value: '', labelKey: 'market.view.kindAll' },
+  { value: 'skill', labelKey: 'market.kind.skill' },
+  { value: 'plugin', labelKey: 'market.kind.plugin' },
+  { value: 'expert', labelKey: 'market.kind.expert' },
+  { value: 'team', labelKey: 'market.kind.team' },
+] as const
+
 /**
  * Minimal {id, kind} reference for the open drawer: the search row when
  * present, else the info payload (the drawer can outlive a search change).
@@ -200,6 +215,17 @@ const canManage = computed(
 
 async function runSearch(): Promise<void> {
   await market.search(query.value.trim(), kind.value)
+}
+
+/**
+ * Select a kind tab and re-run the search. Faithful to the old <select>'s
+ * @change: only fires when the value actually changes (no redundant search on
+ * re-clicking the active tab).
+ */
+function selectKind(value: string): void {
+  if (kind.value === value) return
+  kind.value = value
+  void runSearch()
 }
 
 async function refreshSidebar(): Promise<void> {
@@ -235,10 +261,17 @@ function riskLines(listingId: string): string[] {
 }
 
 function displayName(listingId: string, fallback: string): string {
-  const localized = localizedListingField(market.infoListing.value, 'name', String(locale.value))
-  if (localized) return localized
+  const uiLocale = String(locale.value)
+  const listing = market.infoListing.value
+  // Prefer the open drawer payload only when it is this listing (avoid
+  // cross-listing name bleed); search rows now carry i18n too (ADR 0005).
+  if (listing?.id === listingId) {
+    const localized = localizedListingField(listing, 'name', uiLocale)
+    if (localized) return localized
+  }
   const row = market.rows.value.find(candidate => candidate.id === listingId)
-  return row?.name || fallback
+  const rowLocalized = localizedListingField(row, 'name', uiLocale)
+  return rowLocalized || fallback
 }
 
 async function installListing(listingId: string): Promise<void> {
@@ -389,30 +422,75 @@ async function chatListing(listingId: string): Promise<void> {
   border-color: var(--border-focus);
 }
 
-.mk-kind-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.mk-kind-filter__label {
-  font-size: var(--fs-xs);
-  color: var(--text-dim);
-}
-
-.mk-kind-filter__select {
-  padding: var(--sp-1) var(--sp-2);
-  font-size: var(--fs-sm);
-  color: var(--text);
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+/* Segmented kind filter (t3): visual mirror of RouteHubShell's tab bar
+   (bg-surface-2 track + raised active pill), but an in-view filter, not routes.
+   The parent .control-stage__actions wraps, so the bar drops to its own line
+   when the search input + refresh button leave no room. */
+.mk-kind-tabs {
+  display: flex;
+  gap: 2px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px;
+  background: var(--bg-surface-2);
   border-radius: var(--radius-control);
-  transition: border-color var(--transition);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.mk-kind-filter__select:focus {
-  outline: none;
-  border-color: var(--border-focus);
+.mk-kind-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.mk-kind-tabs__tab {
+  align-items: center;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 auto;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  gap: 7px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+
+.mk-kind-tabs__tab:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.mk-kind-tabs__tab.is-active {
+  background: var(--bg-surface);
+  box-shadow: var(--elev-1);
+  color: var(--text);
+}
+
+.mk-kind-tabs__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.mk-kind-tabs__tab:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Narrow screens: equal-width tabs (mirrors route-hub--mobile-equal). */
+@media (max-width: 768px) {
+  .mk-kind-tabs {
+    width: 100%;
+  }
+
+  .mk-kind-tabs__tab {
+    flex: 1 1 0;
+    justify-content: center;
+    min-width: 0;
+    min-height: 44px;
+  }
 }
 
 .mk-notice {

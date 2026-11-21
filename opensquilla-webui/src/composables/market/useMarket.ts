@@ -53,7 +53,7 @@ export function listingLocaleKey(uiLocale: string): string {
  * `Listing.localized()` server-side so cards and the drawer agree.
  */
 export function localizedListingField(
-  listing: MarketListingPayload | null | undefined,
+  listing: MarketListingPayload | MarketSearchRow | null | undefined,
   field: 'name' | 'summary',
   uiLocale: string,
 ): string {

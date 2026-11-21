@@ -296,6 +296,10 @@ def _row(listing: Listing) -> dict[str, Any]:
         "version": listing.version,
         "adapter": listing.source.adapter.value,
         "installable": listing.installable,
+        # SPEC-006 §1 / ADR 0005: carry the full i18n map so the GUI localizes
+        # cards client-side with the same helper as the info drawer.  name and
+        # summary stay the base fields (fallback + search haystack).
+        "i18n": {tag: dict(fields) for tag, fields in sorted(listing.i18n.items())},
     }
 
 
@@ -345,6 +349,13 @@ def search_listings(
     for listing in listings:
         if needle:
             haystacks = [listing.name, listing.summary, *listing.tags]
+            # ADR 0005: also match the localized name/summary so a zh query
+            # finds listings whose base fields are English.
+            for table in listing.i18n.values():
+                for field_name in ("name", "summary"):
+                    value = table.get(field_name)
+                    if isinstance(value, str) and value:
+                        haystacks.append(value)
             if not any(needle in str(value).casefold() for value in haystacks):
                 continue
         matches.append(_row(listing))
