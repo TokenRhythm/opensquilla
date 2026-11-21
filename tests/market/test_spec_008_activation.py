@@ -389,20 +389,20 @@ def test_spec008_display_name_and_id_normalization(env):
     assert agent_install.persona_agent_id("team:demo-squad") == "demo-squad"
     listing = expert_listing()
     fm = {"displayName": {"en": "FM En", "zh": "FM Zh"}}
-    assert agent_install.display_name(listing, fm, "demo-code-reviewer") == "FM En"
-    assert agent_install.display_name(listing, {"displayName": {"zh": "FM Zh"}}, "x") == "FM Zh"
-    assert agent_install.display_name(listing, {}, "x") == "Demo Code Reviewer"  # i18n.en
+    assert agent_install.persona_name(listing, fm, "demo-code-reviewer") == "FM En"
+    assert agent_install.persona_name(listing, {"displayName": {"zh": "FM Zh"}}, "x") == "FM Zh"
+    assert agent_install.persona_name(listing, {}, "x") == "Demo Code Reviewer"  # i18n.en
     assert (
-        agent_install.display_name(expert_listing(i18n={}), {}, "fallback-id") == "Demo Code Reviewer"
+        agent_install.persona_name(expert_listing(i18n={}), {}, "fallback-id") == "Demo Code Reviewer"
     )  # listing.name
     stub = SimpleNamespace(i18n={}, name="")
-    assert agent_install.display_name(stub, {}, "fallback-id") == "fallback-id"
+    assert agent_install.persona_name(stub, {}, "fallback-id") == "fallback-id"
     # Team members use the roster name, never the team-level listing name.
     assert (
-        agent_install.display_name(listing, {}, "demo-dev", roster_name="Demo Dev") == "Demo Dev"
+        agent_install.persona_name(listing, {}, "demo-dev", roster_name="Demo Dev") == "Demo Dev"
     )
     long_name = "n" * 200
-    assert len(agent_install.display_name(listing, {"displayName": {"en": long_name}}, "x")) == 128
+    assert len(agent_install.persona_name(listing, {"displayName": {"en": long_name}}, "x")) == 128
 
 
 def test_spec008_persona_budget_warning(env, monkeypatch):

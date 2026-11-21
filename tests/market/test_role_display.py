@@ -122,7 +122,7 @@ def test_role_display_name_prefers_profession_chain():
     )
     zh_only = _listing(i18n={"zh": {"name": "像素君", "profession": "UI设计师"}})
     assert agent_install.role_display_name(zh_only, {}, "demo-ui") == "UI设计师"
-    # no profession anywhere ⇒ persona name fallback (display_name chain).
+    # no profession anywhere ⇒ persona name fallback (persona_name chain).
     no_prof = _listing(i18n={"en": {"name": "Pixel Kid"}, "zh": {"name": "像素君"}})
     assert agent_install.role_display_name(no_prof, {}, "demo-ui") == "Pixel Kid"
     zh_persona = _listing(i18n={"zh": {"name": "像素君"}})
