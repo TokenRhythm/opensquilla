@@ -403,21 +403,6 @@ def _merged_sources(existing: list[str], incoming: list[str]) -> list[str]:
     return sorted(seen)
 
 
-def _merge_ledger(winner: str, loser: str) -> str:
-    """Merge two ledger labels (the listing ``source.identifier``) into one.
-
-    SPEC-007 §4 says a duplicate merged across ledgers keeps *both*
-    provenances; SPEC-001 §4 pins source.identifier to a string, so the
-    merged value is the sorted ``a + b`` spelling (idempotent: merging an
-    already-merged ledger with itself changes nothing).
-    """
-
-    parts = {part.strip() for part in winner.split("+") if part.strip()}
-    if loser.strip():
-        parts.add(loser.strip())
-    return " + ".join(sorted(parts))
-
-
 def merge_into(winner: dict[str, Any], loser: Mapping[str, Any]) -> None:
     """Default L-DUPE merge: the loser's ledgers join the winner's
     ``source_ledgers`` list (the side-channel the safe-parse turns into
@@ -432,21 +417,6 @@ def merge_into(winner: dict[str, Any], loser: Mapping[str, Any]) -> None:
         if loser_id not in dedupe_of:
             dedupe_of.append(loser_id)
     union_ledgers(winner, loser)
-
-
-def _merge_ledger(winner: str, loser: str) -> str:
-    """Merge two ledger labels into one provenance string.
-
-    SPEC-007 §4 requires a cross-ledger duplicate to keep BOTH provenances;
-    SPEC-001 §4 pins source.identifier to a string, so the merged value is
-    the sorted ``a + b`` spelling.  Idempotent: ``a + b`` merged with ``a``
-    or ``b`` stays ``a + b``.
-    """
-
-    parts = {part.strip() for part in winner.split("+") if part.strip()}
-    if loser.strip():
-        parts.add(loser.strip())
-    return " + ".join(sorted(parts))
 
 
 def union_ledgers(winner: dict[str, Any], loser: Mapping[str, Any]) -> None:

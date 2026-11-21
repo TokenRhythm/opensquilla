@@ -1776,10 +1776,6 @@ def _fold_collisions_into_local_audits(
         counts["dupe"] = _dupe_rows_from_audit(owner)
 
 
-def _audit_with(audit: dict[str, Any]) -> dict[str, Any]:
-    return audit
-
-
 def build_catalog(
     sources: Sequence[Any],
     out_dir: Path,

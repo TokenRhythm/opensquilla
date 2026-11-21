@@ -130,7 +130,7 @@ _SCAN_CONFIRMATION_VERSION = "skill-scan-confirmation-v1"
 def market_home() -> Path:
     """Return the market home directory (``<market home>/market``).
 
-    F6/SPEC-004 §2 dual-domain law: resolution lives in
+    SPEC-004 §2 dual-domain law: resolution lives in
     :mod:`opensquilla.market.home` -- ``OPEN_SQUILLA_HOME`` wins, else the
     state home (``OPENSQUILLA_STATE_DIR`` / profile / legacy).  The hub
     lockfile and gateway config deliberately stay on the state domain.
@@ -152,7 +152,7 @@ def market_audit_path() -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Gateway disable-list helpers (captain t17 ruling, guard 1 + guard 3)
+# Gateway disable-list helpers (SPEC-004 §1.1 inertness + symmetric cleanup)
 # ---------------------------------------------------------------------------
 #
 # The durable laziness guarantee for a synthetic plugin wrapper is the
@@ -180,7 +180,7 @@ def _live_skills_cfg_getter() -> Any:
 
 
 def resolve_gateway_disabled_config(fallback: Any = None) -> Any:
-    """The single object the disable list is written through (guards 1+3).
+    """The single object the disable list is written through (SPEC-004 §1.1).
 
     ``install`` registers and ``uninstall`` removes through THIS entry point
     so the two can never disagree. Preference order:
@@ -243,7 +243,8 @@ def add_to_gateway_disabled(name: str, *, config: Any = None) -> bool:
     config: ``getattr(cfg, "disabled")`` in eligibility.py). So a root
     config object passed here is flattened to its ``.skills`` section before
     mutation; mutating ``root.skills.disabled`` while the getter returns the
-    root would silently miss the disable list (codex: layer-(b) laziness).
+    root would silently miss the disable list (the operator-facing second
+    laziness layer of SPEC-004 §1.1).
     """
 
     if config is not None and not isinstance(config, (str, Path)):
@@ -277,7 +278,7 @@ def add_to_gateway_disabled(name: str, *, config: Any = None) -> bool:
 
 
 def remove_from_gateway_disabled(name: str, *, config: Any = None) -> bool:
-    """Symmetric cleanup for :func:`add_to_gateway_disabled` (guard 3)."""
+    """Symmetric cleanup for :func:`add_to_gateway_disabled` (SPEC-004 §1.1)."""
 
     if config is not None and not isinstance(config, (str, Path)):
         changed = False
@@ -577,7 +578,7 @@ class MarketOperationResult:
 
 
 # ---------------------------------------------------------------------------
-# Plugin packaging rules (captain t17 ruling 2026-11-17, guards 1/2/3)
+# Plugin packaging rules (SPEC-004 §1.1/§2: inertness, identity, mirrors)
 # ---------------------------------------------------------------------------
 
 #: Deterministic prefix for the hub-visible package name of a plugin listing.
@@ -586,7 +587,7 @@ PLUGIN_PACKAGE_PREFIX = "sqplug-"
 #: The hub store format requires exactly one root SKILL.md (management.py:571),
 #: so a plugin package ships this generated wrapper next to plugin.json. It
 #: carries ``disable-model-invocation: true`` AND ``user-invocable: false`` --
-#: the durable lazy form of the captain's guard 1. Both flags are required by
+#: the durable lazy form required by SPEC-004 §1.1. Both flags are required by
 #: the selection chain that maps a spec to SkillSelectionState.HIDDEN: since
 #: upstream v0.5.8 (management.py:296-300) HIDDEN additionally requires
 #: ``not is_user_invocable_ordinary(spec)``, which is driven by the
@@ -657,7 +658,7 @@ def _plugin_install_ref(ref: str, package: str) -> str:
 
     The digest checks ran against the PUBLISHED ref (SPEC-004 §3); the hub
     install must run under the package name so that the storage key and the
-    lock identity are the same sqplug- value (captain guard 2).
+    lock identity are the same sqplug- value (SPEC-004 §2).
     """
 
     if not ref or "@" not in ref:
@@ -739,58 +740,6 @@ def _plugin_import_diagnostics(
             )
         )
     return diagnostics
-
-
-def _manifest_from_files(
-    files: Mapping[str, Any],
-) -> tuple[PluginManifest | None, list[SkillDiagnostic]]:
-    """Parse + validate the plugin.json payload from fetched files."""
-
-    manifest_raw: Any = None
-    for path, data in files.items():
-        if path == MANIFEST_FILENAME or path.endswith("/" + MANIFEST_FILENAME):
-            manifest_raw = data
-            break
-    if manifest_raw is None:
-        return None, [
-            _diagnostic(
-                "PLUGIN_MANIFEST_MISSING",
-                f"The plugin package does not carry {MANIFEST_FILENAME} at its root.",
-                phase=DiagnosticPhase.MANIFEST,
-                blocking=True,
-            )
-        ]
-    try:
-        text = manifest_raw.decode("utf-8") if isinstance(manifest_raw, bytes) else str(manifest_raw)
-        payload = json.loads(text)
-    except Exception as exc:
-        return None, [
-            _diagnostic(
-                "PLUGIN_MANIFEST_INVALID_JSON",
-                f"{MANIFEST_FILENAME} is not valid JSON: {exc}",
-                phase=DiagnosticPhase.MANIFEST,
-                blocking=True,
-            )
-        ]
-    manifest, plugin_diags = validate_manifest(payload)
-    diagnostics = [
-        _diagnostic(
-            item.code,
-            item.message,
-            phase=DiagnosticPhase.MANIFEST,
-            blocking=item.severity == "error",
-            severity=(
-                DiagnosticSeverity.ERROR
-                if item.severity == "error"
-                else DiagnosticSeverity.WARNING
-            ),
-            field_name=item.field_name,
-        )
-        for item in plugin_diags
-    ]
-    if manifest is None or any(item.blocking for item in diagnostics):
-        return None, diagnostics
-    return manifest, diagnostics
 
 
 #: SPEC-005 §3 triggers that make an install require an explicit
@@ -1618,7 +1567,7 @@ class MarketInstallService:
         # NOT pre-rewrite the fetched payload (the cite digest check verifies
         # exactly what the source served), so the published bytes stay
         # digest-pinned while the INSTALLED payload carries the inert wrapper
-        # the hub store format demands (SPEC-004 §2 / captain guard 2). The
+        # the hub store format demands (SPEC-004 §2). The
         # hub derives the install directory from the source package's last
         # path segment normalised (management._portable_install_base: dots
         # fold to hyphens), so the install ref and the wrapper frontmatter
