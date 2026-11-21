@@ -8,11 +8,11 @@ import {
 } from '@/composables/market/activation'
 import type { MarketEnvelope, MarketListingPayload } from '@/types/market'
 
-// SPEC-008 v1.1 cross-shape integration (t10, F7/F8): these fixtures are the
-// BACKEND's real wire output — the exact JSON examples from §9.1/§3.1 and the
-// shapes pinned by tests/market/test_spec_008_activation.py (t9). The GUI
-// helpers must consume them verbatim and derive exactly the agent ids the
-// backend registers; neither side may assert a shape of its own invention.
+// SPEC-008 cross-shape integration: these fixtures are the BACKEND's real
+// wire output — the exact JSON examples from §9.1/§3.1 and the shapes pinned
+// by tests/market/test_spec_008_activation.py. The GUI helpers must consume
+// them verbatim and derive exactly the agent ids the backend registers;
+// neither side may assert a shape of its own invention.
 
 describe('§9.1 activation wire — exact spec JSON examples', () => {
   // Expert install: three always-present keys, empty arrays kept.
@@ -135,7 +135,7 @@ describe('§3.1 members wire — exact spec JSON example', () => {
   })
 })
 
-describe('t9 backend wire fixtures — same口径 as test_spec_008_activation.py', () => {
+describe('backend wire fixtures — same contract as test_spec_008_activation.py', () => {
   // Mirrors expert_listing()/team_listing() in tests/market/test_spec_008_activation.py:
   // dot-prefix ids, role "worker" for non-leads, dotted/mixed-case ref "Demo.Dev",
   // member_count as the STRING "3".
@@ -144,7 +144,7 @@ describe('t9 backend wire fixtures — same口径 as test_spec_008_activation.py
     'Demo.Dev': 'demo-dev',
     'demo-qa': 'demo-qa',
   }
-  const t9TeamListing: MarketListingPayload = {
+  const backendTeamListing: MarketListingPayload = {
     id: 'team.demo-squad',
     kind: 'team',
     name: 'Demo Squad',
@@ -163,25 +163,25 @@ describe('t9 backend wire fixtures — same口径 as test_spec_008_activation.py
   }
 
   it('derives exactly the registered ids (ROSTER_MAP values), not the raw refs', () => {
-    expect(listingAgentIds(t9TeamListing)).toEqual(Object.values(ROSTER_MAP))
+    expect(listingAgentIds(backendTeamListing)).toEqual(Object.values(ROSTER_MAP))
   })
 
   it('picks the lead by role marker despite worker roles around it', () => {
-    const lead = teamLead(parseTeamMembers(t9TeamListing.extra?.members))
+    const lead = teamLead(parseTeamMembers(backendTeamListing.extra?.members))
     expect(lead?.ref).toBe('demo-lead')
     expect(lead?.agentId).toBe('demo-lead')
   })
 
   it('expert dot-prefix id normalizes to the registered agent id', () => {
-    const t9ExpertListing: MarketListingPayload = {
+    const backendExpertListing: MarketListingPayload = {
       id: 'expert.demo.code-reviewer', kind: 'expert', name: 'Demo Code Reviewer',
       summary: 'Reviews demo code.',
     }
-    expect(listingAgentIds(t9ExpertListing)).toEqual(['demo-code-reviewer'])
+    expect(listingAgentIds(backendExpertListing)).toEqual(['demo-code-reviewer'])
   })
 
-  it('consumes the t9 RPC envelope activation block (agentIds + missingSkills)', () => {
-    // Same assertion口径 as the t9 RPC test: envelope.data.activation.*.
+  it('consumes the backend RPC envelope activation block (agentIds + missingSkills)', () => {
+    // Same assertion contract as the backend RPC test: envelope.data.activation.*.
     const envelope = {
       ok: true,
       data: {

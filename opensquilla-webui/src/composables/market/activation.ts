@@ -6,7 +6,8 @@ import type {
 } from '@/types/market'
 
 /**
- * SPEC-008 activation helpers (t5; wire shapes aligned to v1.1 in t10).
+ * SPEC-008 activation helpers; wire shapes follow the canonical roster and
+ * activation-block contract (SPEC-008 §3.1, §9.1).
  * Pure, deterministic functions shared by the market composable, the card
  * and the drawer so the "installed" badge, the team roster preview and the
  * chat entry all agree on one agent-id map.

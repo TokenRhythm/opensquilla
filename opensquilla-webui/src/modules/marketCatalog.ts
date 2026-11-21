@@ -18,8 +18,8 @@ export interface MarketCatalog {
   /** Whether the connected Gateway advertises a `market.*` method. */
   supports(method: string): boolean
   /**
-   * U3 (captain ruling): guests never see install/uninstall affordances; the
-   * server-side UNAUTHORIZED refusal stays the fallback message path.
+   * Guests never see install/uninstall affordances; the server-side
+   * UNAUTHORIZED refusal stays the fallback message path.
    */
   isLocalOwner(): boolean
 }

@@ -13,7 +13,7 @@ import {
 } from '@/composables/market/activation'
 import type { MarketListingPayload, MarketResultData } from '@/types/market'
 
-// SPEC-008 v1.1 (t10) pure-helper contract: the GUI must derive exactly the
+// SPEC-008 pure-helper contract: the GUI must derive exactly the
 // agent ids the backend registers (§1, dot-prefix ids), consume the canonical
 // parsed roster array (§3.1), read the index-time annotations (§5.1/§8.1) and
 // the NESTED install activation block (§9.1).
@@ -46,7 +46,7 @@ describe('normalizeAgentId (mirror of agent_ids.py)', () => {
   })
 })
 
-describe('stripListingPrefix / agentIdForListing (F5: dot-prefix canonical)', () => {
+describe('stripListingPrefix / agentIdForListing (dot-prefix canonical)', () => {
   it('strips the canonical expert./team. dot prefixes', () => {
     expect(stripListingPrefix('expert.demo.code-reviewer')).toBe('demo.code-reviewer')
     expect(stripListingPrefix('team.demo-squad')).toBe('demo-squad')

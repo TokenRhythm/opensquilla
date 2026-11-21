@@ -210,7 +210,7 @@ const props = defineProps<{
   error: string | null
   busy?: 'install' | 'uninstall' | null
   canInstall?: boolean
-  /** t12-②: this listing's market.outdated row when its pin moved upstream. */
+  /** This listing's market.outdated row when its pin moved upstream (ADR 0006). */
   outdated?: MarketOutdatedRow | null
   /** SPEC-008: expert/team activation state + chat entry. */
   installed?: boolean
@@ -257,7 +257,7 @@ const homepage = computed(() => {
   return value.startsWith('http://') || value.startsWith('https://') ? value : ''
 })
 
-// t12-②: same from→to wording the list card uses for its badge tooltip.
+// Same from→to wording the list card uses for its badge tooltip.
 const outdatedTip = computed(() => {
   const row = props.outdated
   if (!row) return ''

@@ -7,6 +7,7 @@ import {
   marketFailureMessage,
   riskMarkerTone,
   useMarket,
+  MARKET_METHODS,
   MARKET_ACTIVATIONS_STORAGE_KEY,
   loadPersistedActivations,
   savePersistedActivations,
@@ -14,11 +15,11 @@ import {
 import { SessionLifecycleError } from '@/modules/sessionLifecycle'
 import type { MarketListingPayload, MarketResultData, MarketSearchRow } from '@/types/market'
 
-// t4 pure-helper contract: locale collapse (ADR 0005), marker tones, and the
+// Pure-helper contract: locale collapse (ADR 0005), marker tones, and the
 // single failure-message extractor every RPC path shares.
 
-// t12-①: the detail-cache contract below drives useMarket through a mocked
-// rpc store — vi.mock is file-scoped and does not affect the pure helpers.
+// The detail-cache contract below drives useMarket through the fake Adapter
+// handed in directly; the pure helpers above are exercised without it.
 const mocks = vi.hoisted(() => ({
   calls: [] as Array<{ method: string; params?: unknown }>,
   methods: [] as string[],
@@ -35,15 +36,6 @@ const marketCatalog = {
   },
   isLocalOwner: () => true,
 }
-
-const MARKET_METHODS_ALL = [
-  'market.search',
-  'market.info',
-  'market.sources',
-  'market.outdated',
-  'market.install',
-  'market.uninstall',
-]
 
 function infoEnvelope(id: string) {
   return {
@@ -218,12 +210,12 @@ describe('marketFailureMessage', () => {
   })
 })
 
-// t12-①: market.info detail cache — one round-trip per listing id until a
+// market.info detail cache — one round-trip per listing id until a
 // mutation invalidates it, in-flight opens merge, failures never cache.
 describe('useMarket info cache', () => {
   beforeEach(() => {
     mocks.calls = []
-    mocks.methods = [...MARKET_METHODS_ALL]
+    mocks.methods = [...MARKET_METHODS]
     mocks.handler = (method: string, params?: unknown) => {
       if (method === 'market.info') {
         const listingId = (params as { listingId?: string } | undefined)?.listingId ?? ''
@@ -331,7 +323,7 @@ describe('useMarket info cache', () => {
   })
 })
 
-// SPEC-008 (t5): installed badge over agents.list, activation recording on
+// SPEC-008: installed badge over agents.list, activation recording on
 // install/uninstall, and the sessions.create chat entry.
 const agentMocks = vi.hoisted(() => ({
   agents: [] as Array<{ id: string }>,
@@ -410,7 +402,7 @@ function teamInfoEnvelope() {
 describe('useMarket SPEC-008 activation surface', () => {
   beforeEach(() => {
     mocks.calls = []
-    mocks.methods = [...MARKET_METHODS_ALL]
+    mocks.methods = [...MARKET_METHODS]
     mocks.handler = (method: string, params?: unknown) => {
       if (method === 'market.info') {
         const listingId = (params as { listingId?: string } | undefined)?.listingId ?? ''
@@ -423,7 +415,7 @@ describe('useMarket SPEC-008 activation surface', () => {
     agentMocks.listCalls = 0
     sessionMocks.calls = []
     sessionMocks.error = null
-    // F9: persistence tests share localStorage; isolate every case.
+    // Persistence tests share localStorage; isolate every case.
     localStorage.clear()
   })
 
@@ -595,7 +587,7 @@ describe('useMarket SPEC-008 activation surface', () => {
   })
 })
 
-// F9 (t14): the team roster/lead must survive a page reload. The slim search row
+// The team roster/lead must survive a page reload. The slim search row
 // carries no extra.members and the info cache is lazy, so the activation map is
 // persisted to localStorage and re-hydrated by a fresh composable instance. The
 // installed badge still cross-checks the live agents.list, so an uninstall
@@ -617,10 +609,10 @@ function installActivationHandler(block: Record<string, unknown>) {
   }
 }
 
-describe('useMarket F9 activation persistence across reload', () => {
+describe('useMarket activation persistence across reload', () => {
   beforeEach(() => {
     mocks.calls = []
-    mocks.methods = [...MARKET_METHODS_ALL]
+    mocks.methods = [...MARKET_METHODS]
     mocks.handler = installActivationHandler(TEAM_ACTIVATION)
     agentMocks.agents = []
     agentMocks.listCalls = 0

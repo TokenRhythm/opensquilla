@@ -159,23 +159,61 @@ export interface MarketActivation {
   personaWarnings: string[]
 }
 
-/** Shared `data` shape for read results and operation results. */
+/**
+ * Shared `data` payload of every `market.*` envelope: a flat union of the
+ * read results and `MarketOperationResult`, exactly as the backend
+ * serializes it (omitted fields are absent on the wire).
+ *
+ * Why not a discriminated union: read payloads carry no method tag (no
+ * `operation`/`method` field), so a payload-side discriminant would invent a
+ * wire field. Discrimination happens at the call site instead — each
+ * `request<MarketEnvelope>(method)` caller knows its method and reads only
+ * that method's fields. Field semantics per method:
+ *
+ *   success / message / diagnostics — every method. `success: false` marks
+ *     a refused result (reads included); diagnostics carry blocking refusals
+ *     and advisory warnings (e.g. MARKET_INDEX_UNAVAILABLE on sources).
+ *   data — row array; element type per method:
+ *     search: MarketSearchRow[] · info: MarketInfoMeta[] (first entry used)
+ *     sources: MarketSourceRow[] · outdated: MarketOutdatedRow[]
+ *   item — singular payload: info: MarketListingPayload (raw listing) ·
+ *     sources: MarketIndexStamp (last-build stamp).
+ *   total / partial — search only: true match count and truncation flag
+ *     (SPEC-005); the header count must not equal data.length.
+ *   operation — install / uninstall / outdated: which operation ran.
+ *   listingId / kind / name / installId / path / unchanged /
+ *   needsConfirmation / confirmationToken / resolution / audit —
+ *     MarketOperationResult (install / uninstall): target identity, install
+ *     location, no-op flag, the CLI exit-3 risk gate (needsConfirmation +
+ *     confirmationToken), resolved source and audit trail.
+ *   activation — expert/team install/uninstall only (SPEC-008 §9.1): the
+ *     registered roster/lead plus skill gap; absent for skill/plugin.
+ */
 export interface MarketResultData {
+  /** Refusal/success flag; reads may carry `false`, operations report it. */
   success?: boolean
+  /** Which operation ran (install / uninstall / outdated). */
   operation?: string
+  /** Human-readable refusal or failure line. */
   message?: string
+  /** Row array; element type depends on the method (see table above). */
   data?: unknown[]
+  /** Singular payload: info listing / sources index stamp. */
   item?: unknown
+  /** Search only: true match count behind the capped rows. */
   total?: number
+  /** Search only: the server truncated the row list. */
   partial?: boolean
+  /** Blocking refusals and advisory warnings, any method. */
   diagnostics?: MarketDiagnostic[]
-  // MarketOperationResult fields:
+  // MarketOperationResult fields (install / uninstall):
   listingId?: string
   kind?: string
   name?: string
   installId?: string
   path?: string
   unchanged?: boolean
+  /** CLI exit-3 risk gate: retry with confirmRisk after user confirmation. */
   needsConfirmation?: boolean
   confirmationToken?: string
   resolution?: Record<string, unknown>

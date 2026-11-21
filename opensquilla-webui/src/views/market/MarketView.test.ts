@@ -7,24 +7,17 @@ import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MarketView from '@/views/market/MarketView.vue'
+import { MARKET_METHODS } from '@/composables/market/useMarket'
 import en from '@/locales/en.json'
 import zhHans from '@/locales/zh-Hans.json'
 import type { MarketSearchRow } from '@/types/market'
 
-// t4 view contract: the market panel drives browse/search/detail/install/
+// View contract: the market panel drives browse/search/detail/install/
 // uninstall over the existing `market.*` RPC methods only (mocked transport,
 // no new HTTP surface), including the CLI exit-3 risk gate and the uninstall
 // double-confirmation.
 
-const ALL_METHODS = [
-  'market.search',
-  'market.info',
-  'market.sources',
-  'market.outdated',
-  'market.index.build',
-  'market.install',
-  'market.uninstall',
-]
+// Single source of method names: the facade's MARKET_METHODS.
 
 const mocks = vi.hoisted(() => ({
   calls: [] as Array<{ method: string; params?: unknown }>,
@@ -184,7 +177,7 @@ function infoCalls(): Array<{ method: string; params?: unknown }> {
 
 beforeEach(() => {
   mocks.calls = []
-  mocks.methods = [...ALL_METHODS]
+  mocks.methods = [...MARKET_METHODS]
   mocks.handler = defaultHandler
   mocks.owner.value = true
   mocks.confirm.mockReset()
@@ -199,7 +192,7 @@ beforeEach(() => {
     key: 'agent:demo-code-reviewer:webchat:cafe1234',
     sessionId: 'sess-demo',
   }))
-  // F9: activations persist to localStorage; isolate every mounted view.
+  // Activations persist to localStorage; isolate every mounted view.
   localStorage.clear()
 })
 
@@ -289,7 +282,7 @@ describe('MarketView', () => {
   })
 
   it('disables the kind tabs when the gateway lacks market.search', async () => {
-    mocks.methods = [...ALL_METHODS].filter(method => method !== 'market.search')
+    mocks.methods = [...MARKET_METHODS].filter(method => method !== 'market.search')
     const root = mountView()
     await settle()
 
@@ -494,7 +487,7 @@ describe('MarketView', () => {
 
     const banner = root.querySelector('[data-testid="market-up-to-date"]')
     expect(banner).not.toBeNull()
-    // t16/F10: the banner must sit in the main column itself — not nested in
+    // The banner must sit in the main column itself — not nested in
     // the search-state chain — and exist exactly once per testid.
     expect(banner?.parentElement?.classList.contains('mk-main')).toBe(true)
     expect(root.querySelectorAll('[data-testid="market-up-to-date"]')).toHaveLength(1)
@@ -528,7 +521,7 @@ describe('MarketView', () => {
     click(root.querySelector('.mk-stage__actions .btn--ghost'))
     await settle()
 
-    // The ErrorState replaces the card list, but the t12 banners stay visible.
+    // The ErrorState replaces the card list, but the session banners stay visible.
     expect(root.querySelector('.error-state__message')?.textContent)
       .toBe('No catalog is available yet.')
     expect(root.querySelectorAll('[data-testid="market-up-to-date"]')).toHaveLength(1)
@@ -582,8 +575,8 @@ describe('MarketView', () => {
     const root = mountView()
     await settle()
 
-    // U5 (captain ruling): market.index.build stays CLI-only — the GUI never
-    // calls it and offers no trigger.
+    // market.index.build stays CLI-only — the GUI never calls it and offers
+    // no trigger.
     expect(root.querySelector('.mk-sources__build-btn')).toBeNull()
     expect(mocks.calls.some(entry => entry.method === 'market.index.build')).toBe(false)
     expect(root.querySelector('.mk-sources__excluded-count')?.textContent).toBe('2')

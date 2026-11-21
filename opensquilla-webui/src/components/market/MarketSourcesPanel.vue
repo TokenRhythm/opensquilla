@@ -71,9 +71,9 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
 import type { MarketIndexStamp, MarketSourceRow } from '@/types/market'
 
-// Read-only sources sidebar (t4 / blueprint U5): registration state and the
-// last index build stamp. `market.index.build` deliberately stays CLI-only —
-// the GUI never triggers a build.
+// Read-only sources sidebar: registration state and the last index build
+// stamp. `market.index.build` deliberately stays CLI-only — the GUI never
+// triggers a build.
 
 const props = defineProps<{
   sourceRows: MarketSourceRow[]
@@ -86,7 +86,7 @@ const emit = defineEmits<{
   (e: 'refresh'): void
 }>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const excludedEntries = computed(() => {
   const table = props.stamp?.excluded ?? {}
@@ -100,13 +100,10 @@ function adapterLabel(adapter: string): string {
   return adapterLabelKnown(key, adapter)
 }
 
+// Same existence-check shape as MarketCard's kindLabel: te() probes the key,
+// t() renders it; unknown adapters fall back to the raw name.
 function adapterLabelKnown(key: string, fallback: string): string {
-  try {
-    const label = t(key)
-    return label === key ? fallback : label
-  } catch {
-    return fallback
-  }
+  return te(key) ? t(key) : fallback
 }
 
 function stateLabel(row: MarketSourceRow): string {

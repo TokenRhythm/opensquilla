@@ -56,9 +56,9 @@
 
     <div v-else class="mk-body">
       <main class="mk-main">
-        <!-- t16/F10: banners live directly under .mk-main (full column width,
-             outside the search-state v-if chain) so a re-render between the
-             install confirm and the sidebar refresh cannot unmount them. -->
+        <!-- Banners live directly under .mk-main (full column width, outside
+             the search-state v-if chain) so a re-render between the install
+             confirm and the sidebar refresh cannot unmount them. -->
         <div
           v-if="outdatedCount > 0"
           class="mk-banner mk-banner--warn"
@@ -163,10 +163,10 @@ import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composabl
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
 
-// Market panel (t4): browse / search / detail / install / risk-confirm over
-// the existing gateway `market.*` RPC surface — no new HTTP endpoints.
-// SPEC-008 (t5): expert/team activation adds the installed badge, member
-// preview, missing-skill marks and a "start chat" entry riding sessions.create.
+// Market panel: browse / search / detail / install / risk-confirm over the
+// existing gateway `market.*` RPC surface — no new HTTP endpoints.
+// SPEC-008: expert/team activation adds the installed badge, member preview,
+// missing-skill marks and a "start chat" entry riding sessions.create.
 
 const { t, te, locale } = useI18n()
 const market = useMarket()
@@ -178,7 +178,7 @@ const query = ref('')
 const kind = ref('')
 const selectedId = ref('')
 
-// Segmented kind filter (t3): mirrors the route-hub tab visuals but stays an
+// Segmented kind filter: mirrors the route-hub tab visuals but stays an
 // in-view filter bound to the same `kind` ref — no route switching. "All" ('')
 // remains the default so converting the old <select> loses no option.
 const kindOptions = [
@@ -202,13 +202,13 @@ const selectedRow = computed<MarketRowRef | null>(() => {
   return listing?.id === id ? { id, kind: listing.kind } : null
 })
 
-// t12-②: number of installed listings whose pinned artifact moved upstream.
+// Number of installed listings whose pinned artifact moved upstream (ADR 0006).
 // market.outdated only inspects lockfile entries, so a non-zero count means
 // updates exist for installs this gateway already registered.
 const outdatedCount = computed(() => Object.keys(market.outdatedByListing.value).length)
 
-// U3 (captain ruling): guests never see install/uninstall affordances; the
-// server-side UNAUTHORIZED refusal stays as the fallback message path.
+// Guests never see install/uninstall affordances; the server-side UNAUTHORIZED
+// refusal stays as the fallback message path.
 const canManage = computed(
   () => market.installSupported.value && market.isLocalOwner.value,
 )
@@ -233,7 +233,7 @@ async function refreshSidebar(): Promise<void> {
 }
 
 onMounted(async () => {
-  // F9: the installed-badge cross-check reads the live agents.list roster, which
+  // The installed-badge cross-check reads the live agents.list roster, which
   // is a general gateway capability independent of the market.* surface. Refresh
   // it on every mount even when market capabilities negotiate late (the guard
   // below would otherwise skip it on a fresh navigation, leaving the persisted
@@ -422,7 +422,7 @@ async function chatListing(listingId: string): Promise<void> {
   border-color: var(--border-focus);
 }
 
-/* Segmented kind filter (t3): visual mirror of RouteHubShell's tab bar
+/* Segmented kind filter: visual mirror of RouteHubShell's tab bar
    (bg-surface-2 track + raised active pill), but an in-view filter, not routes.
    The parent .control-stage__actions wraps, so the bar drops to its own line
    when the search input + refresh button leave no room. */
