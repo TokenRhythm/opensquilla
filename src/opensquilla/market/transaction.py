@@ -97,6 +97,7 @@ __all__ = [
     "SkillDiagnostic",
     "MarketOperationResult",
     "MarketInstallService",
+    "PluginIdentity",
     "build_market_install_service",
     "compute_bundle_tree_sha256",
     "market_audit_path",
@@ -604,30 +605,51 @@ SKILL_WRAPPER_TEMPLATE = (
 )
 
 
-def plugin_stub_name(listing_id: str) -> str:
-    """Hub storage/package name for a plugin.
+@dataclass(frozen=True)
+class PluginIdentity:
+    """The four names one plugin listing carries, derived in ONE place.
 
-    The hub's portable-name normalisation (management._portable_install_base)
-    folds non ``[a-z0-9-]`` characters, so the deterministic package name is
-    built in its FINAL form: dots in the listing id become hyphens
-    (``demo.weather`` -> ``sqplug-demo-weather``). Market lock/mirror keys and
-    the published listing id keep the original dotted form.
+    - ``listing_id``: the published market id, dotted form (``demo.weather``).
+    - ``package_name``: the hub storage key and install-ref path segment,
+      ``sqplug-`` + the id normalised to the hub's portable-name form
+      (management._portable_install_base folds non ``[a-z0-9-]`` runs to
+      hyphens: ``demo.weather`` -> ``sqplug-demo-weather``).
+    - ``skill_name``: the wrapper SKILL.md frontmatter name — must EQUAL
+      ``package_name`` so the storage key and the lock identity never
+      diverge (SPEC-004 §2, PLUGIN_PACKAGE_NAME_MISMATCH).
+    - ``mirror_dirname``: equals ``listing_id`` — market lock/mirror keys
+      keep the original dotted form; only the hub-visible name is folded.
+
+    Normalisation is idempotent on legal ids: SPEC-001 ID_RE guarantees a
+    leading ``[a-z0-9]`` and a non-empty slug, so re-normalising an already
+    normalised name is a no-op — a single pass suffices.
     """
 
-    slug = re.sub(r"[^a-z0-9]+", "-", listing_id.casefold()).strip("-")
-    return f"{PLUGIN_PACKAGE_PREFIX}{slug}"
+    listing_id: str
+    package_name: str
+
+    @classmethod
+    def from_listing_id(cls, listing_id: str) -> "PluginIdentity":
+        slug = re.sub(r"[^a-z0-9]+", "-", listing_id.casefold()).strip("-")
+        return cls(listing_id=listing_id, package_name=f"{PLUGIN_PACKAGE_PREFIX}{slug}")
+
+    @property
+    def skill_name(self) -> str:
+        """Wrapper frontmatter name (always the hub storage key)."""
+
+        return self.package_name
+
+    @property
+    def mirror_dirname(self) -> str:
+        """Mirror directory under <home>/market/installed/ (dotted id)."""
+
+        return self.listing_id
 
 
-#: Hub portable-name normalisation (management._portable_install_base): the
-#: last path segment of the install ref, dots folded to hyphens, and the
-#: result must satisfy _SAFE_NAME_RE = ^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$.
-def _portable_package_name(package: str) -> str:
-    """Hub-safe directory/package name derived from a plugin listing id."""
+def plugin_stub_name(listing_id: str) -> str:
+    """Hub storage/package name for a plugin (see :class:`PluginIdentity`)."""
 
-    candidate = package.strip("/")
-    candidate = candidate.rsplit("/", 1)[-1]
-    candidate = re.sub(r"[^a-z0-9]+", "-", candidate.casefold()).strip("-")
-    return candidate or "skill"
+    return PluginIdentity.from_listing_id(listing_id).package_name
 
 
 def _plugin_install_ref(ref: str, package: str) -> str:
@@ -1499,7 +1521,7 @@ class MarketInstallService:
         # -- plugin contract gate + SPEC-005 T8 name-conflict check --------------
         manifest: PluginManifest | None = None
         if listing.kind is ListingKind.PLUGIN:
-            package = _portable_package_name(plugin_stub_name(listing.id))
+            identity = PluginIdentity.from_listing_id(listing.id)
             wrapper = files.get("SKILL.md")
             if wrapper is not None:
                 # A published root SKILL.md must already carry the
@@ -1508,7 +1530,7 @@ class MarketInstallService:
                 # pairing. Packages WITHOUT a root wrapper are fine: the
                 # market synthesises the inert one at install time (the cite
                 # digest check above ran on the published bytes).
-                if _plugin_package_skill_name(files) != package:
+                if _plugin_package_skill_name(files) != identity.skill_name:
                     return self._refused(
                         "install",
                         listing_id,
@@ -1519,7 +1541,7 @@ class MarketInstallService:
                                 "The published root SKILL.md wrapper carries frontmatter "
                                 f"name {_plugin_package_skill_name(files)!r}; market plugin "
                                 f"packages must use the deterministic hub identity "
-                                f"{package!r} (SPEC-004 §2, captain guard 2).",
+                                f"{identity.package_name!r} (SPEC-004 §2).",
                                 phase=DiagnosticPhase.MANIFEST,
                                 blocking=True,
                             )
@@ -1536,8 +1558,8 @@ class MarketInstallService:
                     or "user-invocable: false" not in wrapper_text
                 ):
                     # A published wrapper without both inert flags would leak
-                    # plugin content into prompt assembly (SPEC-004 §1.1 guard
-                    # 1: HIDDEN needs the disable flag AND non-ordinary
+                    # plugin content into prompt assembly (SPEC-004 §1.1:
+                    # HIDDEN needs the disable flag AND non-ordinary
                     # user-invocability on the v0.5.8 selection chain).
                     return self._refused(
                         "install",
@@ -1546,9 +1568,9 @@ class MarketInstallService:
                         [
                             _diagnostic(
                                 "PLUGIN_WRAPPER_NOT_INERT",
-                                f"The SKILL.md wrapper of {package!r} must declare "
+                                f"The SKILL.md wrapper of {identity.package_name!r} must declare "
                                 "disable-model-invocation: true and "
-                                "user-invocable: false (guard 1).",
+                                "user-invocable: false (SPEC-004 §1.1).",
                                 phase=DiagnosticPhase.MANIFEST,
                                 blocking=True,
                             )
@@ -1561,7 +1583,7 @@ class MarketInstallService:
                     "install", listing_id, listing, manifest_diags,
                     resolution=resolution_map,
                 )
-            import_diagnostics = _plugin_import_diagnostics(files, package)
+            import_diagnostics = _plugin_import_diagnostics(files, identity.package_name)
             if import_diagnostics:
                 return self._refused(
                     "install", listing_id, listing, import_diagnostics,
@@ -1603,15 +1625,15 @@ class MarketInstallService:
         # both carry the FINAL hub-visible package name.
         install_files = files
         if listing.kind is ListingKind.PLUGIN:
-            package = plugin_stub_name(listing.id)
-            identifier = _plugin_install_ref(identifier, package)
+            identity = PluginIdentity.from_listing_id(listing.id)
+            identifier = _plugin_install_ref(identifier, identity.package_name)
             resolution_map["installIdentifier"] = identifier
             wrapper = files.get("SKILL.md")
-            if wrapper is None or _plugin_package_skill_name(files) != package:
+            if wrapper is None or _plugin_package_skill_name(files) != identity.skill_name:
                 install_files = {
                     "SKILL.md": skill_stub_wrapper(
-                        package,
-                        str(listing.name or package),
+                        identity.skill_name,
+                        str(listing.name or identity.package_name),
                         str(listing.summary or ""),
                     ),
                     **{k: v for k, v in files.items() if k != "SKILL.md"},
@@ -1705,15 +1727,16 @@ class MarketInstallService:
         # <home>/market/installed/<id>/ so uninstall/reconcile and the loader
         # have a stable path outside managed internals. Atomic tmp + replace;
         # a crash before the next annotation leaves an orphan the reconciler
-        # removes (guard 3, captain t17 ruling).
+        # removes (SPEC-004 §1.1).
         if listing.kind is ListingKind.PLUGIN:
-            self._write_market_mirror(listing.id, install_files)
-            # Guard 1 second layer: register the inert synthetic package in
-            # the gateway disable list through the unified resolver (the
-            # live-getter config eligibility also reads). No-op for offline
-            # CLI installs.
+            identity = PluginIdentity.from_listing_id(listing.id)
+            self._write_market_mirror(identity.mirror_dirname, install_files)
+            # Inertness second layer (SPEC-004 §1.1): register the synthetic
+            # package in the gateway disable list through the unified resolver
+            # (the live-getter config eligibility also reads). No-op for
+            # offline CLI installs.
             add_to_gateway_disabled(
-                plugin_stub_name(listing.id),
+                identity.package_name,
                 config=resolve_gateway_disabled_config(self._gateway_config),
             )
 
