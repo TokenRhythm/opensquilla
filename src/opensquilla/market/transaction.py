@@ -1080,7 +1080,7 @@ class MarketInstallService:
 
     # -- persona activation (SPEC-008) ------------------------------------------
 
-    async def _install_agent_listing(self, listing: Listing) -> MarketOperationResult:
+    async def _install_persona(self, listing: Listing) -> MarketOperationResult:
         """SPEC-008 expert/team install: hot agent activation, no hub transaction.
 
         Reuses the hub mutation lock (I-B: one market mutation lock, no second
@@ -1144,12 +1144,11 @@ class MarketInstallService:
     ) -> MarketOperationResult:
         """Install one listing through the market protocol (SPEC-004 §3).
 
-        Flow: index lookup → installability gate → risk gate → (cite:
-        pre-flight pin check) → resolve → [crash prepared] → fetch → digest
-        verify (T2) → plugin manifest + T8 name-conflict gate → hub
-        journal-wrapped install (scan + staging + target move + lock write) →
-        [crash per phase] → loss-aware annotation → audit line.
-        Every terminal refusal and success writes exactly one audit line.
+        Dispatches by kind to one of three strategies: persona (expert/team)
+        hot activation (:meth:`_install_persona`), or the shared hub
+        skill/plugin pipeline (:meth:`_install_hub_listing`) reached through
+        :meth:`_install_skill` / :meth:`_install_plugin`.  Every terminal
+        refusal and success writes exactly one audit line.
         """
 
         listing, diagnostics = self.find_listing(listing_id)
@@ -1159,7 +1158,45 @@ class MarketInstallService:
         # SPEC-008 §0: persona kinds activate agents in-process instead of the
         # hub skill transaction (is_installable below only admits skill/plugin).
         if listing.kind in (ListingKind.EXPERT, ListingKind.TEAM):
-            return await self._install_agent_listing(listing)
+            return await self._install_persona(listing)
+        if listing.kind is ListingKind.PLUGIN:
+            return await self._install_plugin(listing, confirm_risk=confirm_risk)
+        return await self._install_skill(listing, confirm_risk=confirm_risk)
+
+    async def _install_skill(
+        self, listing: Listing, *, confirm_risk: bool = False
+    ) -> MarketOperationResult:
+        """SKILL strategy: the shared hub pipeline, no kind-specific hooks."""
+
+        return await self._install_hub_listing(listing, confirm_risk=confirm_risk)
+
+    async def _install_plugin(
+        self, listing: Listing, *, confirm_risk: bool = False
+    ) -> MarketOperationResult:
+        """PLUGIN strategy: the shared hub pipeline plus the plugin contract
+        gate, inert-wrapper payload synthesis and the listing-id mirror +
+        gateway disable registration (the kind-guarded hooks in the pipeline).
+        """
+
+        return await self._install_hub_listing(listing, confirm_risk=confirm_risk)
+
+    async def _install_hub_listing(
+        self, listing: Listing, *, confirm_risk: bool = False
+    ) -> MarketOperationResult:
+        """Shared skill/plugin install pipeline (SPEC-004 §3).
+
+        Flow: installability gate → risk gate → (cite: pre-flight pin check) →
+        resolve → [crash prepared] → fetch → digest verify (T2) → plugin
+        contract + T8 name-conflict gate → hub journal-wrapped install (scan +
+        staging + target move + lock write) → [crash per phase] → plugin mirror
+        → loss-aware annotation → audit line.  The plugin-specific steps are
+        the kind-guarded :meth:`_plugin_preinstall_gate`,
+        :meth:`_plugin_install_payload` and :meth:`_plugin_postinstall` hooks;
+        the crash-injection seams (``_install_via_journal`` / ``_fetch_bundle``)
+        are unchanged.
+        """
+
+        listing_id = listing.id
 
         if not is_installable(listing):
             return self._refused(
@@ -1399,96 +1436,11 @@ class MarketInstallService:
         # -- plugin contract gate + SPEC-005 T8 name-conflict check --------------
         manifest: PluginManifest | None = None
         if listing.kind is ListingKind.PLUGIN:
-            identity = PluginIdentity.from_listing_id(listing.id)
-            wrapper = files.get("SKILL.md")
-            if wrapper is not None:
-                # A published root SKILL.md must already carry the
-                # deterministic inert identity -- otherwise the hub-visible
-                # package name could diverge from the market lock/mirror
-                # pairing. Packages WITHOUT a root wrapper are fine: the
-                # market synthesises the inert one at install time (the cite
-                # digest check above ran on the published bytes).
-                if _plugin_package_skill_name(files) != identity.skill_name:
-                    return self._refused(
-                        "install",
-                        listing_id,
-                        listing,
-                        [
-                            _diagnostic(
-                                "PLUGIN_PACKAGE_NAME_MISMATCH",
-                                "The published root SKILL.md wrapper carries frontmatter "
-                                f"name {_plugin_package_skill_name(files)!r}; market plugin "
-                                f"packages must use the deterministic hub identity "
-                                f"{identity.package_name!r} (SPEC-004 §2).",
-                                phase=DiagnosticPhase.MANIFEST,
-                                blocking=True,
-                            )
-                        ],
-                        resolution=resolution_map,
-                    )
-                wrapper_text = (
-                    wrapper.decode("utf-8")
-                    if isinstance(wrapper, bytes)
-                    else str(wrapper)
-                )
-                if (
-                    "disable-model-invocation: true" not in wrapper_text
-                    or "user-invocable: false" not in wrapper_text
-                ):
-                    # A published wrapper without both inert flags would leak
-                    # plugin content into prompt assembly (SPEC-004 §1.1:
-                    # HIDDEN needs the disable flag AND non-ordinary
-                    # user-invocability on the v0.5.8 selection chain).
-                    return self._refused(
-                        "install",
-                        listing_id,
-                        listing,
-                        [
-                            _diagnostic(
-                                "PLUGIN_WRAPPER_NOT_INERT",
-                                f"The SKILL.md wrapper of {identity.package_name!r} must declare "
-                                "disable-model-invocation: true and "
-                                "user-invocable: false (SPEC-004 §1.1).",
-                                phase=DiagnosticPhase.MANIFEST,
-                                blocking=True,
-                            )
-                        ],
-                        resolution=resolution_map,
-                    )
-            manifest, manifest_diags = self._validate_plugin_files(files)
-            if manifest is None:
-                return self._refused(
-                    "install", listing_id, listing, manifest_diags,
-                    resolution=resolution_map,
-                )
-            import_diagnostics = _plugin_import_diagnostics(files, identity.package_name)
-            if import_diagnostics:
-                return self._refused(
-                    "install", listing_id, listing, import_diagnostics,
-                    resolution=resolution_map,
-                )
-            conflicts = self._name_conflicts(manifest, listing_id)
-            if conflicts:
-                return self._refused(
-                    "install",
-                    listing_id,
-                    listing,
-                    [
-                        _diagnostic(
-                            "NAME_CONFLICT",
-                            "The plugin declares tool/command names already claimed by "
-                            "built-ins or installed plugins: " + ", ".join(conflicts),
-                            phase=DiagnosticPhase.SECURITY,
-                            blocking=True,
-                            hint=(
-                                "Rename the conflicting declarations or uninstall the "
-                                "claiming plugin, then retry."
-                            ),
-                            details={"conflicts": conflicts},
-                        )
-                    ],
-                    resolution=resolution_map,
-                )
+            manifest, plugin_refusal = self._plugin_preinstall_gate(
+                listing, files, resolution_map
+            )
+            if plugin_refusal is not None:
+                return plugin_refusal
 
         # -- hub journal-wrapped install (scan + staging + target + lock) ---------
         # The hub install IS the transaction: its five-phase journal guards
@@ -1503,19 +1455,9 @@ class MarketInstallService:
         # both carry the FINAL hub-visible package name.
         install_files = files
         if listing.kind is ListingKind.PLUGIN:
-            identity = PluginIdentity.from_listing_id(listing.id)
-            identifier = _plugin_install_ref(identifier, identity.package_name)
-            resolution_map["installIdentifier"] = identifier
-            wrapper = files.get("SKILL.md")
-            if wrapper is None or _plugin_package_skill_name(files) != identity.skill_name:
-                install_files = {
-                    "SKILL.md": skill_stub_wrapper(
-                        identity.skill_name,
-                        str(listing.name or identity.package_name),
-                        str(listing.summary or ""),
-                    ),
-                    **{k: v for k, v in files.items() if k != "SKILL.md"},
-                }
+            identifier, install_files = self._plugin_install_payload(
+                listing, identifier, files, resolution_map
+            )
         force = bool(hits) or pre_scan.verdict == "dangerous"
         hub_result = await self._install_via_journal(
             identifier, source_id, install_files, files, force=force
@@ -1607,16 +1549,7 @@ class MarketInstallService:
         # a crash before the next annotation leaves an orphan the reconciler
         # removes (SPEC-004 §1.1).
         if listing.kind is ListingKind.PLUGIN:
-            identity = PluginIdentity.from_listing_id(listing.id)
-            self._write_market_mirror(identity.mirror_dirname, install_files)
-            # Inertness second layer (SPEC-004 §1.1): register the synthetic
-            # package in the gateway disable list through the unified resolver
-            # (the live-getter config eligibility also reads). No-op for
-            # offline CLI installs.
-            add_to_gateway_disabled(
-                identity.package_name,
-                config=resolve_gateway_disabled_config(self._gateway_config),
-            )
+            self._plugin_postinstall(listing, install_files)
 
         # -- loss-aware market annotation of the hub lock entry (SPEC-004 §2) ----
         annotation_diags = self._annotate_lock_entry(
@@ -1658,6 +1591,168 @@ class MarketInstallService:
         )
         self._crash("committed")
         return result
+
+    def _plugin_preinstall_gate(
+        self,
+        listing: Listing,
+        files: Mapping[str, Any],
+        resolution_map: dict[str, Any],
+    ) -> tuple[PluginManifest | None, MarketOperationResult | None]:
+        """PLUGIN contract gate + SPEC-005 T8 name-conflict check (pre-hub).
+
+        Returns ``(manifest, None)`` when the package may proceed, or
+        ``(None, refusal)`` for the first failing gate.  Runs on the published
+        bytes BEFORE the hub transaction, so a refusal never mutates the store.
+        ``resolution_map`` is passed by reference for the refusal resolution.
+        """
+
+        listing_id = listing.id
+        identity = PluginIdentity.from_listing_id(listing.id)
+        wrapper = files.get("SKILL.md")
+        if wrapper is not None:
+            # A published root SKILL.md must already carry the
+            # deterministic inert identity -- otherwise the hub-visible
+            # package name could diverge from the market lock/mirror
+            # pairing. Packages WITHOUT a root wrapper are fine: the
+            # market synthesises the inert one at install time (the cite
+            # digest check above ran on the published bytes).
+            if _plugin_package_skill_name(files) != identity.skill_name:
+                return None, self._refused(
+                    "install",
+                    listing_id,
+                    listing,
+                    [
+                        _diagnostic(
+                            "PLUGIN_PACKAGE_NAME_MISMATCH",
+                            "The published root SKILL.md wrapper carries frontmatter "
+                            f"name {_plugin_package_skill_name(files)!r}; market plugin "
+                            f"packages must use the deterministic hub identity "
+                            f"{identity.package_name!r} (SPEC-004 §2).",
+                            phase=DiagnosticPhase.MANIFEST,
+                            blocking=True,
+                        )
+                    ],
+                    resolution=resolution_map,
+                )
+            wrapper_text = (
+                wrapper.decode("utf-8")
+                if isinstance(wrapper, bytes)
+                else str(wrapper)
+            )
+            if (
+                "disable-model-invocation: true" not in wrapper_text
+                or "user-invocable: false" not in wrapper_text
+            ):
+                # A published wrapper without both inert flags would leak
+                # plugin content into prompt assembly (SPEC-004 §1.1:
+                # HIDDEN needs the disable flag AND non-ordinary
+                # user-invocability on the v0.5.8 selection chain).
+                return None, self._refused(
+                    "install",
+                    listing_id,
+                    listing,
+                    [
+                        _diagnostic(
+                            "PLUGIN_WRAPPER_NOT_INERT",
+                            f"The SKILL.md wrapper of {identity.package_name!r} must declare "
+                            "disable-model-invocation: true and "
+                            "user-invocable: false (SPEC-004 §1.1).",
+                            phase=DiagnosticPhase.MANIFEST,
+                            blocking=True,
+                        )
+                    ],
+                    resolution=resolution_map,
+                )
+        manifest, manifest_diags = self._validate_plugin_files(files)
+        if manifest is None:
+            return None, self._refused(
+                "install", listing_id, listing, manifest_diags,
+                resolution=resolution_map,
+            )
+        import_diagnostics = _plugin_import_diagnostics(files, identity.package_name)
+        if import_diagnostics:
+            return None, self._refused(
+                "install", listing_id, listing, import_diagnostics,
+                resolution=resolution_map,
+            )
+        conflicts = self._name_conflicts(manifest, listing_id)
+        if conflicts:
+            return None, self._refused(
+                "install",
+                listing_id,
+                listing,
+                [
+                    _diagnostic(
+                        "NAME_CONFLICT",
+                        "The plugin declares tool/command names already claimed by "
+                        "built-ins or installed plugins: " + ", ".join(conflicts),
+                        phase=DiagnosticPhase.SECURITY,
+                        blocking=True,
+                        hint=(
+                            "Rename the conflicting declarations or uninstall the "
+                            "claiming plugin, then retry."
+                        ),
+                        details={"conflicts": conflicts},
+                    )
+                ],
+                resolution=resolution_map,
+            )
+        return manifest, None
+
+    def _plugin_install_payload(
+        self,
+        listing: Listing,
+        identifier: str,
+        files: Mapping[str, Any],
+        resolution_map: dict[str, Any],
+    ) -> tuple[str, Mapping[str, Any]]:
+        """Synthesise the PLUGIN install ref + inert wrapper payload (pre-hub).
+
+        The install ref and the wrapper frontmatter both carry the FINAL
+        hub-visible package name (SPEC-004 §2).  The published bytes stay
+        digest-pinned; only the INSTALLED payload carries the inert wrapper the
+        hub store format demands.  Mutates ``resolution_map['installIdentifier']``
+        and returns ``(identifier, install_files)``.
+        """
+
+        identity = PluginIdentity.from_listing_id(listing.id)
+        identifier = _plugin_install_ref(identifier, identity.package_name)
+        resolution_map["installIdentifier"] = identifier
+        wrapper = files.get("SKILL.md")
+        if wrapper is None or _plugin_package_skill_name(files) != identity.skill_name:
+            install_files: Mapping[str, Any] = {
+                "SKILL.md": skill_stub_wrapper(
+                    identity.skill_name,
+                    str(listing.name or identity.package_name),
+                    str(listing.summary or ""),
+                ),
+                **{k: v for k, v in files.items() if k != "SKILL.md"},
+            }
+        else:
+            install_files = files
+        return identifier, install_files
+
+    def _plugin_postinstall(
+        self, listing: Listing, install_files: Mapping[str, Any]
+    ) -> None:
+        """PLUGIN listing-id mirror + gateway disable registration (post-hub).
+
+        The hub transaction committed the package bytes inside the managed dir;
+        the market layer keeps a listing-id-keyed mirror at
+        <home>/market/installed/<id>/ so uninstall/reconcile and the loader have
+        a stable path outside managed internals (SPEC-003 §3.1).  Atomic tmp +
+        replace; a crash before the next annotation leaves an orphan the
+        reconciler removes (SPEC-004 §1.1).  Then registers the synthetic
+        package in the gateway disable list -- the inertness second layer
+        (SPEC-004 §1.1); a no-op for offline CLI installs.
+        """
+
+        identity = PluginIdentity.from_listing_id(listing.id)
+        self._write_market_mirror(identity.mirror_dirname, install_files)
+        add_to_gateway_disabled(
+            identity.package_name,
+            config=resolve_gateway_disabled_config(self._gateway_config),
+        )
 
     # -- uninstall --------------------------------------------------------------
 
