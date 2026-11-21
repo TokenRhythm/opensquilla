@@ -59,7 +59,7 @@ import re
 import stat as stat_module
 import unicodedata
 import zlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -1891,6 +1891,59 @@ class Catalog:
 
         items = tuple(listings)
         return replace(self, listings_inline=items, listing_count=len(items))
+
+    def iter_listings(self, base_dir: Path) -> Iterator[Listing]:
+        """Yield inline entries, then each shard's entries in declared order.
+
+        The single read-side authority for the write path (install
+        transaction): inline first, then shards resolved relative to
+        ``base_dir`` (the catalog file's directory).  A shard that is missing,
+        unreadable, not a JSON list (or a ``{"listings": [...]}`` envelope), or
+        holds malformed entries is skipped silently -- the write path degrades
+        rather than crashing.  Lazy: a caller looking for one id stops at the
+        first match without reading later shards.
+
+        The read-only surface (``read_surface.load_catalog``) deliberately
+        keeps a more tolerant, diagnostics-collecting policy (BOM,
+        multi-document JSON/JSONL, per-entry error reporting) and does not
+        share this iterator.
+        """
+
+        import json
+
+        yield from self.listings_inline
+        for shard in self.shards:
+            shard_path = base_dir / shard.path
+            if not shard_path.is_file():
+                continue
+            try:
+                payload = json.loads(shard_path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            items = payload.get("listings") if isinstance(payload, dict) else payload
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                try:
+                    listing = parse_listing(item)
+                except Exception:
+                    continue
+                yield listing
+
+    @staticmethod
+    def load_listings(catalog_path: Path) -> list[Listing]:
+        """Parse a catalog file and return every inline + shard listing.
+
+        Eager convenience over :meth:`iter_listings` for callers that need the
+        whole entry set (e.g. ``catalog_skill_ids``).  Raises on a missing or
+        SPEC-001-invalid catalog file; callers that must degrade silently wrap
+        this in their own error policy.
+        """
+
+        import json
+
+        catalog = parse_catalog(json.loads(catalog_path.read_text(encoding="utf-8")))
+        return list(catalog.iter_listings(catalog_path.parent))
 
 
 def _is_timestamp(value: str) -> bool:

@@ -56,12 +56,12 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from opensquilla.market.contracts import (
     ArtifactMode,
+    Catalog,
     CITE_REF_RE,
     Listing,
     ListingKind,
     is_installable,
     parse_catalog,
-    parse_listing,
     risk_triggers,
     select_source,
 )
@@ -1015,42 +1015,21 @@ class MarketInstallService:
         """SPEC-008 §5: ids of every ``kind=skill`` listing in the index.
 
         Used to mark declared persona skills the market does not provide.
-        Reads inline + shard listings exactly like :meth:`find_listing`;
-        an unavailable/invalid catalog yields an empty set (the missing-skill
-        marker degrades to "everything declared is missing", never a crash).
+        Reads inline + shard listings through :meth:`Catalog.load_listings`
+        (the shared reader); an unavailable/invalid catalog yields an empty
+        set (the missing-skill marker degrades to "everything declared is
+        missing", never a crash).
         """
 
-        ids: set[str] = set()
-        if self._catalog_path is None or not self._catalog_path.is_file():
-            return ids
+        if self._catalog_path is None:
+            return set()
         try:
-            catalog = parse_catalog(
-                json.loads(self._catalog_path.read_text(encoding="utf-8"))
-            )
+            listings = Catalog.load_listings(self._catalog_path)
         except Exception:
-            return ids
-        for listing in catalog.listings_inline:
-            if listing.kind is ListingKind.SKILL:
-                ids.add(listing.id)
-        for shard in catalog.shards:
-            shard_path = self._catalog_path.parent / shard.path
-            if not shard_path.is_file():
-                continue
-            try:
-                payload = json.loads(shard_path.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            items = payload.get("listings") if isinstance(payload, dict) else payload
-            if not isinstance(items, list):
-                continue
-            for item in items:
-                try:
-                    listing = parse_listing(item)
-                except Exception:
-                    continue
-                if listing.kind is ListingKind.SKILL:
-                    ids.add(listing.id)
-        return ids
+            return set()
+        return {
+            listing.id for listing in listings if listing.kind is ListingKind.SKILL
+        }
 
     # -- catalog access -------------------------------------------------------
 
@@ -1081,13 +1060,8 @@ class MarketInstallService:
                     blocking=True,
                 )
             ]
-        for listing in catalog.listings_inline:
+        for listing in catalog.iter_listings(self._catalog_path.parent):
             if listing.id == listing_id:
-                return listing, []
-        for shard in catalog.shards:
-            shard_path = self._catalog_path.parent / shard.path
-            listing = self._read_shard_listing(shard_path, listing_id)
-            if listing is not None:
                 return listing, []
         return None, [
             _diagnostic(
@@ -1097,30 +1071,6 @@ class MarketInstallService:
                 blocking=True,
             )
         ]
-
-    @staticmethod
-    def _read_shard_listing(shard_path: Path, listing_id: str) -> Listing | None:
-        if not shard_path.is_file():
-            return None
-        try:
-            payload = json.loads(shard_path.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        raw_items: Any = None
-        if isinstance(payload, Mapping):
-            raw_items = payload.get("listings")
-        elif isinstance(payload, Sequence) and not isinstance(payload, (str, bytes)):
-            raw_items = payload
-        if not isinstance(raw_items, Sequence) or isinstance(raw_items, (str, bytes)):
-            return None
-        for item in raw_items:
-            try:
-                candidate = parse_listing(item)
-            except Exception:
-                continue
-            if candidate.id == listing_id:
-                return candidate
-        return None
 
     def _lockfile(self) -> Lockfile:
         # Lockfile.load never raises: malformed or version-incompatible files

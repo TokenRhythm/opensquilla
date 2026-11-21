@@ -159,6 +159,12 @@ def load_catalog(
     are located relative to the catalog directory and parsed leniently per
     document: a broken shard adds diagnostics and drops its rows; a
     shard-only catalog that resolves nothing fails as MARKET_INDEX_INVALID.
+
+    This tolerant read policy is deliberately separate from the write path's
+    :meth:`contracts.Catalog.iter_listings` (silent-skip, single-document
+    list-only): the surface must report per-entry diagnostics and accept a BOM
+    / multi-document JSON/JSONL, which the install reader does not.  Unifying
+    them would change one side's behavior, so they stay distinct.
     """
 
     path = Path(catalog_path) if catalog_path is not None else default_index_path()
