@@ -802,10 +802,10 @@ class LocalSource:
         # L-DUPE clause 1+3: exact (id, promptFile) identity.
         kept, dropped_id = lf.dedupe_records(mapped, merge_fn=lf.merge_into)
 
-        # L-DUPE clause 2: identical bodies (content-addressed cluster).
-        # Only when there are rows left to compare — an empty survivor list
-        # (every row brand/broken-excluded) must not fabricate a merge.
-        kept, dropped_body = dedupe_same_payload(kept) if kept else (kept, 0)
+        # L-DUPE exact identity (SPEC-002 §2.6 / SPEC-007 §4): same id + same
+        # promptFile folds the ledger twins and records provenance.  Only when
+        # rows survive the brand/broken filters — an empty list merges nothing.
+        kept, dropped_ref = dedupe_same_id_ref(kept) if kept else (kept, 0)
 
         # Cross-id near-duplicate merge (SPEC-007 §4 alias rule).
         kept, alias_merged = merge_alias_pairs(kept)
@@ -847,7 +847,7 @@ class LocalSource:
             drafts.append(ListingDraft(listing=listing, record=record))
 
         dedupe_entries = collect_dedupe_entries(
-            mapped, kept, dropped_id + dropped_body + alias_merged + displayname_merged
+            mapped, kept, dropped_id + dropped_ref + alias_merged + displayname_merged
         )
         audit = lf.build_exclusion_report(
             outcome.excluded,
@@ -1162,15 +1162,16 @@ def _sort_key_of(payload: Mapping[str, Any]) -> tuple:
     return lf.record_sort_key(record or {})
 
 
-def dedupe_same_payload(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """Body-identity cluster (L-DUPE clause 2): two ids, identical bytes.
+def dedupe_same_id_ref(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Exact-identity dedup (SPEC-002 §2.6 / SPEC-007 §4): same id + same ref.
 
-    Identity here is (id, description_file, name, summary) — two rows that
-    describe the same thing in the same words.  Content hashes of the prompt
-    file would be stronger but need the bytes; at discover time we only have
-    the refs, and the exact (id, ref) clause already covers the ledger case.
-    The audit corpus's 2 same-body clusters are reachable through the id/ref
-    clauses; this one is the belt-and-braces pass over mapped payloads.
+    Key = (id, prompt_ref or description_file); a row missing either component
+    is its own identity, so body-less rows never cluster.  The first row for a
+    key wins (discovery order); each merged twin folds its ledger into the
+    winner's ``source_ledgers`` union and its ledger label into
+    ``extra.dedupe_of`` (I3 loss-aware provenance).  Load-bearing, not a
+    redundant re-scan: the upstream ``dedupe_records`` exact-key pass currently
+    clusters nothing, so this pass carries the whole (id, promptFile) merge.
     """
 
     seen: dict[tuple, dict[str, Any]] = {}
@@ -1374,7 +1375,7 @@ def merge_displayname_pairs(
 ) -> tuple[list[dict[str, Any]], int]:
     """Display-name cluster merge (SPEC-007 §7, L-DUPE clause 4).
 
-    Runs AFTER clauses 1–3 (``dedupe_records`` / ``dedupe_same_payload`` /
+    Runs AFTER clauses 1–3 (``dedupe_records`` / ``dedupe_same_id_ref`` /
     ``merge_alias_pairs``): rows those rules already dropped never reach
     this pass, so nothing is counted twice.  Within one ``kind``, rows whose
     composite key ``(kind, casefold(strip(displayName_zh)),
