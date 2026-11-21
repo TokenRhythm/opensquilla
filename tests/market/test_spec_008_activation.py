@@ -310,7 +310,9 @@ def test_spec008_expert_hot_install(env, monkeypatch):
     persona_dir = env.market_dir / "personas" / "demo-code-reviewer"
     assert entry["workspace"] == str(persona_dir)
     assert entry["enabled"] is True
-    assert entry["name"] == "Demo Reviewer"
+    # SPEC-008 §1/§2: the expert registry title is profession-first; the
+    # persona name stays in the persona-file heads (see triad test).
+    assert entry["name"] == "Code Reviewer"
     assert entry["description"] == "Reviews demo code."
     # Reference-style workspace persisted to TOML (absolute, expanded).
     toml_text = (env.tmp / "gateway.toml").read_text(encoding="utf-8")
@@ -319,6 +321,7 @@ def test_spec008_expert_hot_install(env, monkeypatch):
     toml_entry = next(a for a in toml_agents if a.get("id") == "demo-code-reviewer")
     assert toml_entry["workspace"] == str(persona_dir)
     assert toml_entry["enabled"] is True
+    assert toml_entry["name"] == "Code Reviewer"
     # Ledger entry (state manifest, not a lock).
     ledger = agent_install.read_activation(env.market_dir, "expert.demo.code-reviewer")
     assert ledger["kind"] == "expert"

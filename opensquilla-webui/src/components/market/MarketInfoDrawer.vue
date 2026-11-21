@@ -193,7 +193,7 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
-import { localizedListingField, riskMarkerTone } from '@/composables/market/useMarket'
+import { localizedListingField, localizedListingTitle, riskMarkerTone } from '@/composables/market/useMarket'
 import {
   idCollisionsOf,
   missingSkillsOf,
@@ -231,7 +231,7 @@ const { t, te, locale } = useI18n()
 // Listing i18n map renders directly (ADR 0005): current UI locale first,
 // base fields as the fallback.
 const displayName = computed(() =>
-  localizedListingField(props.listing, 'name', String(locale.value)) || props.listing?.id || '')
+  localizedListingTitle(props.listing, String(locale.value)) || props.listing?.id || '')
 const displaySummary = computed(() =>
   localizedListingField(props.listing, 'summary', String(locale.value)))
 

@@ -8,7 +8,7 @@
 | 命令 | 行为 | 关键选项 |
 |---|---|---|
 | `sq market index build <source...>` | 构建 catalog.json 到 `$OPEN_SQUILLA_HOME/market/` | `--out`, `--full`, `--source <path>`（local 根路径**仅此入口**，ADR 0004）, `--add-tap owner/repo` |
-| `sq market search <q>` | 多分片检索（name/tags/summary 子串 + 排序 id 稳定） | `--kind`, `--limit 50`, `--json` |
+| `sq market search <q>` | 多分片检索（name/tags/summary/profession 子串，含各语言 i18n 表 + 排序 id 稳定） | `--kind`, `--limit 50`, `--json` |
 | `sq market info <id>` | 单条详情 + 风险标记 + 来源解析预览 | `--json` |
 | `sq market install <id>` | resolve→verify→consent→事务安装 | `--confirm-risk` |
 | `sq market uninstall <id>` | 反查 lockfile 走 hub 卸载 | |
@@ -31,8 +31,8 @@
 
 ### 3.1 GUI listing 本地化（ADR 0005，取代 blueprint U1 ①）
 
-- `market.search` 行（`read_surface.py` `_row`）在基础字段外携带完整 `i18n` map（`{tag: {field: str}}`，ADR 0005 / SPEC-001 §4）；`name`/`summary` 仍保留 base 英文作回落与搜索 haystack。`search_listings` 的 haystack 纳入各语言 `i18n.name`/`i18n.summary`，支持中文检索。
-- GUI 卡片（`MarketCard`）与详情抽屉（`MarketInfoDrawer`）均按当前 UI 语言客户端本地化，共用同一纯函数 `localizedListingField`（`composables/market/useMarket.ts`）：UI locale `zh-Hans`→标签 `zh`，其余→`en`/base 回落（SPEC-001 I3 宽容）。`MarketView` 的会话标题与已安装标签同源本地化，保证卡片/抽屉/标签一致。
+- `market.search` 行（`read_surface.py` `_row`）在基础字段外携带完整 `i18n` map（`{tag: {field: str}}`，ADR 0005 / SPEC-001 §4）；`name`/`summary` 仍保留 base 英文作回落与搜索 haystack。`search_listings` 的 haystack 纳入各语言 `i18n.name`/`i18n.summary`/`i18n.profession`，支持中文检索与按职业/方向检索专家。
+- GUI 卡片（`MarketCard`）与详情抽屉（`MarketInfoDrawer`）均按当前 UI 语言客户端本地化，共用同一纯函数 `localizedListingField`（`composables/market/useMarket.ts`）：UI locale `zh-Hans`→标签 `zh`，其余→`en`/base 回落（SPEC-001 I3 宽容）。专家（kind=expert）标题另经 `localizedListingTitle`：优先 `i18n[locale].profession`（方向/职业），空则回落本地化 `name`（人设名）；技能/团队/插件标题仍 `name`。`MarketView` 的会话标题与已安装标签同源本地化，保证卡片/抽屉/标签一致。
 - 本注记取代 `specs/spikes/webui-market-blueprint.md` §3.3 / U1 ①『列表不本地化、仅详情本地化』旧议：采纳 Option B（search row 携带 i18n，0 额外请求），不改 hub/engine、不新增 HTTP 端点或 RPC 方法，仅扩 search row 字段。
 - 内置技能 zh 简介由 bundled 源 overlay 提供（SPEC-002 §1.1）。
 

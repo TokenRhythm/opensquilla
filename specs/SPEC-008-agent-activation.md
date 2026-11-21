@@ -22,13 +22,14 @@
 | 目标字段 | 取值规则（确定性） | 依据 |
 |---|---|---|
 | `id`（agent_id） | `normalize_agent_id(listing.id 去掉 kind 前缀)`：strip→lower→`[^a-z0-9_-]`替换为`-`→去首尾`-`→截断 64 字符；空/default→main（main 即拒，见 §8）。**kind 前缀 canonical 为点号 `expert.`/`team.`/`skill.`（ID_RE 禁冒号）；`persona_agent_id` 兼容剥离遗留冒号前缀（back-compat）** | `src/opensquilla/agent_ids.py:12-18,22-33`；`registry.py:159-164`；`agent_install.py:202-209` |
-| `name` | `i18n.en`（非空）→ 否则 `i18n.zh` → 否则 `listing.name` → 否则 agent_id；≤128 字符截断 | SPEC-001 i18n（ADR 0005）；`registry.py:63-64` name 回落逻辑 |
+| `name` | expert：`role_display_name` 职业优先链 fm.profession.en→zh → listing `i18n.en/zh.profession` → 人设名回落链（fm.displayName.en→zh → `i18n.en/zh.name` → `listing.name` → agent_id）；team 成员/lead：roster_name 链不变（fm.displayName.en→zh → roster_name → agent_id）；≤128 字符截断 | SPEC-001 i18n（ADR 0005）；`registry.py:63-64` name 回落逻辑；用户裁决「市场+侧边栏代理名都用职业」 |
 | `description` | `listing.summary`（≤1024） | SPEC-001 I2 |
 | `workspace` | **绝对路径字符串** `$OPEN_SQUILLA_HOME/market/personas/<agent_id>/`（安装期 expanduser 后落盘，不留 `~`）；引用式，目录归 market 所有 | 裁决；`registry.py:90-94` `Path(entry.workspace).expanduser()`；`src/opensquilla/agents/scope.py:100-120` enabled entry.workspace 优先 |
 | `enabled` | `True` | — |
 | `system_prompt` | `None`（不设置）：人格经工作区文件注入；设 system_prompt 会绕开 files.set 更新路径且与人格文件重复 | spike ②⑥；`rpc_agents.py:227-268` |
 | `model` / `tools` / `agent_dir` / `subagents` / `routing` | 全 `None`（继承网关默认；v3 不做 per-agent 工具裁剪） | `config.py:2343-2368` |
 
+- **expert 显示名职业优先（t1，用户裁决「市场+侧边栏代理名都用职业」）**：`plan.name=role_display_name(listing, frontmatter, agent_id)` 供 `create_agent`→侧边栏代理名；`plan.persona_name=display_name(...)`（人设名）供人格三件套头（`# <persona_name> — <profession>`），避免「职业 — 职业」冗余；team 成员/lead 仍走 roster_name 链。agent_id 不变（`expert.<slug>` 规范化）。
 - **id 形态示例**：`demo.code-reviewer`→`demo-code-reviewer`（点号转横杠）；`SoftwareCompany`→`softwarecompany`；`AIShifuExpert`→`aishifuexpert`。listing.id 允许 128 字符而 agent_id 截断 64 ⇒ 截断/替换碰撞必须检查（§8）。
 - **listing.id 前缀 canonical（t8，F5 对齐；captain 点头）**：本 SPEC 示意例一律用 **canonical 点前缀**（`expert.demo.code-reviewer`/`team.demo-squad`/`skill.demo-pack`），对齐 built 真实形——listing.id 经 `ID_RE`（`contracts.py:112` `^[a-z0-9][a-z0-9._-]{0,127}$`，**禁冒号**、禁大写），build-time id 为 `expert.<stem>`/`team.<stem>`（`base.py` 映射 + `build_catalog` stamp）。代码 `persona_agent_id`（`agent_install.py:202-209`）**仍兼容剥离遗留冒号前缀**（`expert:`/`team:`，back-compat 注释成立，无需改代码）；冒号/点号混淆曾致 F5，文档统一对齐点前缀。
 - **注册调用**：`registry.create_agent(agent_id=…, name=…, description=…, workspace=…, enabled=True)`（`src/opensquilla/agents/registry.py:49-78`，签名 `(*, agent_id, name=None, description=None, model=None, workspace=None, agent_dir=None, tools=None, enabled=True, system_prompt=None) -> dict`）。重复 id raise `ValueError(f'Agent "{normalized}" already exists')`（`registry.py:63-64`）——安装前置检查必须先于调用（§8），不得依赖异常做流程控制。
@@ -49,9 +50,9 @@
 
 | 文件 | 内容 | 注入形态依据 |
 |---|---|---|
-| `AGENTS.md` | 生成头（≤6 行：provenance 注释 `listing=<id> agent=<agent_id> body_sha256=<hex>`；`# <Name> — <profession>`；成员另加团队归属行「You are <name>, <role> of team <team-listing-id>; dispatch only via lead <lead-agent-id>.」；missing_skills 非空时加声明行）+ **语料正文逐字保留**。唯一承载操作性人格文本的文件，compact 模式下仍生效 | 原文进 dynamic 后缀 `## Workspace Files (injected)`（`runtime.py:10058-10085`，wrap_untrusted_workspace 外壳）；spike ② |
+| `AGENTS.md` | 生成头（≤6 行：provenance 注释 `listing=<id> agent=<agent_id> body_sha256=<hex>`；`# <persona_name> — <profession>`（人设名头，非 entry.name；profession 空时仅 `# <persona_name>`）；成员另加团队归属行「You are <name>, <role> of team <team-listing-id>; dispatch only via lead <lead-agent-id>.」；missing_skills 非空时加声明行）+ **语料正文逐字保留**。唯一承载操作性人格文本的文件，compact 模式下仍生效 | 原文进 dynamic 后缀 `## Workspace Files (injected)`（`runtime.py:10058-10085`，wrap_untrusted_workspace 外壳）；spike ② |
 | `SOUL.md` | 由 frontmatter 确定性派生的短角色卡（≤1KB）：Name、Profession（en 优先）、description（frontmatter 优先，回落 listing.summary）、Vibe/Emoji（如有）。**不复制正文**（避免双倍 token 预算占用） | `parse_soul` 保留正文进 base（`src/opensquilla/identity/parser.py:44-60`）；spike ② |
-| `IDENTITY.md` | 仅 label:value 行，键限 `_KNOWN_IDENTITY_FIELDS={name,emoji,creature,vibe,theme,avatar}`（`parser.py:20`），格式 `- **Name:** <值>`。Name 取 §1 name 同规则；自由文本一律不写（写了也被丢弃） | `parse_identity` 只提取已知 label:value（`parser.py:63-105`）；经 AgentProfile.identity 渲染进 base（`src/opensquilla/identity/prompt.py:22-88`）；spike ② |
+| `IDENTITY.md` | 仅 label:value 行，键限 `_KNOWN_IDENTITY_FIELDS={name,emoji,creature,vibe,theme,avatar}`（`parser.py:20`），格式 `- **Name:** <值>`。Name 取人设名链（persona_name，§1），非职业优先的 entry.name；自由文本一律不写（写了也被丢弃） | `parse_identity` 只提取已知 label:value（`parser.py:63-105`）；经 AgentProfile.identity 渲染进 base（`src/opensquilla/identity/prompt.py:22-88`）；spike ② |
 
 **frontmatter 键处置表**：
 
@@ -59,8 +60,8 @@
 |---|---|
 | `name` | IDENTITY Name 回落链末位；AGENTS 头 |
 | `description` | SOUL 角色卡；AGENTS 头回落 |
-| `displayName.zh/en` | entry.name 与 IDENTITY Name（en 优先）；SOUL |
-| `profession.zh/en` | AGENTS 头角色行 + SOUL（en 优先）；**不进 IDENTITY**（非已知字段，进则被丢弃） |
+| `displayName.zh/en` | 人设名：IDENTITY Name 与人格文件头（AGENTS `# <persona_name> — <profession>`、SOUL `# <persona_name>`，en 优先）；expert entry.name 仅作职业链末位回落 |
+| `profession.zh/en` | AGENTS 头角色行 + SOUL（en 优先）；**不进 IDENTITY**（非已知字段，进则被丢弃）；expert entry.name 职业优先链首位（fm 缺省时回落 listing `i18n.profession`） |
 | `vibe` / `emoji` | IDENTITY label 行 + SOUL |
 | `color` | 非已知身份字段：仅记 ledger `persona_frontmatter`，不注入 |
 | `maxTurns` | v3 不生效（AgentEntryConfig 无 per-agent 轮次上限字段）：记 ledger + 安装结果 note `maxTurns_not_applied`，不伪造能力 |

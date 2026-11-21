@@ -261,6 +261,31 @@ def _profession(frontmatter: Mapping[str, Any], listing: Listing) -> str:
     return ""
 
 
+def role_display_name(
+    listing: Listing,
+    frontmatter: Mapping[str, Any],
+    agent_id: str,
+) -> str:
+    """Expert display title: profession (direction/role) first, persona name
+    kept as fallback/internal identity.
+
+    Chain: fm.profession.en→zh → listing i18n.en→zh.profession →
+    display_name() (persona name) → agent_id, truncated to 128 chars.
+    Team members/lead never enter this helper: they keep the roster_name
+    chain via display_name().
+    """
+
+    i18n_en = str((listing.i18n.get("en") or {}).get("profession") or "").strip()
+    i18n_zh = str((listing.i18n.get("zh") or {}).get("profession") or "").strip()
+    name = _first_text(
+        _profession(frontmatter, listing),
+        i18n_en,
+        i18n_zh,
+        display_name(listing, frontmatter, agent_id),
+    )
+    return (name or agent_id)[:128]
+
+
 def parse_persona_markdown(text: str) -> tuple[dict[str, Any], str, list[str]]:
     """Split YAML frontmatter from the verbatim body.
 
@@ -550,6 +575,7 @@ class _PersonaPlan:
     warnings: list[str]
     is_lead: bool = False
     member_role: str = ""
+    persona_name: str = ""
     roster_section: str = ""
     files: dict[str, str] = field(default_factory=dict)
 
@@ -696,7 +722,15 @@ def _plan_persona(
         warnings.append("persona_body_exceeds_injection_budget")
     if "maxTurns" in frontmatter:
         warnings.append("maxTurns_not_applied")
-    name = display_name(listing, frontmatter, agent_id, roster_name=roster_name)
+    persona_name = display_name(listing, frontmatter, agent_id, roster_name=roster_name)
+    # Experts display their profession (direction/role) as the agent title;
+    # the persona name stays in the persona-file heads.  Team members/lead
+    # keep the roster_name chain unchanged.
+    name = (
+        role_display_name(listing, frontmatter, agent_id)
+        if listing.kind is ListingKind.EXPERT and not roster_name
+        else persona_name
+    )
     profession = _profession(frontmatter, listing)
     missing = missing_skills_for(listing, frontmatter, skill_ids)
     if contract_roster is not None:
@@ -705,6 +739,7 @@ def _plan_persona(
         source_id=source_id,
         agent_id=agent_id,
         name=name,
+        persona_name=persona_name,
         description=str(listing.summary or "")[:1024],
         profession=profession,
         frontmatter=frontmatter,
@@ -720,7 +755,7 @@ def _plan_persona(
         "AGENTS.md": agents_document(
             listing_id=listing.id,
             agent_id=agent_id,
-            name=name,
+            name=persona_name,
             profession=profession,
             body=body,
             missing_skills=missing,
@@ -730,13 +765,13 @@ def _plan_persona(
             roster_section=roster_section,
         ),
         "SOUL.md": soul_card(
-            name=name,
+            name=persona_name,
             profession=profession,
             description=_first_text(frontmatter.get("description"), listing.summary),
             vibe=_single_line(frontmatter.get("vibe") or ""),
             emoji=_single_line(frontmatter.get("emoji") or ""),
         ),
-        "IDENTITY.md": identity_document(name, frontmatter),
+        "IDENTITY.md": identity_document(persona_name, frontmatter),
     }
     return plan
 

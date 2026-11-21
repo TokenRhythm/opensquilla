@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   listingLocaleKey,
   localizedListingField,
+  localizedListingTitle,
   marketFailureMessage,
   riskMarkerTone,
   useMarket,
@@ -93,6 +94,53 @@ describe('localizedListingField', () => {
 
   it('tolerates a missing payload', () => {
     expect(localizedListingField(null, 'name', 'en')).toBe('')
+  })
+})
+
+describe('localizedListingTitle (profession-first expert title)', () => {
+  const expert: MarketListingPayload = {
+    id: 'expert.demo.ui-designer',
+    kind: 'expert',
+    name: 'Pixel Kid',
+    summary: 'Designs demo interfaces',
+    i18n: {
+      en: { name: 'Pixel Kid', profession: 'UI Designer' },
+      zh: { name: '像素君', profession: 'UI设计师' },
+    },
+  }
+
+  it('prefers the localized profession for experts', () => {
+    expect(localizedListingTitle(expert, 'zh-Hans')).toBe('UI设计师')
+    expect(localizedListingTitle(expert, 'ZH_CN')).toBe('UI设计师')
+    expect(localizedListingTitle(expert, 'en')).toBe('UI Designer')
+  })
+
+  it('falls back to the persona name when the profession is missing', () => {
+    const noProf: MarketListingPayload = { ...expert, i18n: { zh: { name: '像素君' } } }
+    expect(localizedListingTitle(noProf, 'zh-Hans')).toBe('像素君')
+    expect(localizedListingTitle(noProf, 'en')).toBe('Pixel Kid')
+  })
+
+  it('keeps name titles for skill/team kinds', () => {
+    const skill: MarketListingPayload = {
+      ...expert,
+      id: 'skill.demo-tool',
+      kind: 'skill',
+      name: 'demo-tool',
+      i18n: { zh: { profession: '浏览器操作' } },
+    }
+    expect(localizedListingTitle(skill, 'zh-Hans')).toBe('demo-tool')
+    const team: MarketListingPayload = {
+      ...expert,
+      id: 'team.demo-squad',
+      kind: 'team',
+      i18n: { zh: { name: '演示小队', profession: 'Delivery' } },
+    }
+    expect(localizedListingTitle(team, 'zh-Hans')).toBe('演示小队')
+  })
+
+  it('tolerates a missing payload', () => {
+    expect(localizedListingTitle(null, 'zh-Hans')).toBe('')
   })
 })
 

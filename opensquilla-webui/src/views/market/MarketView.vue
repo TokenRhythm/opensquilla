@@ -159,7 +159,7 @@ import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import MarketCard from '@/components/market/MarketCard.vue'
 import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
-import { localizedListingField, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
+import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
 
@@ -266,11 +266,11 @@ function displayName(listingId: string, fallback: string): string {
   // Prefer the open drawer payload only when it is this listing (avoid
   // cross-listing name bleed); search rows now carry i18n too (ADR 0005).
   if (listing?.id === listingId) {
-    const localized = localizedListingField(listing, 'name', uiLocale)
+    const localized = localizedListingTitle(listing, uiLocale)
     if (localized) return localized
   }
   const row = market.rows.value.find(candidate => candidate.id === listingId)
-  const rowLocalized = localizedListingField(row, 'name', uiLocale)
+  const rowLocalized = localizedListingTitle(row, uiLocale)
   return rowLocalized || fallback
 }
 

@@ -54,7 +54,7 @@ export function listingLocaleKey(uiLocale: string): string {
  */
 export function localizedListingField(
   listing: MarketListingPayload | MarketSearchRow | null | undefined,
-  field: 'name' | 'summary',
+  field: 'name' | 'summary' | 'profession',
   uiLocale: string,
 ): string {
   if (!listing) return ''
@@ -63,6 +63,24 @@ export function localizedListingField(
   if (typeof translated === 'string' && translated.trim()) return translated
   const base = (listing as Record<string, unknown>)[field]
   return typeof base === 'string' ? base : ''
+}
+
+/**
+ * Expert titles render the profession (direction/role) when present, falling
+ * back to the persona name; every other kind keeps the localized name.
+ */
+export function localizedListingTitle(
+  listing: MarketListingPayload | MarketSearchRow | null | undefined,
+  uiLocale: string,
+): string {
+  if (!listing) return ''
+  if (listing.kind === 'expert') {
+    return (
+      localizedListingField(listing, 'profession', uiLocale) ||
+      localizedListingField(listing, 'name', uiLocale)
+    )
+  }
+  return localizedListingField(listing, 'name', uiLocale)
 }
 
 export type RiskMarkerTone = 'warn' | 'danger'

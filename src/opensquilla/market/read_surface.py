@@ -311,9 +311,10 @@ def search_listings(
     catalog_path: Path | None = None,
     listings: Sequence[Listing] | None = None,
 ) -> ReadOperationResult:
-    """Search the built index by name / tags / summary substring.
+    """Search the built index by name / tags / summary / profession substring.
 
-    Matching is case-folded substring across the three fields (SPEC-006 §1);
+    Matching is case-folded substring across the base fields and the localized
+    name/summary/profession tables (SPEC-006 §1);
     ``kind`` restricts to one listing kind; the result is ordered by ``id`` so
     two runs over the same snapshot print the same sequence.  ``total`` counts
     every match and ``data`` is cut at ``limit`` (SPEC-005 T7: 50 by default).
@@ -349,10 +350,11 @@ def search_listings(
     for listing in listings:
         if needle:
             haystacks = [listing.name, listing.summary, *listing.tags]
-            # ADR 0005: also match the localized name/summary so a zh query
-            # finds listings whose base fields are English.
+            # ADR 0005: also match the localized name/summary/profession so a
+            # zh query finds listings whose base fields are English (experts
+            # are searchable by their direction/role title).
             for table in listing.i18n.values():
-                for field_name in ("name", "summary"):
+                for field_name in ("name", "summary", "profession"):
                     value = table.get(field_name)
                     if isinstance(value, str) and value:
                         haystacks.append(value)

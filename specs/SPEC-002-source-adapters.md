@@ -47,7 +47,8 @@ class ListingSource(Protocol):
 | `id` | `listing.id`（前缀 `expert:`/`team:`） |
 | `expertType` | `kind`（expert/team/skill 映射；未知值→`extra.source_expertType`） |
 | `plugin` | `source.identifier`（插件归属）|
-| `displayName_zh/en`、`profession_zh/en`、`desc_zh/en`、`tags_zh/en` | `name`/`i18n`/`summary`/`tags` |
+| `displayName_zh/en`、`desc_zh/en`、`tags_zh/en` | `name`/`i18n`（name/summary）/`summary`/`tags`；`name` 仍人设名（内部标识+标题回落） |
+| `profession_zh/en` | `i18n.{zh,en}.profession`（方向/职业标题，cut=MAX_NAME_LENGTH；空列不入表）。expert 的市场标题/搜索/安装后代理名职业优先（SPEC-006 §3.1、SPEC-008 §1/§2） |
 | `category` | `extra.category` |
 | `author_zh/en` | `provenance.maintained_by` |
 | `visibility` | `extra.visibility`（非 public → `risk.level=high`）|

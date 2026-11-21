@@ -78,7 +78,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
-import { localizedListingField } from '@/composables/market/useMarket'
+import { localizedListingField, localizedListingTitle } from '@/composables/market/useMarket'
 import type { MarketOutdatedRow, MarketSearchRow } from '@/types/market'
 
 const props = defineProps<{
@@ -105,7 +105,8 @@ const { t, te, locale } = useI18n()
 
 // ADR 0005: localize the card with the same helper as the info drawer so the
 // zh name/summary render here, falling back to the base fields otherwise.
-const displayName = computed(() => localizedListingField(props.row, 'name', String(locale.value)))
+// Experts title by profession (direction/role); persona name is the fallback.
+const displayName = computed(() => localizedListingTitle(props.row, String(locale.value)))
 const displaySummary = computed(() => localizedListingField(props.row, 'summary', String(locale.value)))
 
 const kindLabel = computed(() => {

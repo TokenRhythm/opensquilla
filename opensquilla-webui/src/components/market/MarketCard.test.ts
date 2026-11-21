@@ -111,3 +111,85 @@ describe('MarketCard localization (ADR 0005)', () => {
     expect(root.querySelector('.mk-card__summary')?.textContent).toBe('No translation table')
   })
 })
+
+describe('MarketCard expert title (profession-first)', () => {
+  const expertProfRow: MarketSearchRow = {
+    id: 'expert.demo.ui-designer',
+    kind: 'expert',
+    name: 'Pixel Kid',
+    summary: 'Designs demo interfaces',
+    tags: ['demo'],
+    version: '1.0.0',
+    adapter: 'bundled',
+    installable: true,
+    i18n: {
+      en: { name: 'Pixel Kid', profession: 'UI Designer' },
+      zh: { name: '像素君', profession: 'UI设计师', summary: '演示界面设计' },
+    },
+  }
+
+  it('renders the zh profession as the expert title under zh-Hans', async () => {
+    const root = mountCard(expertProfRow, 'zh-Hans')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('UI设计师')
+    expect(root.querySelector('.mk-card__head')?.getAttribute('aria-label')).toBe('UI设计师')
+    expect(root.querySelector('.mk-card__summary')?.textContent).toBe('演示界面设计')
+  })
+
+  it('collapses the zh variant to the zh profession', async () => {
+    const root = mountCard(expertProfRow, 'zh')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('UI设计师')
+  })
+
+  it('prefers the en profession under en', async () => {
+    const root = mountCard(expertProfRow, 'en')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('UI Designer')
+  })
+
+  it('falls back to the persona name when the profession is empty', async () => {
+    const row: MarketSearchRow = {
+      ...expertProfRow,
+      i18n: { zh: { name: '像素君', summary: '演示界面设计' } },
+    }
+    const root = mountCard(row, 'zh-Hans')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('像素君')
+  })
+
+  it('falls back to the base name under en when no en profession exists', async () => {
+    const row: MarketSearchRow = {
+      ...expertProfRow,
+      i18n: { zh: { name: '像素君', profession: 'UI设计师' } },
+    }
+    const root = mountCard(row, 'en')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('Pixel Kid')
+  })
+
+  it('keeps the localized name for team rows', async () => {
+    const row: MarketSearchRow = {
+      ...expertProfRow,
+      id: 'team.demo-squad',
+      kind: 'team',
+      i18n: { zh: { name: '演示小队', profession: 'Delivery' } },
+    }
+    const root = mountCard(row, 'zh-Hans')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('演示小队')
+  })
+
+  it('keeps the slug name for skill rows even with a zh profession', async () => {
+    const row: MarketSearchRow = {
+      ...expertProfRow,
+      id: 'skill.browser-use',
+      kind: 'skill',
+      name: 'browser-use',
+      i18n: { zh: { profession: '浏览器操作', summary: '在侧边栏中操作并验证网页。' } },
+    }
+    const root = mountCard(row, 'zh-Hans')
+    await nextTick()
+    expect(root.querySelector('.mk-card__title')?.textContent).toBe('browser-use')
+  })
+})

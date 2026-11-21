@@ -1044,6 +1044,9 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
     listing_id = view.row_id
     name, names_i18n = _i18n_pair(payload.get("displayName_zh", ""), payload.get("displayName_en", ""), field_name="name", cut=contracts.MAX_NAME_LENGTH)
     summary, summaries_i18n = _i18n_pair(payload.get("desc_zh", ""), payload.get("desc_en", ""), field_name="summary", cut=contracts.MAX_I18N_SUMMARY_LENGTH)
+    # profession = the expert's direction/role title (corpus profession_*
+    # columns); ``name`` stays the persona name (fallback + internal identity).
+    _, profession_i18n = _i18n_pair(payload.get("profession_zh", ""), payload.get("profession_en", ""), field_name="profession", cut=contracts.MAX_NAME_LENGTH)
     if not summary:
         summary = name or listing_id
     i18n: dict[str, dict[str, str]] = {}
@@ -1051,6 +1054,8 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
         i18n.setdefault(locale, {}).update({"name": table["name"]})
     for locale, table in summaries_i18n.items():
         i18n.setdefault(locale, {}).update({"summary": table["summary"]})
+    for locale, table in profession_i18n.items():
+        i18n.setdefault(locale, {}).update({"profession": table["profession"]})
 
     visibility = str(payload.get("visibility", "")).strip()
     risk_level = "high" if visibility and visibility.lower() not in {"all", "public"} else "low"
