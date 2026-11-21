@@ -43,7 +43,6 @@ from opensquilla.market.contracts import (
     Diagnostic,
     Listing,
     ListingKind,
-    SourceAdapter,
 )
 from opensquilla.market.sources import (
     BUILDER,
@@ -385,38 +384,29 @@ def search_listings(
 def _source_resolution_preview(listing: Listing) -> dict[str, Any]:
     """Where an install of this listing would resolve (SPEC-004 §4 preview).
 
-    Mirrors the write path's source selection without touching the network:
-    a cite artifact resolves through the hub's ``github`` source at the commit
-    pinned in the ref; a bundle resolves through the source id named by the
-    adapter (github-shaped identifiers are ``owner/repo``, everything else
-    falls back to the hub's ``clawhub`` default, matching
-    ``MarketInstallService._source_id_for``).
+    Shares :func:`contracts.select_source` with the write path, so the preview
+    cannot drift from what an install actually resolves: a cite artifact streams
+    a pinned tree through the hub's ``github`` source at the commit in the ref;
+    a bundle resolves through the source id the write path would pick.  The
+    revision/digest fields below are presentation only.
     """
 
     artifact = listing.artifact
-    identifier = listing.source.identifier
+    source_id, resolved = contracts.select_source(listing)
+    identifier = resolved or listing.source.identifier
     if artifact is not None and artifact.mode is contracts.ArtifactMode.CITE:
         ref = artifact.ref or ""
         revision = ref.split("@", 1)[1].split(":", 1)[0] if "@" in ref else ""
         return {
-            "source": "github",
-            "identifier": ref or identifier,
+            "source": source_id,
+            "identifier": identifier,
             "revision": revision,
             "digest": artifact.sha256,
             "digestMode": "tree",
         }
-    github_shaped = bool(re.match(r"^[^/]+/[^/]+", identifier or ""))
-    source_id = (
-        "github"
-        if listing.source.adapter is SourceAdapter.TAP
-        or listing.source.adapter is SourceAdapter.CITE
-        or github_shaped
-        else "clawhub"
-    )
-    resolved = (artifact.url or artifact.ref) if artifact is not None else ""
     return {
         "source": source_id,
-        "identifier": resolved or identifier,
+        "identifier": identifier,
         "revision": listing.version or "",
         "digest": (artifact.sha256 if artifact is not None else ""),
         "digestMode": "artifact",
@@ -426,30 +416,12 @@ def _source_resolution_preview(listing: Listing) -> dict[str, Any]:
 def _risk_markers(listing: Listing) -> list[str]:
     """The SPEC-005 §3 confirmation triggers an install would hit (advisory).
 
-    Same triggers as the write-path gate (T1:visibility, T1:risk-level-high,
-    T3:download-install, T3:requires-download) computed read-only, so
-    ``sq market info`` can warn before an attempt -- it never replaces the
-    gate itself.
+    Thin delegate to the shared :func:`contracts.risk_triggers` (the write-path
+    gate's authority), computed read-only so ``sq market info`` can warn before
+    an attempt -- it never replaces the gate itself.
     """
 
-    hits: list[str] = []
-    visibility = str((listing.extra or {}).get("visibility") or "public").lower()
-    if visibility not in ("", "public"):
-        hits.append("T1:visibility")
-    if listing.risk is not None and listing.risk.level is contracts.RiskLevel.HIGH:
-        hits.append("T1:risk-level-high")
-    artifact = listing.artifact
-    if artifact is not None and artifact.mode is contracts.ArtifactMode.BUNDLE:
-        hits.append("T3:download-install")
-    install: Any = listing.install or ()
-    steps = (install,) if isinstance(install, Mapping) else install
-    for step in steps:
-        if isinstance(step, Mapping) and (
-            step.get("requires_download") or step.get("kind") == "download"
-        ):
-            hits.append("T3:requires-download")
-            break
-    return sorted(set(hits))
+    return contracts.risk_triggers(listing)
 
 
 def info_listing(

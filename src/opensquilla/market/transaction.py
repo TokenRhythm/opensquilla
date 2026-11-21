@@ -59,11 +59,11 @@ from opensquilla.market.contracts import (
     CITE_REF_RE,
     Listing,
     ListingKind,
-    RiskLevel,
-    SourceAdapter,
     is_installable,
     parse_catalog,
     parse_listing,
+    risk_triggers,
+    select_source,
 )
 from opensquilla.market.plugin_contract import (
     MANIFEST_FILENAME,
@@ -748,34 +748,14 @@ RISK_GATE_VISIBILITIES = frozenset({"private", "unlisted", "internal"})
 
 
 def _risk_gate_hits(listing: Listing) -> list[str]:
-    """Return the SPEC-005 §3 confirmation triggers for a listing.
+    """The SPEC-005 §3 confirmation triggers for a listing (write-path gate).
 
-    - ``T1:visibility`` — the listing is not public (extra.visibility).
-    - ``T1:risk-level-high`` — the index declares a high risk level.
-    - ``T3:download-install`` — a bundle artifact must be downloaded and
-      unpacked (cite refs stream a pinned tree instead).
-    - ``T3:requires-download`` — the install spec requests a download step.
+    Thin delegate to the shared :func:`contracts.risk_triggers`, so the gate and
+    the read-only preview markers (``read_surface._risk_markers``) compute the
+    same triggers from one authority and cannot drift apart.
     """
 
-    hits: list[str] = []
-    visibility = str((listing.extra or {}).get("visibility") or "public").lower()
-    if visibility not in ("", "public"):
-        hits.append("T1:visibility")
-    if listing.risk is not None and listing.risk.level is RiskLevel.HIGH:
-        hits.append("T1:risk-level-high")
-    artifact = listing.artifact
-    if artifact is not None and artifact.mode is ArtifactMode.BUNDLE:
-        hits.append("T3:download-install")
-    install = listing.install or ()
-    if isinstance(install, Mapping):
-        install = (install,)
-    for step in install:
-        if isinstance(step, Mapping) and (
-            step.get("requires_download") or step.get("kind") == "download"
-        ):
-            hits.append("T3:requires-download")
-            break
-    return sorted(set(hits))
+    return risk_triggers(listing)
 
 
 def _plugin_package_skill_name(files: Mapping[str, Any]) -> str:
@@ -1301,8 +1281,7 @@ class MarketInstallService:
         # entry point inherits the same converge-then-act behaviour as the
         # hub's own install/uninstall prologue.
         await self._recover_hub_transaction()
-        source_id = "github" if is_cite else self._source_id_for(listing)
-        identifier = (artifact.ref or "") if is_cite else (artifact.url or artifact.ref)
+        source_id, identifier = select_source(listing)
         resolution_map: dict[str, Any] = {
             "listing_id": listing.id,
             "source": source_id,
@@ -2197,18 +2176,6 @@ class MarketInstallService:
             diagnostics=result.diagnostics,
         )
         return result
-
-    def _source_id_for(self, listing: Listing) -> str:
-        adapter = listing.source.adapter
-        if adapter is SourceAdapter.CITE:
-            return "github"
-        identifier = listing.source.identifier or ""
-        # owner/repo[@ref] shapes are github; registry-style slugs are clawhub.
-        if CITE_REF_RE.match(identifier) or re.match(
-            r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@.*)?$", identifier
-        ):
-            return "github"
-        return "clawhub"
 
     async def _recover_hub_transaction(self) -> None:
         """Run the hub's pending-transaction recovery for THIS managed root.

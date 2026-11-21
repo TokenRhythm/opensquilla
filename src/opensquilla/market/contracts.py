@@ -99,6 +99,8 @@ __all__ = [
     "normalize_relative_posix_path",
     "parse_catalog",
     "parse_listing",
+    "risk_triggers",
+    "select_source",
 ]
 
 # --------------------------------------------------------------------------
@@ -1473,6 +1475,75 @@ def _parse_extra(value: object, *, path: str, sink: list[Diagnostic]) -> dict[st
                 )
             )
     return out
+
+
+# --------------------------------------------------------------------------
+# Shared install-preview pure helpers (write path + read surface)
+# --------------------------------------------------------------------------
+
+
+def select_source(listing: Listing) -> tuple[str, str]:
+    """The ``(source_id, identifier)`` an install of this listing resolves through.
+
+    Single authority shared by the write path (``MarketInstallService.install``)
+    and the read-only preview (``read_surface._source_resolution_preview``), so
+    the preview cannot drift from what an install actually does (SPEC-004 §4).
+
+    A cite artifact streams a pinned tree through the hub's ``github`` source at
+    ``artifact.ref``.  Otherwise the source id is ``github`` when the adapter is
+    CITE or the source identifier is github-shaped (a cite ref or
+    ``owner/repo[@ref]``), else the hub's ``clawhub`` default; the resolved
+    identifier is the artifact's url/ref (empty when there is no artifact).
+    """
+
+    artifact = listing.artifact
+    if artifact is not None and artifact.mode is ArtifactMode.CITE:
+        return "github", (artifact.ref or "")
+    identifier = listing.source.identifier or ""
+    # owner/repo[@ref] shapes are github; registry-style slugs are clawhub.
+    if (
+        listing.source.adapter is SourceAdapter.CITE
+        or CITE_REF_RE.match(identifier)
+        or re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(@.*)?$", identifier)
+    ):
+        source_id = "github"
+    else:
+        source_id = "clawhub"
+    resolved = (artifact.url or artifact.ref) if artifact is not None else ""
+    return source_id, resolved
+
+
+def risk_triggers(listing: Listing) -> list[str]:
+    """The SPEC-005 §3 confirmation triggers an install of this listing hits.
+
+    Single authority shared by the write-path gate (``transaction._risk_gate_hits``)
+    and the read-only advisory markers (``read_surface._risk_markers``):
+
+    - ``T1:visibility`` — the listing is not public (extra.visibility).
+    - ``T1:risk-level-high`` — the index declares a high risk level.
+    - ``T3:download-install`` — a bundle artifact must be downloaded and unpacked
+      (cite refs stream a pinned tree instead).
+    - ``T3:requires-download`` — the install spec requests a download step.
+    """
+
+    hits: list[str] = []
+    visibility = str((listing.extra or {}).get("visibility") or "public").lower()
+    if visibility not in ("", "public"):
+        hits.append("T1:visibility")
+    if listing.risk is not None and listing.risk.level is RiskLevel.HIGH:
+        hits.append("T1:risk-level-high")
+    artifact = listing.artifact
+    if artifact is not None and artifact.mode is ArtifactMode.BUNDLE:
+        hits.append("T3:download-install")
+    install: Any = listing.install or ()
+    steps = (install,) if isinstance(install, Mapping) else install
+    for step in steps:
+        if isinstance(step, Mapping) and (
+            step.get("requires_download") or step.get("kind") == "download"
+        ):
+            hits.append("T3:requires-download")
+            break
+    return sorted(set(hits))
 
 
 # --------------------------------------------------------------------------
