@@ -1670,6 +1670,10 @@ def build_catalog_payload(listings: Sequence[Any], *, catalog_id: str, generated
     ``listings`` are listing payloads (mappings) or already-parsed
     :class:`contracts.Listing` objects; mappings carrying the adapter's
     side-channel keys go through the same safe-parse as the local path.
+
+    Always emits ``listings_inline``; ``shards`` stays empty (reserved -- no
+    shard producer exists yet, see :class:`contracts.Catalog`).  This is the
+    sole catalog writer, so every built snapshot is single-file inline.
     """
 
     items: list[contracts.Listing] = []

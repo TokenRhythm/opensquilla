@@ -1566,6 +1566,12 @@ class Catalog:
     are legal so a small catalog stays one file while a large one splits
     by kind (SPEC-000 §2.3: full single-directory is feasible, shards are
     the optimization).
+
+    Shards are RESERVED, not yet emitted: the only builder
+    (``sources.base.build_catalog_payload``) always writes ``listings_inline``
+    and leaves ``shards`` empty.  The shard read path (parsed here, iterated in
+    ``transaction``/``read_surface``) is kept forward-compatible and exercised
+    by tests, so a future sharding builder needs no contract change.
     """
 
     schema_version: int
