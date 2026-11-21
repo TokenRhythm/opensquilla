@@ -18,7 +18,7 @@ logic lives here.
 Tap registry (SPEC-006 §1 ``--add-tap owner/repo``): SPEC-002 leaves the on-disk
 format open, so the surfaces layer follows the adapters' ``base.py`` status
 quo -- both read ``<market home>/market/sources.json`` through
-:mod:`opensquilla.market.home` (F6: one door for the market domain)
+:mod:`opensquilla.market.home` (one door for the market domain)
 (``{"local": {"<name>": {"root": ...}}}``); this module adds the sibling
 ``"tap"`` table to the same file, ``{"tap": {"owner/repo": {"commit":
 "<40-hex>"}}}``, and registers entries there.  A tap without a pinned commit
@@ -130,7 +130,7 @@ def default_index_path() -> Path:
     """The built index location: ``<opensquilla home>/market/index/catalog.json``.
 
     Same rule the write path uses (:func:`opensquilla.market.transaction.
-    market_index_path`): both resolve through the market-domain helper (F6),
+    market_index_path`): both resolve through the market-domain helper,
     kept as a lazy import so the read surface stays a leaf over the contracts.
     """
 
@@ -264,7 +264,7 @@ def load_catalog(
 
 
 def catalog_path_for(ctx_home: Path | None = None) -> Path:
-    """Resolve the catalog path for an RPC context (t14 read methods).
+    """Resolve the catalog path for an RPC context (read methods).
 
     The write path resolves ``<home>/market/index/catalog.json`` from the
     environment home (``OPENSQUILLA_STATE_DIR`` →
@@ -498,7 +498,7 @@ def _home_or_none() -> Path | None:
 def market_sources_path() -> Path:
     """``<market home>/market/sources.json`` — the user's source registry file.
 
-    F6: the adapters resolve the SAME file through
+    The adapters resolve the SAME file through
     :func:`opensquilla.market.home.market_home` (``OPEN_SQUILLA_HOME`` wins,
     else the state home), so a registry written by one surface is always
     visible to the other regardless of which environment variable is set.
@@ -743,7 +743,7 @@ def _discover_failure(source: Any) -> str:
     """Probe one configured source before the build (SPEC-002 §4 partial).
 
     ``LocalSource._iter_records`` raises on a missing or unreadable root
-    inside ``build_catalog`` — too deep to catch there (t13 is read-only to
+    inside ``build_catalog`` — too deep to catch there (the builder is read-only from
     this surface) — so the read surface asks each source ``discover_result()``
     first: anything failing (or without a root) is reported and dropped from
     the build instead of aborting it.  The probe is pure filesystem I/O — no
