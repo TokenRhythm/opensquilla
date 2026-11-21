@@ -1791,7 +1791,7 @@ class MarketInstallService:
     ) -> list[SkillDiagnostic]:
         """Drop orphan mirrors/tmp dirs that no installed listing owns.
 
-        Guard 3 of the captain's t17 ruling: a crash between the hub commit
+        SPEC-004 §1.1 mirror atomicity: a crash between the hub commit
         and the mirror rename must not leave reclaimable garbage. Any
         ``.<name>.tmp-*``/``.<name>.swap-*`` staging dir, and any package dir
         whose listing id is no longer in the lockfile, is removed. ``keep``
@@ -1915,7 +1915,7 @@ class MarketInstallService:
                 ],
                 hub_result=hub_result,
             )
-        # F-A (t8): the caller may hand us the hub STORAGE key
+        # The caller may hand us the hub STORAGE key
         # (``sqplug-demo-weather`` -- dots folded by plugin_stub_name), which
         # is NOT the mirror/unmount ledger key.  Resolve the true listing id
         # first: the annotated extra is authoritative, then the request, and
@@ -1930,7 +1930,7 @@ class MarketInstallService:
             package_dir = self._market_package_dir(resolved_listing)
             if package_dir.is_dir() and not package_dir.is_symlink():
                 shutil.rmtree(package_dir, ignore_errors=True)
-            # Symmetric cleanup (guard 3): the inert name must not linger in
+            # Symmetric cleanup (SPEC-004 §1.1): the inert name must not linger in
             # the gateway disable list once the package is gone.
             remove_from_gateway_disabled(
                 plugin_stub_name(resolved_listing),
@@ -1953,7 +1953,7 @@ class MarketInstallService:
         result.audit = write_market_audit_line(
             op="uninstall",
             listing=listing,
-            # F-G: the storage-key uninstall path resolves listing=None; the
+            # The storage-key uninstall path resolves listing=None; the
             # audit row must still name the listing it removed.
             listing_id=resolved_listing,
             result="ok",
@@ -2553,7 +2553,7 @@ class MarketInstallService:
 
                 put("kind", str(listing.kind.value))
                 put("listing_id", listing.id)
-                # F-B (t8): stamp the index pin that was verified at install
+                # Stamp the index pin that was verified at install
                 # time.  The store digests below are hub-normalized (plugin
                 # wrapper SKILL.md), so comparing them to the published pin
                 # made every plugin permanently "outdated" (ADR 0006 needs a

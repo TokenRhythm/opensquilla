@@ -1279,8 +1279,7 @@ _UPDATED_AT_FORMATS = (
 def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str, str, str] | None:
     """``(kind, casefold(strip(zh)), casefold(strip(en)),
     casefold(strip(profession_zh)), casefold(strip(profession_en)))`` —
-    SPEC-007 §7 composite cluster key (t8 revision + user m03754 profession
-    extension, t11).
+    SPEC-007 §7 composite cluster key (display name + profession pair).
 
     The 5-tuple must match field-by-field: the same display name with a
     different profession (or vice versa) never merges.  Empty/missing fields
@@ -1289,7 +1288,7 @@ def _displayname_cluster_key(payload: Mapping[str, Any]) -> tuple[str, str, str,
     joins a clause-4 cluster).  Profession fields are symmetric — no en→zh
     fallback; two rows whose profession is empty on both sides match on
     ``("", "")``.  Only the raw row ``displayName_*``/``profession_*`` values
-    are read — the t2 en→zh and i18n-table fallbacks stay removed, and the
+    are read — the earlier en→zh and i18n-table fallbacks stay removed, and the
     listing ``name`` field is deliberately NOT a fallback (it defaults to id).
     """
 
@@ -1617,7 +1616,7 @@ def source_root_from_config(name: str) -> Path:
 
         {"local": {"<name>": {"root": "..."}}}
 
-    at ``<market home>/market/sources.json`` (F6: the same market-domain
+    at ``<market home>/market/sources.json`` (the same market-domain
     resolution the registry write side uses — ``OPEN_SQUILLA_HOME`` wins, else
     the state home).  Missing file, missing name, or a non-directory root all
     return ``None`` — surfaces translate that into SOURCE_UNAVAILABLE.  No
