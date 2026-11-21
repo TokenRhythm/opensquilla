@@ -1184,6 +1184,65 @@ def test_spec_004_mirror_orphan_reconciled(
     assert (installed_root / "demo.weather" / "plugin.json").is_file()
 
 
+def test_spec_004_mirror_live_id_containing_swap_marker_survives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing id may legally contain '.swap-' (SPEC-001 ID_RE allows dots
+    and hyphens), so the live mirror named after it must survive reconcile.
+    Only DOT-PREFIXED staging leftovers ('.<name>.tmp-…' / '.<name>.swap-…',
+    SPEC-004 §1.1) are crash garbage — the marker test never applies to a
+    visible mirror directory."""
+
+    listing_id = "demo.swap-x"
+    files = plugin_files()
+    manifest = json.loads(files["plugin.json"])
+    manifest["id"] = listing_id
+    files["plugin.json"] = json.dumps(manifest)
+    package = tx.plugin_stub_name(listing_id)
+    files["SKILL.md"] = tx.skill_stub_wrapper(package, "Demo Weather", "sandboxed")
+    listing = plugin_listing(id=listing_id, sha256=compute_bundle_tree_sha256(files))
+    service = _plugin_service(tmp_path, monkeypatch, files=files, listing=listing)
+
+    # Install-time reconcile (keep={listing_id}) must not eat the mirror it
+    # just wrote: the id itself carries the '.swap-' marker.
+    assert run(service.install(listing_id)).success is True
+    mirror = tmp_path / "market" / "installed" / listing_id
+    assert (mirror / "plugin.json").is_file()
+
+    # Without a keep set the live identity comes from the lockfile's
+    # extra.listing_id annotation — the mirror survives that path too.
+    assert service._reconcile_market_mirrors() == []  # noqa: SLF001 - contract seam
+    assert (mirror / "plugin.json").is_file()
+
+
+def test_spec_004_mirror_hidden_staging_orphans_cleaned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Dot-prefixed '.tmp-'/'.swap-' staging leftovers are removed silently;
+    a kept live mirror whose id contains '.swap-' is not staging garbage; an
+    unowned visible mirror is removed WITH a diagnostic, never silently."""
+
+    service = make_service(tmp_path, monkeypatch, listings=[])
+    installed_root = tx.market_home() / "installed"
+    installed_root.mkdir(parents=True, exist_ok=True)
+    live = installed_root / "demo.swap-x"
+    live.mkdir()
+    (live / "plugin.json").write_text("{}", encoding="utf-8")
+    staging_tmp = installed_root / ".demo.swap-x.tmp-12345678"
+    staging_swap = installed_root / ".demo.swap-x.swap-12345678"
+    staging_tmp.mkdir()
+    staging_swap.mkdir()
+    orphan = installed_root / "gone.listing"
+    orphan.mkdir()
+
+    diagnostics = service._reconcile_market_mirrors(keep={"demo.swap-x"})  # noqa: SLF001
+    assert (live / "plugin.json").is_file()
+    assert not staging_tmp.exists()
+    assert not staging_swap.exists()
+    assert not orphan.exists()
+    assert [item.code for item in diagnostics] == ["MARKET_MIRROR_ORPHAN_REMOVED"]
+
+
 # ---------------------------------------------------------------------------
 # SPEC-004 §4 / SPEC-005 §4 literal test names (final-review F1)
 #

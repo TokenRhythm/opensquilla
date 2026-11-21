@@ -1847,7 +1847,7 @@ class MarketInstallService:
         for child in installed_root.iterdir():
             if child.is_symlink():
                 continue
-            if child.name.startswith(".") and ".tmp-" in child.name or ".swap-" in child.name:
+            if child.name.startswith(".") and (".tmp-" in child.name or ".swap-" in child.name):
                 shutil.rmtree(child, ignore_errors=True)
                 continue
             if child.is_dir() and child.name not in live:
