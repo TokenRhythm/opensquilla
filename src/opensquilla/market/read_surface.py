@@ -743,7 +743,7 @@ def sources_report(
         "lastBuild": last_build,
         "builder": built.builder if built is not None else BUILDER,
         "catalogId": built.catalog_id if built is not None else "",
-        "listings": built.listings if built is not None else 0,
+        "listings": built.listing_count if built is not None else 0,
     }
     return ReadOperationResult(
         success=True,

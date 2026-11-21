@@ -292,7 +292,7 @@ def test_catalog_envelope_parses_and_keeps_signature_field() -> None:
     assert catalog.signature is None
     payload = catalog.to_payload()
     assert "signature" in payload  # ADR 0001: contract field, always serialized
-    assert payload["listings"] == catalog.listings
+    assert payload["listings"] == catalog.listing_count
 
 
 def test_catalog_generated_at_requires_offset() -> None:
@@ -323,7 +323,7 @@ def test_incremental_rebuild_keeps_listing_bytes_and_replaces_stamp_fields() -> 
     rebuilt_payload = rebuilt.to_payload()
     original_payload = original.to_payload()
     assert rebuilt_payload["listings_inline"] == original_payload["listings_inline"]
-    assert rebuilt.listings == original.listings == 1
+    assert rebuilt.listing_count == original.listing_count == 1
 
 
 # ---------------------------------------------------------------------------
@@ -401,10 +401,10 @@ def test_s_b_state_probe_exists_and_s_c_is_eight_hex() -> None:
     assert contracts.compute_dir_struct_digest(["alpha"]) != digest
 
 
-def test_check_artifact_digest_flags_malformed_values() -> None:
+def test_validate_artifact_digest_shape_flags_malformed_values() -> None:
     ok = Listing.from_payload(GOOD_LISTING)
-    assert contracts.check_artifact_digest(ok) is None
-    # check_artifact_digest is the install-path shape check (TC2) and is
+    assert contracts.validate_artifact_digest_shape(ok) is None
+    # validate_artifact_digest_shape is the install-path shape check (TC2) and is
     # kind-agnostic; swap in a malformed digest to exercise it.  (SPEC-008 §9.2
     # made persona kinds installable, so a persona base now needs a valid
     # artifact too -- the skill base exercises the same shape check.)
@@ -414,7 +414,7 @@ def test_check_artifact_digest_flags_malformed_values() -> None:
         sha256="not-a-digest",
     )
     suspect = replace(ok, artifact=artifact)
-    result = contracts.check_artifact_digest(suspect)
+    result = contracts.validate_artifact_digest_shape(suspect)
     assert result is not None
     code, message, field, _path = result
     assert code == "LISTING_ARTIFACT_SHA256_INVALID"

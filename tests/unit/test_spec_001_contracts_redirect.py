@@ -40,8 +40,8 @@ test_catalog_generated_at_requires_offset = (
     _contracts.test_catalog_generated_at_requires_offset)
 test_catalog_signature_may_be_non_null_for_future_readers = (
     _contracts.test_catalog_signature_may_be_non_null_for_future_readers)
-test_check_artifact_digest_flags_malformed_values = (
-    _contracts.test_check_artifact_digest_flags_malformed_values)
+test_validate_artifact_digest_shape_flags_malformed_values = (
+    _contracts.test_validate_artifact_digest_shape_flags_malformed_values)
 test_cite_ref_shape_is_spec_pinned = _contracts.test_cite_ref_shape_is_spec_pinned
 test_contract_violation_carries_serializable_diagnostics = (
     _contracts.test_contract_violation_carries_serializable_diagnostics)

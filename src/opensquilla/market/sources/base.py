@@ -1685,7 +1685,7 @@ def build_catalog_payload(listings: Sequence[Any], *, catalog_id: str, generated
         generated_at=generated_at,
         builder=BUILDER,
         catalog_id=catalog_id,
-        listings=len(items),
+        listing_count=len(items),
         signature=None,
         listings_inline=tuple(items),
     )

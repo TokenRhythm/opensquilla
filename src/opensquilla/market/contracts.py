@@ -336,11 +336,11 @@ def _is_plain_mapping(value: object) -> bool:
     return isinstance(value, dict)
 
 
-def _as_str(value: object) -> bool:
+def _is_str(value: object) -> bool:
     return isinstance(value, str)
 
 
-def _as_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
@@ -386,7 +386,7 @@ class SourceRef:
                     details={"found": adapter if isinstance(adapter, str) else None},
                 )
             )
-        if not _as_str(identifier) or not identifier:
+        if not _is_str(identifier) or not identifier:
             sink.append(
                 Diagnostic(
                     "LISTING_SOURCE_IDENTIFIER_INVALID",
@@ -395,7 +395,7 @@ class SourceRef:
                     path=f"{path}.identifier",
                 )
             )
-        if not _as_str(homepage):
+        if not _is_str(homepage):
             sink.append(
                 Diagnostic(
                     "LISTING_SOURCE_HOMEPAGE_INVALID",
@@ -497,7 +497,7 @@ class Artifact:
         sha256 = payload.get("sha256", "")
         size = payload.get("size")
         file_count = payload.get("file_count")
-        if not _as_str(url):
+        if not _is_str(url):
             sink.append(
                 Diagnostic(
                     "LISTING_ARTIFACT_URL_INVALID",
@@ -507,7 +507,7 @@ class Artifact:
                 )
             )
             url = ""
-        if not _as_str(ref):
+        if not _is_str(ref):
             sink.append(
                 Diagnostic(
                     "LISTING_ARTIFACT_REF_INVALID",
@@ -517,7 +517,7 @@ class Artifact:
                 )
             )
             ref = ""
-        if not _as_str(sha256):
+        if not _is_str(sha256):
             sink.append(
                 Diagnostic(
                     "LISTING_ARTIFACT_SHA256_INVALID",
@@ -652,7 +652,7 @@ class Risk:
                     details={"found": level if isinstance(level, str) else None},
                 )
             )
-        if not _as_str_list(capabilities):
+        if not _is_str_list(capabilities):
             sink.append(
                 Diagnostic(
                     "LISTING_RISK_CAPABILITIES_INVALID",
@@ -703,7 +703,7 @@ class Provenance:
         out: dict[str, str] = {}
         for key in ("origin", "upstream_url", "maintained_by"):
             value = payload.get(key, "")
-            if not _as_str(value):
+            if not _is_str(value):
                 sink.append(
                     Diagnostic(
                         f"LISTING_PROVENANCE_{key.upper()}_INVALID",
@@ -714,7 +714,7 @@ class Provenance:
                 )
                 value = ""
             out[key] = value
-        if not _as_str(out["upstream_url"]) or (
+        if not _is_str(out["upstream_url"]) or (
             out["upstream_url"]
             and not out["upstream_url"].startswith(("https://", "http://"))
         ):
@@ -757,8 +757,8 @@ class Provenance:
 #: untouched (I3).
 _EXTRA_CONVENTIONS: dict[str, tuple[str, Any]] = {
     "brand_mention": ("LISTING_EXTRA_BRAND_MENTION_INVALID", lambda v: isinstance(v, bool)),
-    "dedupe_of": ("LISTING_EXTRA_DEDUPE_OF_INVALID", _as_str_list),
-    "unknown_columns": ("LISTING_EXTRA_UNKNOWN_COLUMNS_INVALID", _as_str_list),
+    "dedupe_of": ("LISTING_EXTRA_DEDUPE_OF_INVALID", _is_str_list),
+    "unknown_columns": ("LISTING_EXTRA_UNKNOWN_COLUMNS_INVALID", _is_str_list),
 }
 
 
@@ -858,7 +858,7 @@ class Listing:
 
         base = len(sink)
         raw_id = payload.get("id")
-        if not _as_str(raw_id) or not ID_RE.match(raw_id):
+        if not _is_str(raw_id) or not ID_RE.match(raw_id):
             sink.append(
                 Diagnostic(
                     "LISTING_ID_INVALID",
@@ -884,7 +884,7 @@ class Listing:
         else:
             kind = ListingKind(raw_kind)
         name = payload.get("name")
-        if not _as_str(name) or not name:
+        if not _is_str(name) or not name:
             sink.append(
                 Diagnostic(
                     "LISTING_NAME_MISSING",
@@ -905,7 +905,7 @@ class Listing:
                 )
             )
         summary = payload.get("summary")
-        if not _as_str(summary) or not summary:
+        if not _is_str(summary) or not summary:
             sink.append(
                 Diagnostic(
                     "LISTING_SUMMARY_MISSING",
@@ -937,7 +937,7 @@ class Listing:
             )
         i18n = _parse_i18n(payload.get("i18n"), path=field_path("i18n"), sink=sink)
         version = payload.get("version", "")
-        if not _as_str(version):
+        if not _is_str(version):
             sink.append(
                 Diagnostic(
                     "LISTING_VERSION_INVALID",
@@ -1007,7 +1007,7 @@ class Listing:
             else None
         )
         license_value = payload.get("license", "unknown")
-        if not _as_str(license_value):
+        if not _is_str(license_value):
             sink.append(
                 Diagnostic(
                     "LISTING_LICENSE_INVALID",
@@ -1152,7 +1152,7 @@ def _parse_i18n(
     base = len(sink)
     for tag, table in payload.items():
         tag_path = f"{path}.{tag}"
-        if not _as_str(tag) or not LANG_TAG_RE.match(tag):
+        if not _is_str(tag) or not LANG_TAG_RE.match(tag):
             sink.append(
                 Diagnostic(
                     "LISTING_I18N_LANG_INVALID",
@@ -1175,7 +1175,7 @@ def _parse_i18n(
             continue
         clean: dict[str, str] = {}
         for key, value in table.items():
-            if not _as_str(value):
+            if not _is_str(value):
                 sink.append(
                     Diagnostic(
                         "LISTING_I18N_VALUE_INVALID",
@@ -1225,7 +1225,7 @@ def _parse_relative_path(
 ) -> str:
     if value is None or value == "":
         return ""
-    if not _as_str(value):
+    if not _is_str(value):
         sink.append(
             Diagnostic(
                 f"{field.upper()}_INVALID",
@@ -1267,7 +1267,7 @@ def _parse_relative_path_list(
 ) -> tuple[str, ...]:
     if value is None:
         return ()
-    if not _as_str_list(value):
+    if not _is_str_list(value):
         sink.append(
             Diagnostic(
                 f"{field.upper()}_INVALID",
@@ -1295,7 +1295,7 @@ def _parse_relative_path_list(
 def _parse_tags(value: object, *, path: str, sink: list[Diagnostic]) -> tuple[str, ...]:
     if value is None:
         return ()
-    if not _as_str_list(value):
+    if not _is_str_list(value):
         sink.append(
             Diagnostic(
                 "LISTING_TAGS_INVALID",
@@ -1318,7 +1318,7 @@ def _parse_tags(value: object, *, path: str, sink: list[Diagnostic]) -> tuple[st
         return ()
     out: list[str] = []
     for index, tag in enumerate(value):
-        if not _as_str(tag) or not tag or len(tag) > MAX_TAG_LENGTH:
+        if not _is_str(tag) or not tag or len(tag) > MAX_TAG_LENGTH:
             sink.append(
                 Diagnostic(
                     "LISTING_TAG_INVALID",
@@ -1347,7 +1347,7 @@ def _parse_requires(value: object, *, path: str, sink: list[Diagnostic]) -> dict
         return {}
     out: dict[str, Any] = {}
     for key, entries in value.items():
-        if not _as_str_list(entries):
+        if not _is_str_list(entries):
             sink.append(
                 Diagnostic(
                     "LISTING_REQUIRES_FIELD_INVALID",
@@ -1380,7 +1380,7 @@ def _parse_install(
         return ()
     for index, item in enumerate(value):
         kind = item.get("kind")
-        if kind is not None and not _as_str(kind):
+        if kind is not None and not _is_str(kind):
             sink.append(
                 Diagnostic(
                     "LISTING_INSTALL_KIND_INVALID",
@@ -1526,7 +1526,7 @@ class ShardRef:
             max_length=MAX_PATH_LENGTH,
             sink=sink,
         )
-        if not _as_str(sha256) or not HEX64_RE.match(sha256):
+        if not _is_str(sha256) or not HEX64_RE.match(sha256):
             sink.append(
                 Diagnostic(
                     "CATALOG_SHARD_SHA256_INVALID",
@@ -1561,7 +1561,7 @@ class ShardRef:
 class Catalog:
     """SPEC-001 §3 -- the top-level ``catalog.json`` envelope.
 
-    ``listings`` counts the entries this snapshot publishes.  The entries
+    ``listing_count`` counts the entries this snapshot publishes.  The entries
     themselves live inline (``listings_inline``) or in shards; both shapes
     are legal so a small catalog stays one file while a large one splits
     by kind (SPEC-000 §2.3: full single-directory is feasible, shards are
@@ -1572,7 +1572,7 @@ class Catalog:
     generated_at: str
     builder: str
     catalog_id: str
-    listings: int
+    listing_count: int
     shards: tuple[ShardRef, ...] = ()
     signature: Any = None
     listings_inline: tuple[Listing, ...] = ()
@@ -1635,7 +1635,7 @@ class Catalog:
                 )
             )
         generated_at = payload.get("generated_at")
-        if not _as_str(generated_at) or not _is_timestamp(generated_at):
+        if not _is_str(generated_at) or not _is_timestamp(generated_at):
             sink.append(
                 Diagnostic(
                     "CATALOG_GENERATED_AT_INVALID",
@@ -1646,7 +1646,7 @@ class Catalog:
                 )
             )
         builder = payload.get("builder")
-        if not _as_str(builder) or not builder:
+        if not _is_str(builder) or not builder:
             sink.append(
                 Diagnostic(
                     "CATALOG_BUILDER_MISSING",
@@ -1656,7 +1656,7 @@ class Catalog:
                 )
             )
         catalog_id = payload.get("catalog_id")
-        if not _as_str(catalog_id) or not catalog_id:
+        if not _is_str(catalog_id) or not catalog_id:
             sink.append(
                 Diagnostic(
                     "CATALOG_ID_MISSING",
@@ -1748,7 +1748,7 @@ class Catalog:
             )
         if verify_inline_digests:
             for listing in inline:
-                finding = check_artifact_digest(listing)
+                finding = validate_artifact_digest_shape(listing)
                 if finding is not None:
                     sink.append(
                         Diagnostic(
@@ -1776,7 +1776,7 @@ class Catalog:
             generated_at=generated_at if isinstance(generated_at, str) else "",
             builder=builder if isinstance(builder, str) else "",
             catalog_id=catalog_id if isinstance(catalog_id, str) else "",
-            listings=total if total is not None else len(inline),
+            listing_count=total if total is not None else len(inline),
             shards=tuple(shards),
             signature=payload.get("signature"),
             listings_inline=tuple(inline),
@@ -1789,7 +1789,7 @@ class Catalog:
             "generated_at": self.generated_at,
             "builder": self.builder,
             "catalog_id": self.catalog_id,
-            "listings": self.listings,
+            "listings": self.listing_count,
             "shards": [shard.to_payload() for shard in self.shards],
             "signature": self.signature,
         }
@@ -1813,7 +1813,7 @@ class Catalog:
         """
 
         items = tuple(listings)
-        return replace(self, listings_inline=items, listings=len(items))
+        return replace(self, listings_inline=items, listing_count=len(items))
 
 
 def _is_timestamp(value: str) -> bool:
@@ -1931,8 +1931,8 @@ def compute_dir_struct_digest(names: Iterable[str]) -> str:
     return format(zlib.crc32(payload), "08x")
 
 
-def check_artifact_digest(listing: Listing) -> tuple[str, str, str, str] | None:
-    """Verify the S-A invariant carried by ``listing.artifact.sha256``.
+def validate_artifact_digest_shape(listing: Listing) -> tuple[str, str, str, str] | None:
+    """Validate the shape of the S-A digest in ``listing.artifact.sha256``.
 
     Returns ``(code, message, field, path)`` when the digest is not a
     well-formed lowercase sha256, else ``None``.  Callers that have the

@@ -100,7 +100,7 @@ def test_golden_examples_parse_through_the_contracts_module() -> None:
 
     catalog = Catalog.from_payload(json.loads((EXAMPLES_DIR / "demo.catalog.json").read_text(encoding="utf-8")))
     assert catalog.signature is None
-    assert catalog.listings == 4
+    assert catalog.listing_count == 4
     kinds = {shard.kind for shard in catalog.shards}
     assert kinds == {"skill", "plugin", "expert"}
 
