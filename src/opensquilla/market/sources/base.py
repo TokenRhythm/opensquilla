@@ -1803,25 +1803,83 @@ def build_catalog(
     """
 
     out_dir = Path(out_dir)
-    local_records: dict[str, list[Any]] = {}
-    local_roots: dict[str, Path | None] = {}
-    local_lexicons: dict[str, lf.BrandLexicon] = {}
-    local_excludes: dict[str, frozenset[str]] = {}
+    local, foreign = _partition_sources(sources)
+    drafts, audits, totals, local_audits = _discover_foreign(foreign)
+    _extend_with_local(local, drafts, audits, totals, local_audits)
+    payloads, collisions = _stamp_and_merge(drafts, sources, totals)
+    _fold_collisions_into_local_audits(local_audits, collisions)
+
+    # SPEC-008 §5.1/§8.1: index-time persona annotation (missing_skills +
+    # id_collision_with) over the whole merged + digest-stamped catalog.
+    from opensquilla.market import agent_install
+
+    payloads = agent_install.annotate_persona_index(payloads, sources)
+
+    catalog_payload = build_catalog_payload(payloads, catalog_id=catalog_id, generated_at=generated_at)
+    contracts.write_catalog_atomic(
+        contracts.Catalog.from_payload(catalog_payload), out_dir / "catalog.json"
+    )
+    _write_audit_documents(audits, out_dir)
+    return {
+        "excluded": totals,
+        "kept": catalog_payload["listings"],
+        "catalog": catalog_payload,
+        "audits": audits,
+    }
+
+
+@dataclass
+class _LocalSources:
+    """The local-source partition of a build: four parallel per-key maps.
+
+    ``records``/``roots``/``lexicons``/``excludes`` are keyed by the local
+    source key (``local:<root>`` or the source id).  Bundled so the partition
+    and mapping stages share one object instead of four positional dicts.
+    """
+
+    records: dict[str, list[Any]] = field(default_factory=dict)
+    roots: dict[str, Path | None] = field(default_factory=dict)
+    lexicons: dict[str, lf.BrandLexicon] = field(default_factory=dict)
+    excludes: dict[str, frozenset[str]] = field(default_factory=dict)
+
+
+def _partition_sources(sources: Sequence[Any]) -> tuple[_LocalSources, list[Any]]:
+    """Split sources into the local partition and the foreign list.
+
+    Local sources are grouped by key; the first non-empty lexicon per key
+    wins, and a ``default`` lexicon is seeded only while no key has one yet
+    (the build's lexicon resolution order is preserved verbatim).
+    """
+
+    local = _LocalSources()
     foreign: list[Any] = []
     for source in sources:
         if isinstance(source, LocalSource):
             records = source._iter_records()
             key = f"local:{source._root}" if source._root is not None else source.id
-            local_records.setdefault(key, []).extend(records)
-            local_roots.setdefault(key, source._root)
-            local_excludes[key] = local_excludes.get(key, frozenset()) | source._exclude_ids
+            local.records.setdefault(key, []).extend(records)
+            local.roots.setdefault(key, source._root)
+            local.excludes[key] = local.excludes.get(key, frozenset()) | source._exclude_ids
             lex = source._lexicon
-            if lex is not None and key not in local_lexicons:
-                local_lexicons[key] = lex
-            if not local_lexicons:
-                local_lexicons.setdefault("default", lex or lf.BrandLexicon())
+            if lex is not None and key not in local.lexicons:
+                local.lexicons[key] = lex
+            if not local.lexicons:
+                local.lexicons.setdefault("default", lex or lf.BrandLexicon())
         else:
             foreign.append(source)
+    return local, foreign
+
+
+def _discover_foreign(
+    foreign: Sequence[Any],
+) -> tuple[list[ListingDraft], list[dict[str, Any]], dict[str, int], list[dict[str, Any]]]:
+    """Discover foreign sources and seed the running exclusion totals.
+
+    Returns ``(drafts, audits, totals, local_audits)``.  Each audit's dupe
+    count is re-derived from its per-event rows (SPEC-002 §2.6 L-DUPE counts
+    dropped rows, not merge events); ``local:``-prefixed audits are collected
+    for the later collision fold.
+    """
 
     drafts, audits, _ = discover_all(foreign)
     audits = list(audits)
@@ -1839,7 +1897,27 @@ def build_catalog(
             counts["dupe"] = dupe_rows
         if str(audit.get("source", "")).startswith("local:"):
             local_audits.append(audit)
+    return drafts, audits, totals, local_audits
 
+
+def _extend_with_local(
+    local: _LocalSources,
+    drafts: list[ListingDraft],
+    audits: list[dict[str, Any]],
+    totals: dict[str, int],
+    local_audits: list[dict[str, Any]],
+) -> None:
+    """Map + filter each local source's records into the shared draft/audit lists.
+
+    Mutates ``drafts``/``audits``/``totals``/``local_audits`` in place.  A key's
+    lexicon falls back to the ``default`` lexicon, then to an empty
+    :class:`lf.BrandLexicon`; the dupe tally is re-derived from audit rows.
+    """
+
+    local_records = local.records
+    local_roots = local.roots
+    local_lexicons = local.lexicons
+    local_excludes = local.excludes
     for key, records in local_records.items():
         lexicon = local_lexicons.get(key) or local_lexicons.get("default") or lf.BrandLexicon()
         local_drafts, audit = _map_and_filter_records(
@@ -1860,6 +1938,22 @@ def build_catalog(
         audit_counts["dupe"] = dupe_rows
         totals["dupe"] += dupe_rows
         audit_counts["kept"] = len(local_drafts)
+
+
+def _stamp_and_merge(
+    drafts: Sequence[ListingDraft],
+    sources: Sequence[Any],
+    totals: dict[str, int],
+) -> tuple[list[contracts.Listing], list[tuple[str, str]]]:
+    """Stamp bundle digests and fold same-id collisions into first-seen winners.
+
+    Returns ``(payloads, collisions)`` and mutates ``totals['dupe']`` for each
+    id-collision fold.  A draft whose referenced local file has a digest gets a
+    bundle artifact stamped (S-A); a same-id/different-promptFile pair merges
+    the loser's ledger into the survivor's source.extra.ledgers chain and its
+    token into extra.dedupe_of (SPEC-002 §2.6 / SPEC-007 §4).
+    """
+
     payloads: list[contracts.Listing] = []
     seen_ids: dict[str, contracts.Listing] = {}
     collisions: list[tuple[str, str]] = []
@@ -1921,18 +2015,17 @@ def build_catalog(
             continue
         seen_ids[listing.id] = listing
         payloads.append(listing)
-    _fold_collisions_into_local_audits(local_audits, collisions)
+    return payloads, collisions
 
-    # SPEC-008 §5.1/§8.1: index-time persona annotation (missing_skills +
-    # id_collision_with) over the whole merged + digest-stamped catalog.
-    from opensquilla.market import agent_install
 
-    payloads = agent_install.annotate_persona_index(payloads, sources)
+def _write_audit_documents(audits: Sequence[Mapping[str, Any]], out_dir: Path) -> None:
+    """Write one audit document per source plus the four local-rule files.
 
-    catalog_payload = build_catalog_payload(payloads, catalog_id=catalog_id, generated_at=generated_at)
-    contracts.write_catalog_atomic(
-        contracts.Catalog.from_payload(catalog_payload), out_dir / "catalog.json"
-    )
+    SPEC-002 §2.6: ``<source>.audit.json`` for every source (``:``→``-`` in the
+    name), and for ``local`` sources the branded_excluded / broken / dedupe /
+    curated_excluded rule files.
+    """
+
     for audit in audits:
         source_name = str(audit.get("source", "source")).replace(":", "-")
         audit_dir = out_dir / "audit"
@@ -1946,12 +2039,6 @@ def build_catalog(
                     audit_dir / file_name,
                     {"builder": BUILDER, "source": audit.get("source"), "count": len(entries), "entries": entries},
                 )
-    return {
-        "excluded": totals,
-        "kept": catalog_payload["listings"],
-        "catalog": catalog_payload,
-        "audits": audits,
-    }
 
 
 def _digest_for(draft: ListingDraft, sources: Sequence[Any]) -> str:
