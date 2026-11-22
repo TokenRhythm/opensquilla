@@ -282,7 +282,12 @@ def market_index_build(
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
-    """Build catalog.json + shards from the configured sources (SPEC-006 §1)."""
+    """Build catalog.json from the configured sources (SPEC-006 §1).
+
+    The builder is inline-only: it always writes ``listings_inline`` and leaves
+    ``shards`` empty (shards are reserved for forward compatibility, see
+    ``contracts.Catalog``; SPEC-000 §2.3).
+    """
 
     from opensquilla.market import read_surface
 
