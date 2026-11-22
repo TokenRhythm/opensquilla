@@ -1,6 +1,0 @@
-doc=analysis/00-repo-map.md lines=530 problems=5
-  L166 MISSING    self_learning/orchestrator.py  (candidates: src/opensquilla/migration/orchestrator.py | src/opensquilla/skills/meta/orchestrator.py | src/opensquilla/squilla_router/self_learning/orchestrator.py)
-  L267 MISSING    gateway/config.py  (candidates: src/opensquilla/contrib/codetask/config.py | src/opensquilla/gateway/config.py | src/opensquilla/sandbox/config.py)
-  L342 MISSING    engine/pipeline.py  (candidates: src/opensquilla/engine/pipeline.py)
-  L388 BARE-AMBIG  main.ts:8541  (2 candidates: opensquilla-webui/src/main.ts | desktop/electron/src/main.ts)
-  L455 MISSING    engine/turn_runner/stream_consumer_stage.py  (candidates: src/opensquilla/engine/turn_runner/stream_consumer_stage.py)

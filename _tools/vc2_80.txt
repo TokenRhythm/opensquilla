@@ -1,2 +1,0 @@
-analysis/80-customization-and-borrowing.md :: cites=463 distinct=374 files=174 suffix-form=6 prose-only-mentions=16 docLines=378 problems=71
-TOTAL problems=71

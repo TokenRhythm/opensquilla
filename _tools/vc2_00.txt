@@ -1,2 +1,0 @@
-analysis/00-repo-map.md :: cites=482 distinct=393 files=187 suffix-form=8 prose-only-mentions=27 docLines=530 problems=101
-TOTAL problems=101

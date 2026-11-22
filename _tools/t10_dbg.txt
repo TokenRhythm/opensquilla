@@ -1,5 +1,0 @@
-candidates: [ 'packages/opensquilla-tui-host/pyproject.toml', 'pyproject.toml' ]
-packages/opensquilla-tui-host/pyproject.toml lines= 28 bytes= 734
-pyproject.toml lines= 252 bytes= 10550
---- doc line 00-repo-map.md:22
-| `src/opensquilla/` | Python 内核（CLI + Gateway + 引擎 + 能力层，同 wheel 交付） | 1054 .py / 558,391 行 | `pyproject.toml:109` `packages = ["src/opensquilla"]` |

@@ -1,7 +1,0 @@
-AMBIGUOUS / UNRESOLVED bare citations: 2
-
-pyproject.toml  (NOT FOUND)  doc lines: 850,883
-    <NOT FOUND>
-
-hatch_build.py  (NOT FOUND)  doc lines: 883
-    <NOT FOUND>

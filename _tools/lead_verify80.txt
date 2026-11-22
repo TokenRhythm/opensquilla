@@ -1,2 +1,0 @@
-analysis\80-customization-and-borrowing.md :: lines=382 cites=464 distinct=376 files=186 suffix=6 prose=16 selfref=33 exempt=9 HARD=0 SOFT=4
-TOTAL hard=0 soft=4

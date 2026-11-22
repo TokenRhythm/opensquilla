@@ -1,5 +1,0 @@
-analysis/10-engine-session-context.md: 1x `turn_runner/__init__.py -> `src/opensquilla/engine/turn_runner/__init__.py
-analysis/30-tools-sandbox-safety.md: 2x `backend/__init__.py -> `src/opensquilla/sandbox/backend/__init__.py
-analysis/60-platform-ops.md: 1x `plugins/__init__.py -> `src/opensquilla/plugins/__init__.py
-analysis/60-platform-ops.md: 1x runtime_pack-catalog.json -> runtime-pack-catalog.json
-TOTAL=5 applied=true

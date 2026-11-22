@@ -1,6 +1,0 @@
-src/opensquilla/cli/tui/opentui/package => .bun-version, .gitignore, bun.lock, package.json, scripts, src
-src/opensquilla/skills/exp => meta-arxiv-daily-digest-deck, meta-codereview-current-diff, meta-compliance-audit-bundle, meta-content-publish-pipeline, meta-diagram-triangulation, meta-github-pr-watch-digest, meta-home-it-rescue, meta-issue-to-pr-autopilot, meta-knowledge-base-bootstrap, meta-long-running-build-watchdog, meta-meeting-to-workflow, meta-migration-assistant
-src/opensquilla/gateway/templates => index.html
-src/opensquilla/gateway/static/img => opensquilla-mark.png, QRcode.png
-desktop/electron/runtime => runtime-manifest.json, runtime-pack-catalog.json
-packages/opensquilla-tui-host => build_hook.py, macos-entitlements.plist, pyproject.toml, src

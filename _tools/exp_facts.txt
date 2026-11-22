@@ -1,5 +1,0 @@
-exp sample: SKILL.md
-exp count=24
-sample exp py=0 md=1
-bundled count=77
-opentui pkg.json: { |   "name": "@opensquilla/opentui-footer-host", |   "version": "0.0.0", |   "private": true, |   "type": "module", |   "scripts": { |     "start": "bun src/main.mjs", |     "smoke": "bun src/main.mjs --help", |     "test": "node --test --test-force-exit $(find src -name '*.test.mjs' ! -name '*.bun.test.mjs')", |     "test:bun": "node scripts/run-bun-tests.mjs", |     "test:all": "npm run test && npm run test:bun" |   }, |   "dependencies": { |     "@opentui/core": "0.4.3"

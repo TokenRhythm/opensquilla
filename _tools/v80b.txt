@@ -1,5 +1,0 @@
-doc=analysis/80-customization-and-borrowing.md lines=370 problems=4
-  L111 BARE-AMBIG  rpc.ts:791  (3 candidates: opensquilla-webui/src/lib/rpc.ts | opensquilla-webui/src/stores/rpc.ts | opensquilla-webui/src/types/rpc.ts)
-  L250 BARE-AMBIG  store.py:1  (3 candidates: src/opensquilla/memory/profile_import/store.py | src/opensquilla/memory/store.py | src/opensquilla/squilla_router/self_learning/store.py)
-  L282 MISSING    src/opensquilla/sandbox/approval.py  (candidates: none)
-  L338 MISSING    src/opensquilla/sandbox/approval.py  (candidates: none)
