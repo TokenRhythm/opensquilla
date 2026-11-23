@@ -5482,6 +5482,7 @@
       "partial": "部分结果",
       "empty": "没有匹配的条目",
       "emptyHint": "调整搜索词，或在侧栏从已登记来源重建索引",
+      "pluginEmptyHint": "当前已登记来源尚未提供插件条目。请在侧栏登记插件来源，或从已登记来源重建索引。",
       "unsupported": "当前网关尚未提供 market.* RPC 接口。",
       "outdatedNotice": "已安装的 {count} 个条目有上游可用更新",
       "outdatedUpToDate": "本会话安装的条目均为最新"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "安全合规",
       "12-IndustryConsultant": "行业顾问",
       "14-GlobalDevelopment": "全球拓展",
-      "15-BackToSchool": "返校专题"
+      "15-BackToSchool": "返校专题",
+      "S1-OfficeDocs": "办公文档",
+      "S2-DevCoding": "开发与编码",
+      "S3-ResearchAnalysis": "研究与分析",
+      "S4-DesignMedia": "设计与媒体",
+      "S5-AgentOps": "智能体运维"
     },
     "adapter": {
       "bundled": "内置",

@@ -1,35 +1,60 @@
 import { describe, expect, it } from 'vitest'
+import type { MarketCategoryFacet } from '@/types/market'
 import {
-  EXPERT_CATEGORY_ALL,
-  EXPERT_CATEGORY_CODES,
-  expertCategoryLabelKey,
-  TEAM_CATEGORY_CODES,
+  MARKET_CATEGORY_ALL,
+  marketCategoryLabelKey,
+  marketCategoryOptions,
 } from './useMarketCategories'
 
-// The axis is a fixed catalog of index-time `extra.category` codes; filtering
-// itself rides `market.search`'s additive `category` argument, so there is no
-// row resolution (and no `market.info` amplification) left to test here.
+// The axis has no code table of its own: every chip except All must come from
+// the server-reported facet, so these tests pin the shaping rules rather than a
+// frozen list of expert/team codes.
 
-describe('market category axis', () => {
-  it('maps the 14 expert catalog codes to stable label keys', () => {
-    expect(EXPERT_CATEGORY_CODES).toHaveLength(14)
-    expect(EXPERT_CATEGORY_CODES[0]).toBe('01-ProductDesign')
-    expect(EXPERT_CATEGORY_CODES[13]).toBe('15-BackToSchool')
-    expect(expertCategoryLabelKey('04-DataAI')).toBe('market.category.04-DataAI')
+describe('marketCategoryOptions', () => {
+  it('renders only the All chip when the facet is empty', () => {
+    const options = marketCategoryOptions([])
+    expect(options).toEqual([
+      { code: MARKET_CATEGORY_ALL, labelKey: 'market.categories.all', count: null },
+    ])
   })
 
-  it('offers the 12 team codes as the leading slice of the same namespace', () => {
-    expect(TEAM_CATEGORY_CODES).toHaveLength(12)
-    expect(TEAM_CATEGORY_CODES[0]).toBe('01-ProductDesign')
-    expect(TEAM_CATEGORY_CODES[11]).toBe('12-IndustryConsultant')
-    expect(TEAM_CATEGORY_CODES).toEqual(EXPERT_CATEGORY_CODES.slice(0, 12))
-    expect(TEAM_CATEGORY_CODES).not.toContain('14-GlobalDevelopment')
-    expect(TEAM_CATEGORY_CODES).not.toContain('15-BackToSchool')
+  it('maps facet codes to label keys and keeps the server order and counts', () => {
+    const facet: MarketCategoryFacet[] = [
+      { code: 'S1-OfficeDocs', count: 4 },
+      { code: 'S2-DevCoding', count: 2 },
+      { code: 'S5-AgentOps', count: 1 },
+    ]
+    expect(marketCategoryOptions(facet)).toEqual([
+      { code: MARKET_CATEGORY_ALL, labelKey: 'market.categories.all', count: null },
+      { code: 'S1-OfficeDocs', labelKey: 'market.category.S1-OfficeDocs', count: 4 },
+      { code: 'S2-DevCoding', labelKey: 'market.category.S2-DevCoding', count: 2 },
+      { code: 'S5-AgentOps', labelKey: 'market.category.S5-AgentOps', count: 1 },
+    ])
   })
 
-  it('keeps the empty sentinel outside the catalog', () => {
-    expect(EXPERT_CATEGORY_ALL).toBe('')
-    expect(EXPERT_CATEGORY_CODES as readonly string[]).not.toContain(EXPERT_CATEGORY_ALL)
-    expect(TEAM_CATEGORY_CODES).not.toContain(EXPERT_CATEGORY_ALL)
+  it('drops zero/negative/invalid counts and collapses duplicate codes', () => {
+    const options = marketCategoryOptions([
+      { code: '02-Engineering', count: 3 },
+      { code: '02-Engineering', count: 5 },
+      { code: '04-DataAI', count: 0 },
+      { code: '   ', count: 2 },
+      { code: '05-MarketingGrowth', count: Number.NaN },
+    ])
+    expect(options.map(option => [option.code, option.count])).toEqual([
+      [MARKET_CATEGORY_ALL, null],
+      ['02-Engineering', 5],
+    ])
+  })
+
+  it('leaves the All chip uncounted: the facet sums only categorized rows', () => {
+    const options = marketCategoryOptions([{ code: 'S3-ResearchAnalysis', count: 2 }])
+    expect(options[0].count).toBeNull()
+  })
+})
+
+describe('marketCategoryLabelKey', () => {
+  it('derives the i18n key from an arbitrary code, including unknown ones', () => {
+    expect(marketCategoryLabelKey('03-GameSpatial')).toBe('market.category.03-GameSpatial')
+    expect(marketCategoryLabelKey('S9-FutureKind')).toBe('market.category.S9-FutureKind')
   })
 })

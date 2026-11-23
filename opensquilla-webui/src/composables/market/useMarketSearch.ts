@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import type {
+  MarketCategoryFacet,
   MarketEnvelope,
   MarketIndexStamp,
   MarketOutdatedRow,
@@ -12,6 +13,25 @@ import {
   type MarketRequest,
   type MarketSupports,
 } from './marketResult'
+
+/**
+ * Coerce the wire facet into `{ code, count }` entries. Anything without a
+ * non-empty code or a positive finite count is dropped: a zero-count chip would
+ * claim a category the index does not actually have.
+ */
+function asCategoryFacet(value: unknown): MarketCategoryFacet[] {
+  if (!Array.isArray(value)) return []
+  const facet: MarketCategoryFacet[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    const code = typeof record.code === 'string' ? record.code.trim() : ''
+    const count = Number(record.count)
+    if (!code || !Number.isFinite(count) || count <= 0) continue
+    facet.push({ code, count })
+  }
+  return facet
+}
 
 /**
  * Read-only market queries (SPEC-006 §2): search rows, outdated badges and
@@ -31,6 +51,11 @@ export function useMarketSearch(deps: {
   const searchPartial = ref(false)
   const searchTotal = ref(0)
   const searched = ref(false)
+  // Category facet of the latest search: kind-scoped counts reported by the
+  // server. Empty means "this kind has no categorized rows" (plug-ins and most
+  // skill indexes today), and the view then renders no category axis at all
+  // instead of inventing a code table.
+  const searchCategories = ref<MarketCategoryFacet[]>([])
 
   /**
    * Run one search. `category` is the additive server-side filter (SPEC-006 §1
@@ -56,14 +81,17 @@ export function useMarketSearch(deps: {
         const total = Number(data.total)
         searchTotal.value = Number.isFinite(total) && total > 0 ? total : rows.value.length
         searchPartial.value = Boolean(data.partial)
+        searchCategories.value = asCategoryFacet(data.categories)
       } else {
         rows.value = []
         searchTotal.value = 0
+        searchCategories.value = []
         searchError.value = marketFailureMessage(data) || null
       }
     } catch (error) {
       rows.value = []
       searchTotal.value = 0
+      searchCategories.value = []
       searchError.value = error instanceof Error ? error.message : String(error)
     } finally {
       searchBusy.value = false
@@ -122,6 +150,7 @@ export function useMarketSearch(deps: {
     searchPartial,
     searchTotal,
     searched,
+    searchCategories,
     search,
     outdatedByListing,
     refreshOutdated,

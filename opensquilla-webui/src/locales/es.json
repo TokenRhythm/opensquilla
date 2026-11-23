@@ -5482,6 +5482,7 @@
       "partial": "resultados parciales",
       "empty": "Ninguna entrada coincide",
       "emptyHint": "Ajusta la búsqueda o reconstruye el índice desde tus fuentes registradas en la barra lateral",
+      "pluginEmptyHint": "Ninguna fuente registrada ofrece todavía entradas de complementos. Registra una fuente de complementos en la barra lateral o reconstruye el índice desde una fuente registrada.",
       "unsupported": "Esta puerta de enlace aún no expone la superficie RPC market.*.",
       "outdatedNotice": "{count} entrada(s) instalada(s) tienen actualizaciones disponibles aguas arriba",
       "outdatedUpToDate": "Todo lo instalado en esta sesión está actualizado"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "Seguridad y cumplimiento",
       "12-IndustryConsultant": "Consultoría sectorial",
       "14-GlobalDevelopment": "Desarrollo global",
-      "15-BackToSchool": "Regreso a clases"
+      "15-BackToSchool": "Regreso a clases",
+      "S1-OfficeDocs": "Documentos de oficina",
+      "S2-DevCoding": "Desarrollo y código",
+      "S3-ResearchAnalysis": "Investigación y análisis",
+      "S4-DesignMedia": "Diseño y medios",
+      "S5-AgentOps": "Operación de agentes"
     },
     "adapter": {
       "bundled": "Integrado",

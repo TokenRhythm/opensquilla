@@ -5482,6 +5482,7 @@
       "partial": "部分結果",
       "empty": "一致するリスティングがありません",
       "emptyHint": "検索条件を変えるか、サイドバーで登録済みソースからインデックスを再構築してください",
+      "pluginEmptyHint": "登録済みソースにはまだプラグインの項目がありません。サイドバーでプラグインのソースを登録するか、登録済みソースからインデックスを再構築してください。",
       "unsupported": "このゲートウェイはまだ market.* RPC を提供していません。",
       "outdatedNotice": "インストール済み {count} 件に上流での更新があります",
       "outdatedUpToDate": "このセッションでインストールした項目はすべて最新です"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "セキュリティとコンプライアンス",
       "12-IndustryConsultant": "業界コンサルティング",
       "14-GlobalDevelopment": "グローバル展開",
-      "15-BackToSchool": "学校復帰"
+      "15-BackToSchool": "学校復帰",
+      "S1-OfficeDocs": "オフィス文書",
+      "S2-DevCoding": "開発・コーディング",
+      "S3-ResearchAnalysis": "リサーチ・分析",
+      "S4-DesignMedia": "デザイン・メディア",
+      "S5-AgentOps": "エージェント運用"
     },
     "adapter": {
       "bundled": "バンドル",

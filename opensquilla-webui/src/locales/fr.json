@@ -5482,6 +5482,7 @@
       "partial": "résultats partiels",
       "empty": "Aucune entrée correspondante",
       "emptyHint": "Affinez la recherche ou reconstruisez l’index depuis vos sources enregistrées dans la barre latérale",
+      "pluginEmptyHint": "Aucune source enregistrée ne fournit encore de greffons. Enregistrez une source de greffons dans la barre latérale, ou reconstruisez l'index depuis une source enregistrée.",
       "unsupported": "Cette passerelle n’expose pas encore les RPC market.*.",
       "outdatedNotice": "{count} entrée(s) installée(s) ont des mises à jour disponibles en amont",
       "outdatedUpToDate": "Tout ce qui a été installé dans cette session est à jour"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "Sécurité et conformité",
       "12-IndustryConsultant": "Conseil sectoriel",
       "14-GlobalDevelopment": "Développement mondial",
-      "15-BackToSchool": "Retour à l'école"
+      "15-BackToSchool": "Retour à l'école",
+      "S1-OfficeDocs": "Documents bureautiques",
+      "S2-DevCoding": "Développement et code",
+      "S3-ResearchAnalysis": "Recherche et analyse",
+      "S4-DesignMedia": "Design et médias",
+      "S5-AgentOps": "Opérations d'agents"
     },
     "adapter": {
       "bundled": "Intégré",

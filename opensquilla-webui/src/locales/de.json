@@ -5482,6 +5482,7 @@
       "partial": "Teilergebnisse",
       "empty": "Keine passenden Einträge",
       "emptyHint": "Suche anpassen oder den Index aus den registrierten Quellen in der Seitenleiste neu aufbauen",
+      "pluginEmptyHint": "Die registrierten Quellen liefern noch keine Plug-in-Einträge. Registrieren Sie eine Plug-in-Quelle in der Seitenleiste oder bauen Sie den Index aus einer registrierten Quelle neu auf.",
       "unsupported": "Dieses Gateway stellt die market.*-RPC-Oberfläche noch nicht bereit.",
       "outdatedNotice": "Für {count} installierte Einträge sind upstream Aktualisierungen verfügbar",
       "outdatedUpToDate": "Alle in dieser Sitzung installierten Einträge sind aktuell"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "Sicherheit und Compliance",
       "12-IndustryConsultant": "Branchenberatung",
       "14-GlobalDevelopment": "Globale Entwicklung",
-      "15-BackToSchool": "Back to School"
+      "15-BackToSchool": "Back to School",
+      "S1-OfficeDocs": "Office-Dokumente",
+      "S2-DevCoding": "Entwicklung & Coding",
+      "S3-ResearchAnalysis": "Recherche & Analyse",
+      "S4-DesignMedia": "Design & Medien",
+      "S5-AgentOps": "Agent-Betrieb"
     },
     "adapter": {
       "bundled": "Integriert",

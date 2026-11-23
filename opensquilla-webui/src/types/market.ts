@@ -23,6 +23,17 @@ export interface MarketDiagnostic {
   details?: Record<string, unknown>
 }
 
+/**
+ * One entry of the `categories` facet on a `market.search` result: an
+ * index-time `extra.category` code plus the number of rows of the searched
+ * kind that carry it. The server counts before the category filter and before
+ * the page cap, so the counts describe the whole kind scope, not the page.
+ */
+export interface MarketCategoryFacet {
+  code: string
+  count: number
+}
+
 /** One `market.search` row (compact catalog entry). */
 export interface MarketSearchRow {
   id: string
@@ -212,6 +223,8 @@ export interface MarketResultData {
   total?: number
   /** Search only: the server truncated the row list. */
   partial?: boolean
+  /** Search only: per-category counts for the searched kind (facet). */
+  categories?: MarketCategoryFacet[]
   /** Blocking refusals and advisory warnings, any method. */
   diagnostics?: MarketDiagnostic[]
   // MarketOperationResult fields (install / uninstall):

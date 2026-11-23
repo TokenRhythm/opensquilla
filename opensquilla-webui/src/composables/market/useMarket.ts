@@ -202,6 +202,7 @@ export function useMarket(
     searchPartial: search.searchPartial,
     searchTotal: search.searchTotal,
     searched: search.searched,
+    searchCategories: search.searchCategories,
     search: search.search,
     outdatedByListing: search.outdatedByListing,
     refreshOutdated: search.refreshOutdated,

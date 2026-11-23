@@ -5482,6 +5482,7 @@
       "partial": "partial results",
       "empty": "No listings match",
       "emptyHint": "Adjust the search, or rebuild the index from your registered sources in the sidebar",
+      "pluginEmptyHint": "No plug-in entries come from the registered sources yet. Register a plug-in source in the sidebar, or rebuild the index from a registered source.",
       "unsupported": "This gateway does not expose the market.* RPC surface yet.",
       "outdatedNotice": "{count} installed listing(s) have updates available upstream",
       "outdatedUpToDate": "Everything installed in this session is up to date"
@@ -5510,7 +5511,12 @@
       "11-SecurityCompliance": "Security & Compliance",
       "12-IndustryConsultant": "Industry Consulting",
       "14-GlobalDevelopment": "Global Development",
-      "15-BackToSchool": "Back to School"
+      "15-BackToSchool": "Back to School",
+      "S1-OfficeDocs": "Office documents",
+      "S2-DevCoding": "Development & coding",
+      "S3-ResearchAnalysis": "Research & analysis",
+      "S4-DesignMedia": "Design & media",
+      "S5-AgentOps": "Agent operations"
     },
     "adapter": {
       "bundled": "Bundled",

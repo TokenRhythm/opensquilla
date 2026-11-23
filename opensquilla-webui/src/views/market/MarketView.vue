@@ -1,11 +1,18 @@
 <template>
   <div class="mk-stage control-stage">
-    <header class="mk-stage__header control-stage__header">
-      <div class="mk-stage__title-block control-stage__title-block">
+    <!-- Header is a scoped vertical stack: title row, search row (input
+         stretched, refresh on the right), kind tabs on their own left-aligned
+         row, category axis, count. It keeps the shared control-stage header
+         classes for their page-top clearance but overrides the shared flex row
+         and space-between, which pushed the tab bar into the top-right corner.
+         No shared stylesheet is touched, so the other control views that use
+         control-stage__actions keep their layout. -->
+    <header class="mk-stage__header control-stage__header mk-header">
+      <div class="mk-stage__title-block control-stage__title-block mk-header__title-row">
         <h1 class="mk-stage__title control-stage__title">{{ t('market.view.title') }}</h1>
         <p class="mk-stage__subtitle control-stage__subtitle">{{ t('market.view.subtitle') }}</p>
       </div>
-      <div class="mk-stage__actions control-stage__actions">
+      <div class="mk-header__search-row">
         <div class="mk-search-wrap">
           <span class="mk-search-icon"><Icon name="search" :size="16" /></span>
           <input
@@ -18,6 +25,18 @@
             @keydown.enter.prevent="runSearch"
           >
         </div>
+        <button
+          type="button"
+          class="btn btn--ghost mk-header__refresh"
+          :disabled="market.searchBusy.value || !market.searchSupported.value"
+          :aria-busy="market.searchBusy.value"
+          @click="runSearch"
+        >
+          <Icon name="refresh" :size="16" />
+          <span>{{ t('market.view.search') }}</span>
+        </button>
+      </div>
+      <div class="mk-header__kind-row">
         <div
           class="mk-kind-tabs"
           role="tablist"
@@ -37,17 +56,37 @@
             {{ t(opt.labelKey) }}
           </button>
         </div>
+      </div>
+      <div
+        v-if="showCategories"
+        class="mk-categories mk-header__category-row"
+        role="group"
+        :aria-label="t('market.categories.label')"
+        data-testid="market-categories"
+      >
         <button
+          v-for="option in categoryOptions"
+          :key="option.code || 'all'"
           type="button"
-          class="btn btn--ghost"
-          :disabled="market.searchBusy.value || !market.searchSupported.value"
-          :aria-busy="market.searchBusy.value"
-          @click="runSearch"
+          class="mk-categories__chip"
+          :class="{ 'is-active': activeCategory === option.code }"
+          :aria-pressed="activeCategory === option.code"
+          :data-category="option.code"
+          :disabled="!market.searchSupported.value"
+          @click="selectCategory(option.code)"
         >
-          <Icon name="refresh" :size="16" />
-          <span>{{ t('market.view.search') }}</span>
+          <span class="mk-categories__label">{{ categoryLabel(option) }}</span>
+          <span
+            v-if="option.count !== null"
+            class="mk-categories__count"
+            data-testid="market-category-count"
+          >{{ option.count }}</span>
         </button>
       </div>
+      <p v-if="showCount" class="mk-count" data-testid="market-count">
+        {{ t('market.view.resultCount', { count: countValue }) }}
+        <span v-if="market.searchPartial.value" class="mk-count__partial">{{ t('market.view.partial') }}</span>
+      </p>
     </header>
 
     <div v-if="!market.searchSupported.value" class="mk-notice" role="status">
@@ -86,34 +125,6 @@
           <LoadingSpinner />
         </div>
         <template v-else>
-          <!-- Expert/team category axis, between the search row and the count
-               row. Wraps instead of scrolling so 1024px keeps every chip
-               reachable without covering the count line. -->
-          <div
-            v-if="showCategories"
-            class="mk-categories"
-            role="group"
-            :aria-label="t('market.categories.label')"
-            data-testid="market-categories"
-          >
-            <button
-              v-for="option in categoryOptions"
-              :key="option.code || 'all'"
-              type="button"
-              class="mk-categories__chip"
-              :class="{ 'is-active': activeCategory === option.code }"
-              :aria-pressed="activeCategory === option.code"
-              :data-category="option.code"
-              :disabled="!market.searchSupported.value"
-              @click="selectCategory(option.code)"
-            >
-              {{ t(option.labelKey) }}
-            </button>
-          </div>
-          <p v-if="displayedRows.length" class="mk-count" data-testid="market-count">
-            {{ t('market.view.resultCount', { count: countValue }) }}
-            <span v-if="market.searchPartial.value" class="mk-count__partial">{{ t('market.view.partial') }}</span>
-          </p>
           <div v-if="displayedRows.length" class="mk-grid">
             <MarketCard
               v-for="row in displayedRows"
@@ -136,6 +147,14 @@
             <Icon name="store" :size="28" />
             <p>{{ t('market.view.empty') }}</p>
             <p class="mk-empty__hint">{{ t('market.view.emptyHint') }}</p>
+            <!-- A plug-in tab with nothing to show is a registration gap, not a
+                 search miss: say where plug-ins come from instead of implying
+                 the query was wrong. -->
+            <p
+              v-if="kind === 'plugin'"
+              class="mk-empty__hint mk-empty__hint--source"
+              data-testid="market-plugin-empty-hint"
+            >{{ t('market.view.pluginEmptyHint') }}</p>
           </div>
         </template>
       </main>
@@ -185,10 +204,9 @@ import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
 import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
 import {
-  EXPERT_CATEGORY_ALL,
-  EXPERT_CATEGORY_CODES,
-  expertCategoryLabelKey,
-  TEAM_CATEGORY_CODES,
+  MARKET_CATEGORY_ALL,
+  marketCategoryOptions,
+  type MarketCategoryOption,
 } from '@/composables/market/useMarketCategories'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
@@ -219,23 +237,40 @@ const kindOptions = [
   { value: 'team', labelKey: 'market.kind.team' },
 ] as const
 
-// Category filter: an expert/team-only axis served by the search itself. The
-// codes are the index-time `extra.category` values, so the chip list is fixed
-// while the counts stay server-reported (no fabricated categories).
-const activeCategory = ref(EXPERT_CATEGORY_ALL)
-const categoryCodes = computed<readonly string[]>(() => {
-  if (kind.value === 'expert') return EXPERT_CATEGORY_CODES
-  if (kind.value === 'team') return TEAM_CATEGORY_CODES
-  return []
-})
-const showCategories = computed(() => categoryCodes.value.length > 0)
-const categoryOptions = computed(() => [
-  { code: EXPERT_CATEGORY_ALL, labelKey: 'market.categories.all' },
-  ...categoryCodes.value.map(code => ({ code, labelKey: expertCategoryLabelKey(code) })),
-])
+// Category axis: driven entirely by the `categories` facet of the search
+// response, i.e. the index-time `extra.category` counts the server computed
+// inside the searched kind before the category filter and the page cap. There
+// is no client-side code table and no slice, so every kind that carries
+// categories gets an axis and a kind whose catalog has none (plug-ins, and any
+// skill index built before categories existed) simply has no axis.
+const activeCategory = ref(MARKET_CATEGORY_ALL)
+const showCategories = computed(() => (
+  !market.searchBusy.value
+  && !market.searchError.value
+  && market.searchCategories.value.length > 0
+))
+const categoryOptions = computed(() => marketCategoryOptions(market.searchCategories.value))
+
+/**
+ * Chip text: the localized `market.category.<code>` label when this build has
+ * one, else the raw code. A new index category must stay usable before the
+ * console is translated for it, so the fallback is the code itself — never an
+ * empty chip and never a raw i18n key.
+ */
+function categoryLabel(option: MarketCategoryOption): string {
+  if (!option.code) return t(option.labelKey)
+  return te(option.labelKey) ? t(option.labelKey) : option.code
+}
 // The server already filtered and capped this page; filtering it again here is
 // what left a category empty whenever its members sorted past the cut.
 const displayedRows = computed(() => market.rows.value)
+// The count row closes the header stack. Same rules as before: nothing while a
+// search is in flight or failed, and nothing for an empty result set.
+const showCount = computed(() => (
+  !market.searchBusy.value
+  && !market.searchError.value
+  && displayedRows.value.length > 0
+))
 const countValue = computed(() => (
   activeCategory.value
     ? market.searchTotal.value
@@ -289,7 +324,7 @@ async function runSearch(): Promise<void> {
 function selectKind(value: string): void {
   if (kind.value === value) return
   kind.value = value
-  activeCategory.value = EXPERT_CATEGORY_ALL
+  activeCategory.value = MARKET_CATEGORY_ALL
   void runSearch()
 }
 
@@ -457,10 +492,49 @@ async function chatListing(listingId: string): Promise<void> {
   gap: var(--sp-3);
 }
 
+/* Header stack: the shared control-stage header is a flex row with
+   space-between, which parked everything after the title in the top-right
+   corner. This view needs its own rows at full content width, so override the
+   row on the scoped class only. The shared stylesheet stays untouched: every
+   other control view keeps the row layout it was designed around. */
+.mk-header {
+  align-items: stretch;
+  flex-direction: column;
+  gap: var(--sp-3);
+  justify-content: flex-start;
+}
+
+.mk-header__title-row {
+  width: 100%;
+}
+
+.mk-header__search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
+.mk-header__kind-row {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+  width: 100%;
+}
+
 .mk-search-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
+}
+
+.mk-header__search-row .mk-search-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mk-header__refresh {
+  flex: 0 0 auto;
 }
 
 .mk-search-icon {
@@ -472,8 +546,9 @@ async function chatListing(listingId: string): Promise<void> {
 }
 
 .mk-search-input {
+  width: 100%;
+  min-width: 0;
   padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-6);
-  min-width: 220px;
   font-size: var(--fs-sm);
   color: var(--text);
   background: var(--bg-surface);
@@ -489,8 +564,8 @@ async function chatListing(listingId: string): Promise<void> {
 
 /* Segmented kind filter: visual mirror of RouteHubShell's tab bar
    (bg-surface-2 track + raised active pill), but an in-view filter, not routes.
-   The parent .control-stage__actions wraps, so the bar drops to its own line
-   when the search input + refresh button leave no room. */
+   It sits in its own left-aligned header row (mk-header__kind-row) so the tabs
+   never drift into a right-hand cluster at wide widths. */
 .mk-kind-tabs {
   display: flex;
   gap: 2px;
@@ -606,17 +681,21 @@ async function chatListing(listingId: string): Promise<void> {
   color: var(--warn);
 }
 
-/* Expert/team category axis: chips wrap onto extra lines instead of scrolling,
-   so the count row below is never covered and every category stays reachable
-   at the 1024px layout width. */
+/* Category axis: the chip row is part of the header stack. Chips wrap onto
+   extra lines instead of scrolling, so every category stays reachable at the
+   1024px layout width and the count row that follows is never covered (it is a
+   sibling line, not an overlay). */
 .mk-categories {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
-  margin: 0 0 var(--sp-3);
+  width: 100%;
 }
 
 .mk-categories__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: var(--bg-surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -627,6 +706,14 @@ async function chatListing(listingId: string): Promise<void> {
   line-height: 1.4;
   padding: 4px 12px;
   white-space: nowrap;
+}
+
+/* Facet count: the row count the server reported for this category, so the chip
+   shows what selecting it will actually return. */
+.mk-categories__count {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .mk-categories__chip:hover:not(:disabled) {
@@ -686,6 +773,11 @@ async function chatListing(listingId: string): Promise<void> {
 .mk-empty__hint {
   font-size: var(--fs-xs);
   color: var(--text-dim);
+}
+
+.mk-empty__hint--source {
+  max-width: 42ch;
+  text-align: center;
 }
 
 @media (max-width: 1100px) {

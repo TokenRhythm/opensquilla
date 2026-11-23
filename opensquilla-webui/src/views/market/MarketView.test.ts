@@ -7,6 +7,7 @@ import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import MarketView from '@/views/market/MarketView.vue'
+import viewSource from '@/views/market/MarketView.vue?raw'
 import { MARKET_METHODS } from '@/composables/market/useMarket'
 import en from '@/locales/en.json'
 import zhHans from '@/locales/zh-Hans.json'
@@ -518,7 +519,7 @@ describe('MarketView', () => {
       }
       return defaultHandler(method, params)
     }
-    click(root.querySelector('.mk-stage__actions .btn--ghost'))
+    click(root.querySelector('.mk-header__search-row .btn--ghost'))
     await settle()
 
     // The ErrorState replaces the card list, but the session banners stay visible.
@@ -948,7 +949,9 @@ describe('MarketView GUI localization (ADR 0005)', () => {
 // argument. These fixtures answer like the fixed read surface — filter by kind
 // and category, then report the filtered total beside the page — instead of
 // letting the client re-filter a capped page (the empty-category bug).
-describe('MarketView category axis (server-side filter)', () => {
+const enCategoryLabels = en.market.category as Record<string, string>
+
+describe('MarketView category axis (server-side facet)', () => {
   const designExpert: MarketSearchRow = {
     ...expertRow,
     id: 'expert.uidesigner',
@@ -1001,75 +1004,128 @@ describe('MarketView category axis (server-side filter)', () => {
     return [...root.querySelectorAll('.mk-card__title')].map(el => el.textContent)
   }
 
-  /** Server-shaped search: kind × category, total = filtered match count. */
-  function catalogHandler(catalog: MarketSearchRow[]) {
+  interface ChipRow {
+    code: string | null
+    label: string
+    count: string | null
+    pressed: string | null
+  }
+
+  function chipRows(root: HTMLElement): ChipRow[] {
+    return categoryChips(root).map(el => ({
+      code: el.getAttribute('data-category'),
+      label: el.querySelector('.mk-categories__label')?.textContent?.trim() ?? '',
+      count: el.querySelector('[data-testid="market-category-count"]')?.textContent?.trim() ?? null,
+      pressed: el.getAttribute('aria-pressed'),
+    }))
+  }
+
+  /**
+   * Facet the way the server computes it: per-kind `extra.category` counts,
+   * taken BEFORE the category filter and BEFORE the page cap.
+   */
+  function facetOf(rows: MarketSearchRow[]): Array<{ code: string, count: number }> {
+    const counts = new Map<string, number>()
+    for (const row of rows) {
+      const code = row.extra?.category
+      if (typeof code !== 'string' || !code) continue
+      counts.set(code, (counts.get(code) ?? 0) + 1)
+    }
+    return [...counts.entries()]
+      .map(([code, count]) => ({ code, count }))
+      .sort((a, b) => (b.count - a.count) || a.code.localeCompare(b.code))
+  }
+
+  /** Server-shaped search: kind filter → facet → category filter → page. */
+  function facetHandler(
+    catalog: MarketSearchRow[],
+    options: { page?: number, total?: (rows: MarketSearchRow[]) => number } = {},
+  ) {
     return (method: string, params?: unknown): unknown => {
       if (method !== 'market.search') return defaultHandler(method, params)
       const { kind = '', category = '' } = (params ?? {}) as { kind?: string, category?: string }
-      let rows = catalog
-      if (kind) rows = rows.filter(row => row.kind === kind)
-      if (category) rows = rows.filter(row => row.extra?.category === category)
-      return { ok: true, data: { success: true, data: rows, total: rows.length } }
+      let scoped = catalog
+      if (kind) scoped = scoped.filter(row => row.kind === kind)
+      const categories = facetOf(scoped)
+      const matched = category
+        ? scoped.filter(row => row.extra?.category === category)
+        : scoped
+      const total = options.total ? options.total(matched) : matched.length
+      const rows = options.page ? matched.slice(0, options.page) : matched
+      return { ok: true, data: { success: true, data: rows, total, categories } }
     }
   }
 
-  it('renders All + the 14 expert codes, and All + the 12 team codes', async () => {
-    mocks.handler = catalogHandler([designExpert, codeExpert, designTeam, marketingTeam])
+  it('renders the facet, never a static expert/team code table', async () => {
+    mocks.handler = facetHandler([designExpert, codeExpert, designTeam, alpha])
     const root = mountView()
     await settle()
 
-    // Every other tab keeps the plain search + count layout.
-    expect(root.querySelector('[data-testid="market-categories"]')).toBeNull()
+    // Two categorized experts, one categorized team, one uncategorized skill:
+    // the axis is the facet of every kind, not the old 14/12-code table.
+    expect(chipRows(root)).toEqual([
+      { code: '', label: 'All', count: null, pressed: 'true' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '2', pressed: 'false' },
+      { code: '02-Engineering', label: enCategoryLabels['02-Engineering'], count: '1', pressed: 'false' },
+    ])
 
     click(kindTab(root, 'Expert'))
     await settle()
-    const expertChips = categoryChips(root)
-    expect(expertChips).toHaveLength(15)
-    expect(expertChips[0].textContent?.trim()).toBe('All')
-    expect(expertChips[0].getAttribute('data-category')).toBe('')
-    expect(expertChips[0].getAttribute('aria-pressed')).toBe('true')
-    expect(expertChips[3].textContent?.trim()).toBe('Game & Spatial')
-    expect(expertChips.slice(1).map(el => el.getAttribute('data-category'))).toEqual([
-      '01-ProductDesign',
-      '02-Engineering',
-      '03-GameSpatial',
-      '04-DataAI',
-      '05-MarketingGrowth',
-      '06-ContentCreative',
-      '07-SalesCommerce',
-      '08-FinanceInvestment',
-      '09-OperationsHR',
-      '10-ProjectQuality',
-      '11-SecurityCompliance',
-      '12-IndustryConsultant',
-      '14-GlobalDevelopment',
-      '15-BackToSchool',
-    ])
+    expect(chipRows(root).map(row => row.code)).toEqual(['', '01-ProductDesign', '02-Engineering'])
+    expect(chipRows(root).slice(1).map(row => row.count)).toEqual(['1', '1'])
 
     click(kindTab(root, 'Team'))
     await settle()
-    const teamChips = categoryChips(root)
-    expect(teamChips).toHaveLength(13)
-    expect(teamChips[0].textContent?.trim()).toBe('All')
-    expect(teamChips[0].getAttribute('aria-pressed')).toBe('true')
-    expect(teamChips.slice(1).map(el => el.getAttribute('data-category'))).toEqual([
-      '01-ProductDesign',
-      '02-Engineering',
-      '03-GameSpatial',
-      '04-DataAI',
-      '05-MarketingGrowth',
-      '06-ContentCreative',
-      '07-SalesCommerce',
-      '08-FinanceInvestment',
-      '09-OperationsHR',
-      '10-ProjectQuality',
-      '11-SecurityCompliance',
-      '12-IndustryConsultant',
+    expect(chipRows(root)).toEqual([
+      { code: '', label: 'All', count: null, pressed: 'true' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '1', pressed: 'false' },
     ])
+
+    // Skills carry no category in this index: no facet, so no axis at all.
+    click(kindTab(root, 'Skill'))
+    await settle()
+    expect(categoryChips(root)).toHaveLength(0)
+    expect(root.querySelector('[data-testid="market-categories"]')).toBeNull()
+  })
+
+  it('shows the server count on every facet chip and leaves All uncounted', async () => {
+    const games = Array.from({ length: 3 }, (_, index): MarketSearchRow => ({
+      ...gameExpert,
+      id: `expert.game${index}`,
+      name: `Game ${index}`,
+    }))
+    mocks.handler = facetHandler([...games, designExpert, codeExpert])
+    const root = mountView()
+    await settle()
+    click(kindTab(root, 'Expert'))
+    await settle()
+
+    expect(chipRows(root)).toEqual([
+      { code: '', label: 'All', count: null, pressed: 'true' },
+      { code: '03-GameSpatial', label: enCategoryLabels['03-GameSpatial'], count: '3', pressed: 'false' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '1', pressed: 'false' },
+      { code: '02-Engineering', label: enCategoryLabels['02-Engineering'], count: '1', pressed: 'false' },
+    ])
+    // All deliberately carries no count: the facet sums only categorized rows.
+    expect(chip(root, '')?.querySelector('[data-testid="market-category-count"]')).toBeNull()
+  })
+
+  it('falls back to the raw code for a category this build cannot translate', async () => {
+    const future: MarketSearchRow = { ...expertRow, extra: { category: 'S9-FutureKind' } }
+    mocks.handler = facetHandler([future])
+    const root = mountView()
+    await settle()
+    click(kindTab(root, 'Expert'))
+    await settle()
+
+    const row = chipRows(root)[1]
+    expect(row.code).toBe('S9-FutureKind')
+    expect(row.label).toBe('S9-FutureKind')
+    expect(row.count).toBe('1')
   })
 
   it('re-queries market.search with the category and reports the server total', async () => {
-    mocks.handler = catalogHandler([designExpert, codeExpert])
+    mocks.handler = facetHandler([designExpert, codeExpert])
     const root = mountView()
     await settle()
     click(kindTab(root, 'Expert'))
@@ -1098,9 +1154,9 @@ describe('MarketView category axis (server-side filter)', () => {
     expect(infoCalls()).toHaveLength(0)
   })
 
-  it('keeps a category past the page cut: 50-row page, category total 24', async () => {
+  it('keeps the full facet and the server total behind a capped page', async () => {
     const filler = Array.from({ length: 50 }, (_, index): MarketSearchRow => ({
-      ...expertRow,
+      ...designExpert,
       id: `expert.filler${index}`,
       name: `Filler ${index}`,
     }))
@@ -1109,16 +1165,12 @@ describe('MarketView category axis (server-side filter)', () => {
       id: `expert.game${index}`,
       name: `Game ${index}`,
     }))
-    mocks.handler = (method: string, params?: unknown): unknown => {
-      if (method !== 'market.search') return defaultHandler(method, params)
-      const { category = '' } = (params ?? {}) as { category?: string }
-      if (category === '03-GameSpatial') {
-        // Filtered before the cut: the whole category fits its page.
-        return { ok: true, data: { success: true, data: game, total: 24 } }
-      }
-      // Unfiltered 321-row catalog cut to the 50-row page; total keeps the truth.
-      return { ok: true, data: { success: true, data: filler, total: 321 } }
-    }
+    const catalog = [...filler, ...game]
+    mocks.handler = facetHandler(catalog, {
+      page: 50,
+      // 321-row unfiltered catalog; a category filter reports its own total.
+      total: matched => (matched.length === 74 ? 321 : matched.length),
+    })
     const root = mountView()
     await settle()
 
@@ -1127,6 +1179,13 @@ describe('MarketView category axis (server-side filter)', () => {
     click(kindTab(root, 'Expert'))
     await settle()
     expect(cardTitles(root)).toHaveLength(50)
+    // Counts come from the pre-cap facet, so a category hidden below the cut
+    // still advertises its real size.
+    expect(chipRows(root)).toEqual([
+      { code: '', label: 'All', count: null, pressed: 'true' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '50', pressed: 'false' },
+      { code: '03-GameSpatial', label: enCategoryLabels['03-GameSpatial'], count: '24', pressed: 'false' },
+    ])
 
     mocks.calls = []
     click(chip(root, '03-GameSpatial'))
@@ -1140,7 +1199,7 @@ describe('MarketView category axis (server-side filter)', () => {
   })
 
   it('runs the team axis through the same server parameter', async () => {
-    mocks.handler = catalogHandler([designTeam, marketingTeam, designExpert])
+    mocks.handler = facetHandler([designTeam, marketingTeam, designExpert])
     const root = mountView()
     await settle()
     click(kindTab(root, 'Team'))
@@ -1157,41 +1216,28 @@ describe('MarketView category axis (server-side filter)', () => {
     expect(root.querySelector('[data-testid="market-count"]')?.textContent).toContain('1 listing(s)')
   })
 
-  it('hides the axis on the skill tab and never sends a category there', async () => {
-    mocks.handler = catalogHandler([designExpert, alpha])
+  it('rescopes the facet and drops the active category when the kind tab changes', async () => {
+    mocks.handler = facetHandler([designExpert, codeExpert, designTeam])
     const root = mountView()
     await settle()
     click(kindTab(root, 'Expert'))
     await settle()
-    click(chip(root, '01-ProductDesign'))
-    await settle()
-
-    mocks.calls = []
-    click(kindTab(root, 'Skill'))
-    await settle()
-
-    expect(categoryChips(root)).toHaveLength(0)
-    const params = searchCalls().slice(-1)[0]?.params as Record<string, unknown>
-    expect(params).toMatchObject({ query: '', kind: 'skill' })
-    expect(params).not.toHaveProperty('category')
-    expect(cardTitles(root)).toEqual(['Alpha Helper'])
-  })
-
-  it('drops the active category when the kind tab changes', async () => {
-    mocks.handler = catalogHandler([designExpert, codeExpert, designTeam])
-    const root = mountView()
-    await settle()
-    click(kindTab(root, 'Expert'))
-    await settle()
+    expect(chipRows(root).map(row => row.code)).toEqual(['', '01-ProductDesign', '02-Engineering'])
     click(chip(root, '01-ProductDesign'))
     await settle()
     expect(cardTitles(root)).toEqual(['UI Designer'])
 
     click(kindTab(root, 'Team'))
     await settle()
+
     expect(chip(root, '')?.getAttribute('aria-pressed')).toBe('true')
     expect(searchCalls().slice(-1)[0]?.params).toEqual({ query: '', kind: 'team' })
     expect(cardTitles(root)).toEqual(['Design Team'])
+    // Team facet has a single code with a single row: counts follow the kind.
+    expect(chipRows(root)).toEqual([
+      { code: '', label: 'All', count: null, pressed: 'true' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '1', pressed: 'false' },
+    ])
 
     click(kindTab(root, 'Expert'))
     await settle()
@@ -1205,7 +1251,17 @@ describe('MarketView category axis (server-side filter)', () => {
     // filter would have hidden Code Engineer and shown an empty count).
     mocks.handler = (method: string, params?: unknown): unknown => {
       if (method !== 'market.search') return defaultHandler(method, params)
-      return rowsEnvelope([designExpert, codeExpert])
+      const { kind = '', category = '' } = (params ?? {}) as { kind?: string, category?: string }
+      void category
+      return {
+        ok: true,
+        data: {
+          success: true,
+          data: [designExpert, codeExpert],
+          total: 2,
+          categories: kind ? facetOf([designExpert, codeExpert]) : [],
+        },
+      }
     }
     const root = mountView()
     await settle()
@@ -1216,5 +1272,170 @@ describe('MarketView category axis (server-side filter)', () => {
 
     expect(cardTitles(root)).toEqual(['UI Designer', 'Code Engineer'])
     expect(root.querySelector('[data-testid="market-count"]')?.textContent).toContain('2 listing(s)')
+  })
+})
+
+describe('MarketView header layout (scoped vertical stack)', () => {
+  const designExpert: MarketSearchRow = {
+    ...expertRow,
+    extra: { category: '01-ProductDesign' },
+  }
+
+  function rowName(el: Element): string {
+    if (el.classList.contains('mk-header__title-row')) return 'title'
+    if (el.classList.contains('mk-header__search-row')) return 'search'
+    if (el.classList.contains('mk-header__kind-row')) return 'kind'
+    if (el.classList.contains('mk-header__category-row')) return 'categories'
+    if (el.classList.contains('mk-count')) return 'count'
+    return `other:${el.className}`
+  }
+
+  function layoutHandler() {
+    return (method: string, params?: unknown): unknown => {
+      if (method !== 'market.search') return defaultHandler(method, params)
+      const { kind = '' } = (params ?? {}) as { kind?: string }
+      const rows = kind === 'expert' ? [designExpert] : [alpha, beta]
+      const categories = kind === 'expert'
+        ? [{ code: '01-ProductDesign', count: 1 }]
+        : []
+      return { ok: true, data: { success: true, data: rows, total: rows.length, categories } }
+    }
+  }
+
+  it('stacks title, search, kind tabs, category axis and count inside the header', async () => {
+    mocks.handler = layoutHandler()
+    const root = mountView()
+    await settle()
+    click([...root.querySelectorAll('.mk-kind-tabs__tab')].find(el => el.textContent?.trim() === 'Expert'))
+    await settle()
+
+    const header = root.querySelector('.mk-header')
+    expect(header).not.toBeNull()
+    expect([...(header?.children ?? [])].map(rowName))
+      .toEqual(['title', 'search', 'kind', 'categories', 'count'])
+    // The count row is a header row, not part of the scrolling result column.
+    expect(root.querySelector('[data-testid="market-count"]')?.closest('.mk-header')).toBe(header)
+  })
+
+  it('takes the search bar, tabs and refresh out of the shared action cluster', () => {
+    // Comments may name the old cluster; only real class bindings count.
+    const template = viewSource
+      .slice(0, viewSource.indexOf('<script'))
+      .replace(/<!--[\s\S]*?-->/g, '')
+    // The complaint this round fixes: everything after the title used to sit in
+    // control-stage__actions, i.e. one wrapping flex row pushed to the right.
+    expect(template).not.toContain('mk-stage__actions')
+    expect(template).not.toContain('control-stage__actions')
+    expect(template).not.toContain('EXPERT_CATEGORY_CODES')
+    expect(template).not.toContain('TEAM_CATEGORY_CODES')
+  })
+
+  it('stretches the input in the search row and keeps the refresh button on its right', async () => {
+    mocks.handler = layoutHandler()
+    const root = mountView()
+    await settle()
+
+    const searchRow = root.querySelector('.mk-header__search-row')
+    expect(searchRow).not.toBeNull()
+    const children = [...(searchRow?.children ?? [])]
+    expect(children.map(el => el.className)).toEqual([
+      'mk-search-wrap',
+      'btn btn--ghost mk-header__refresh',
+    ])
+    expect(searchRow?.querySelector('.mk-search-input')).not.toBeNull()
+  })
+
+  it('puts the kind tabs on their own left-aligned row', async () => {
+    mocks.handler = layoutHandler()
+    const root = mountView()
+    await settle()
+
+    const kindRow = root.querySelector('.mk-header__kind-row')
+    expect(kindRow).not.toBeNull()
+    expect(kindRow?.querySelectorAll('.mk-kind-tabs__tab')).toHaveLength(5)
+    // Nothing else shares the tab row, so the tabs cannot be pushed right by the
+    // search input or the refresh button.
+    expect(kindRow?.querySelector('.mk-search-input')).toBeNull()
+    expect(kindRow?.querySelector('.btn')).toBeNull()
+  })
+
+  it('keeps the wrapping chip row a sibling line above the count', () => {
+    // Layout intent that a DOM-free assertion can still pin: the header is a
+    // column stack, the chip row wraps instead of scrolling, and the input
+    // shrinks inside its row (so 1024px cannot clip the tabs off-screen).
+    expect(viewSource).toMatch(/\.mk-header \{[^}]*flex-direction: column/)
+    expect(viewSource).toMatch(/\.mk-header \{[^}]*align-items: stretch/)
+    expect(viewSource).toMatch(/\.mk-categories \{[^}]*flex-wrap: wrap/)
+    expect(viewSource).toMatch(/\.mk-categories \{[^}]*width: 100%/)
+    expect(viewSource).toMatch(/\.mk-header__search-row \.mk-search-wrap \{[^}]*flex: 1 1 auto/)
+    expect(viewSource).toMatch(/\.mk-header__search-row \.mk-search-wrap \{[^}]*min-width: 0/)
+    expect(viewSource).toMatch(/\.mk-header__kind-row \{[^}]*justify-content: flex-start/)
+    expect(viewSource).toMatch(/\.mk-header__kind-row \{[^}]*width: 100%/)
+  })
+
+})
+
+describe('MarketView plug-in empty state', () => {
+  function emptyHandler(rows: MarketSearchRow[]) {
+    return (method: string, params?: unknown): unknown => {
+      if (method !== 'market.search') return defaultHandler(method, params)
+      return { ok: true, data: { success: true, data: rows, total: rows.length, categories: [] } }
+    }
+  }
+
+  function kindTab(root: HTMLElement, label: string): Element | undefined {
+    return [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === label)
+  }
+
+  it('explains a plugin tab with no rows as a registration gap', async () => {
+    mocks.handler = (method: string, params?: unknown): unknown => {
+      if (method !== 'market.search') return defaultHandler(method, params)
+      // The All-kinds page has a skill row; the plugin tab has nothing at all.
+      const { kind = '' } = (params ?? {}) as { kind?: string }
+      const rows = kind === 'plugin' ? [] : [alpha]
+      return { ok: true, data: { success: true, data: rows, total: rows.length, categories: [] } }
+    }
+    const root = mountView()
+    await settle()
+    click(kindTab(root, 'Plugin'))
+    await settle()
+
+    expect(root.querySelector('.mk-empty')).not.toBeNull()
+    const hint = root.querySelector('[data-testid="market-plugin-empty-hint"]')
+    expect(hint?.textContent).toContain('Register a plug-in source')
+    expect(hint?.textContent).toContain('rebuild the index')
+    // The generic hint stays: the plugin hint adds the source path, it does not
+    // replace the search advice.
+    expect(root.querySelectorAll('.mk-empty__hint')).toHaveLength(2)
+  })
+
+  it('leaves the empty state of the other kinds unchanged', async () => {
+    mocks.handler = emptyHandler([])
+    const root = mountView()
+    await settle()
+
+    expect(root.querySelector('.mk-empty')).not.toBeNull()
+    expect(root.querySelector('[data-testid="market-plugin-empty-hint"]')).toBeNull()
+    expect(root.querySelectorAll('.mk-empty__hint')).toHaveLength(1)
+
+    click(kindTab(root, 'Skill'))
+    await settle()
+    expect(root.querySelector('[data-testid="market-plugin-empty-hint"]')).toBeNull()
+
+    click(kindTab(root, 'Expert'))
+    await settle()
+    expect(root.querySelector('[data-testid="market-plugin-empty-hint"]')).toBeNull()
+  })
+
+  it('localizes the plugin hint', async () => {
+    mocks.handler = emptyHandler([])
+    const root = mountView('zh-Hans')
+    await settle()
+    click(kindTab(root, '插件'))
+    await settle()
+
+    expect(root.querySelector('[data-testid="market-plugin-empty-hint"]')?.textContent)
+      .toContain('插件来源')
   })
 })
