@@ -312,6 +312,7 @@ def search_listings(
     query: str,
     *,
     kind: str = "",
+    category: str = "",
     limit: int = SEARCH_LIMIT_DEFAULT,
     catalog_path: Path | None = None,
     listings: Sequence[Listing] | None = None,
@@ -323,6 +324,11 @@ def search_listings(
     ``kind`` restricts to one listing kind; the result is ordered by ``id`` so
     two runs over the same snapshot print the same sequence.  ``total`` counts
     every match and ``data`` is cut at ``limit`` (SPEC-005 T7: 50 by default).
+    ``category`` (additive, default empty) restricts to rows whose
+    ``extra.category`` equals it exactly; it filters *before* the ``limit``
+    cut, so a category whose members sit past the page boundary still reports
+    its real ``total`` and ships its rows.  An unknown or empty-match category
+    is a successful empty result, not an error.
     ``listings`` lets a test hand rows directly without touching disk.
     """
 
@@ -351,6 +357,17 @@ def search_listings(
                 success=False, operation="search", diagnostics=diagnostics
             )
         listings = [item for item in listings if item.kind.value == kind]
+    if category:
+        # SPEC-006 §1 addendum: the GUI's category axis is an index-time
+        # ``extra.category`` code.  Filter here, before ``limit`` cuts the
+        # page, so category counts and rows describe the whole catalog rather
+        # than the first page of an unfiltered result (the empty-category bug:
+        # members past row 50 never reached the client-side filter).
+        listings = [
+            item
+            for item in listings
+            if str((item.extra or {}).get("category") or "") == category
+        ]
     matches: list[dict[str, Any]] = []
     for listing in listings:
         if needle:

@@ -225,12 +225,17 @@ async def market_index_build(params: Any, ctx: RpcContext) -> dict[str, Any]:
 
 @_d.method("market.search", scope="operator.read")
 async def market_search(params: Any, ctx: RpcContext) -> dict[str, Any]:
-    """Substring search over the built index (SPEC-006 §1; SPEC-005 T7 cap)."""
+    """Substring search over the built index (SPEC-006 §1; SPEC-005 T7 cap).
+
+    ``category`` is additive: when supplied, rows are filtered by
+    ``extra.category`` inside the read surface, before the ``limit`` cut.
+    """
 
     body = _params(params)
     result = read_surface.search_listings(
         str(body.get("query") or body.get("q") or ""),
         kind=str(body.get("kind") or ""),
+        category=str(body.get("category") or ""),
         limit=int(body.get("limit", read_surface.SEARCH_LIMIT_DEFAULT)),
         catalog_path=read_surface.catalog_path_for(_home_for(ctx)),
     )
