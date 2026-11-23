@@ -55,11 +55,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from opensquilla.market.contracts import (
+    Artifact,
     ArtifactMode,
     Catalog,
     CITE_REF_RE,
     Listing,
     ListingKind,
+    SourceAdapter,
     is_installable,
     parse_catalog,
     risk_triggers,
@@ -1180,20 +1182,64 @@ class MarketInstallService:
 
         return await self._install_hub_listing(listing, confirm_risk=confirm_risk)
 
+    def _bundled_available(
+        self, listing: Listing, *, artifact: Artifact
+    ) -> MarketOperationResult:
+        """Terminal success for a bundled row: it already ships with the app.
+
+        ``unchanged=True`` is the "nothing to do" outcome the market surfaces
+        render through their existing unchanged message; no hub transaction
+        runs, so no managed copy is created (a copy would only shadow the
+        packaged layer) and no lockfile entry is written.  The audit line still
+        records the local resolution so the operation stays traceable.
+        """
+
+        source_id, identifier = select_source(listing)
+        resolution_map: dict[str, Any] = {
+            "listing_id": listing.id,
+            "source": source_id,
+            "identifier": identifier,
+            "digest": artifact.sha256,
+            "digestMode": "artifact",
+        }
+        result = MarketOperationResult(
+            success=True,
+            operation="install",
+            listing_id=listing.id,
+            kind=str(listing.kind.value),
+            name=listing.name,
+            unchanged=True,
+            resolution=resolution_map,
+            message=(
+                f"{listing.name} ships with OpenSquilla and is already available; "
+                "no installation was needed."
+            ),
+        )
+        result.audit = write_market_audit_line(
+            op="install",
+            listing=listing,
+            result="ok",
+            actor=self._actor,
+            resolution=resolution_map,
+            sha256=artifact.sha256,
+            extra={"unchanged": True},
+        )
+        return result
+
     async def _install_hub_listing(
         self, listing: Listing, *, confirm_risk: bool = False
     ) -> MarketOperationResult:
         """Shared skill/plugin install pipeline (SPEC-004 §3).
 
-        Flow: installability gate → risk gate → (cite: pre-flight pin check) →
-        resolve → [crash prepared] → fetch → digest verify (T2) → plugin
-        contract + T8 name-conflict gate → hub journal-wrapped install (scan +
-        staging + target move + lock write) → [crash per phase] → plugin mirror
-        → loss-aware annotation → audit line.  The plugin-specific steps are
-        the kind-guarded :meth:`_plugin_preinstall_gate`,
-        :meth:`_plugin_install_payload` and :meth:`_plugin_postinstall` hooks;
-        the crash-injection seams (``_install_via_journal`` / ``_fetch_bundle``)
-        are unchanged.
+        Flow: installability gate → (bundled: already-available short-circuit) →
+        risk gate → (cite: pre-flight pin check) → resolve → [crash prepared] →
+        fetch → digest verify (T2) → plugin contract + T8 name-conflict gate →
+        hub journal-wrapped install (scan + staging + target move + lock write)
+        → [crash per phase] → plugin mirror → loss-aware annotation → audit
+        line.  The plugin-specific steps are the kind-guarded
+        :meth:`_plugin_preinstall_gate`, :meth:`_plugin_install_payload` and
+        :meth:`_plugin_postinstall` hooks; the crash-injection seams
+        (``_install_via_journal`` / ``_fetch_bundle``) are unchanged.
         """
 
         listing_id = listing.id
@@ -1215,6 +1261,16 @@ class MarketInstallService:
             )
         artifact = listing.artifact
         assert artifact is not None
+        if (
+            listing.kind is ListingKind.SKILL
+            and listing.source.adapter is SourceAdapter.BUNDLED
+        ):
+            # SPEC-002 §1 row 3: a bundled skill ships inside this installation
+            # and the skill loader already exposes it (layer ``bundled``), so an
+            # install has nothing to fetch, verify, or write.  Short-circuit
+            # before the risk gate (no download) and before source selection (the
+            # row's identifier is local, never a github/clawhub ref).
+            return self._bundled_available(listing, artifact=artifact)
         is_cite = artifact.mode is ArtifactMode.CITE
         if is_cite and not CITE_REF_RE.match(artifact.ref or ""):
             # Parser enforces this, but the write path double-checks (fail closed).

@@ -1489,14 +1489,19 @@ def select_source(listing: Listing) -> tuple[str, str]:
     and the read-only preview (``read_surface._source_resolution_preview``), so
     the preview cannot drift from what an install actually does (SPEC-004 §4).
 
-    A cite artifact streams a pinned tree through the hub's ``github`` source at
-    ``artifact.ref``.  Otherwise the source id is ``github`` when the adapter is
-    CITE or the source identifier is github-shaped (a cite ref or
-    ``owner/repo[@ref]``), else the hub's ``clawhub`` default; the resolved
-    identifier is the artifact's url/ref (empty when there is no artifact).
+    A ``bundled`` row resolves to the local ``bundled`` source at its own
+    artifact ref: those bytes ship inside this installation, so the row must
+    never borrow a remote source (SPEC-002 §1 row 3).  A cite artifact streams a
+    pinned tree through the hub's ``github`` source at ``artifact.ref``.
+    Otherwise the source id is ``github`` when the adapter is CITE or the source
+    identifier is github-shaped (a cite ref or ``owner/repo[@ref]``), else the
+    hub's ``clawhub`` default; the resolved identifier is the artifact's
+    url/ref (empty when there is no artifact).
     """
 
     artifact = listing.artifact
+    if listing.source.adapter is SourceAdapter.BUNDLED:
+        return "bundled", (artifact.ref or "") if artifact is not None else ""
     if artifact is not None and artifact.mode is ArtifactMode.CITE:
         return "github", (artifact.ref or "")
     identifier = listing.source.identifier or ""
@@ -1522,7 +1527,8 @@ def risk_triggers(listing: Listing) -> list[str]:
     - ``T1:visibility`` — the listing is not public (extra.visibility).
     - ``T1:risk-level-high`` — the index declares a high risk level.
     - ``T3:download-install`` — a bundle artifact must be downloaded and unpacked
-      (cite refs stream a pinned tree instead).
+      (cite refs stream a pinned tree instead, and ``bundled`` rows ship inside
+      this installation, so neither reaches a remote fetch).
     - ``T3:requires-download`` — the install spec requests a download step.
     """
 
@@ -1533,7 +1539,11 @@ def risk_triggers(listing: Listing) -> list[str]:
     if listing.risk is not None and listing.risk.level is RiskLevel.HIGH:
         hits.append("T1:risk-level-high")
     artifact = listing.artifact
-    if artifact is not None and artifact.mode is ArtifactMode.BUNDLE:
+    if (
+        artifact is not None
+        and artifact.mode is ArtifactMode.BUNDLE
+        and listing.source.adapter is not SourceAdapter.BUNDLED
+    ):
         hits.append("T3:download-install")
     install: Any = listing.install or ()
     steps = (install,) if isinstance(install, Mapping) else install
