@@ -107,6 +107,12 @@ class ReadOperationResult:
     partial: bool = False
     #: Total matches before the limit cut (SPEC-005 T7: limit + total).
     total: int = 0
+    #: Category facet for a search response: one ``{"code", "count"}`` entry
+    #: per distinct ``extra.category`` in the request's kind scope, counted
+    #: before the ``limit`` cut.  Empty for non-search operations and for a
+    #: scope whose rows carry no category (additive: an absent facet is not an
+    #: error).
+    categories: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -118,6 +124,9 @@ class ReadOperationResult:
             "diagnostics": [item.to_dict() for item in self.diagnostics],
             "partial": self.partial,
             "total": self.total,
+            # SPEC-006 §1 addendum: additive facet beside ``total``/``data``;
+            # consumers that do not know the key ignore it unchanged.
+            "categories": [dict(item) for item in self.categories],
         }
 
 
@@ -308,6 +317,26 @@ def _row(listing: Listing) -> dict[str, Any]:
     }
 
 
+def _category_facet(listings: Sequence[Listing]) -> list[dict[str, Any]]:
+    """Count the distinct ``extra.category`` codes the kind scope offers.
+
+    SPEC-006 §1 addendum: the GUI's category axis is an index-time
+    ``extra.category`` code, so the search response carries the facet that
+    axis renders.  Counts describe the whole kind-scoped catalog -- before the
+    ``category`` filter, the query match and the ``limit`` cut -- so a code
+    whose members all sort past the page boundary still reports its real
+    count, and the axis does not flicker while a query is typed.  Rows with no
+    category contribute nothing: the axis is catalog data, never invented.
+    """
+
+    counts: dict[str, int] = {}
+    for item in listings:
+        code = str((item.extra or {}).get("category") or "")
+        if code:
+            counts[code] = counts.get(code, 0) + 1
+    return [{"code": code, "count": counts[code]} for code in sorted(counts)]
+
+
 def search_listings(
     query: str,
     *,
@@ -329,6 +358,11 @@ def search_listings(
     cut, so a category whose members sit past the page boundary still reports
     its real ``total`` and ships its rows.  An unknown or empty-match category
     is a successful empty result, not an error.
+    ``categories`` (additive) is the facet beside ``total``/``data``: the
+    ``extra.category`` codes of the kind-scoped catalog with their counts,
+    ordered by code and counted before both the ``category`` filter and the
+    ``limit`` cut, so the GUI axis is driven by catalog data rather than a
+    client-side code table.
     ``listings`` lets a test hand rows directly without touching disk.
     """
 
@@ -357,6 +391,9 @@ def search_listings(
                 success=False, operation="search", diagnostics=diagnostics
             )
         listings = [item for item in listings if item.kind.value == kind]
+    # The facet describes the kind scope the caller asked for (the union of
+    # all kinds when ``kind`` is empty), before any row filter narrows it.
+    facet = _category_facet(listings)
     if category:
         # SPEC-006 §1 addendum: the GUI's category axis is an index-time
         # ``extra.category`` code.  Filter here, before ``limit`` cuts the
@@ -396,6 +433,7 @@ def search_listings(
         data=shown,
         diagnostics=diagnostics,
         total=total,
+        categories=facet,
     )
 
 

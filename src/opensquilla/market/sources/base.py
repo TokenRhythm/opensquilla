@@ -152,7 +152,7 @@ def normalize_id(kind: str, raw_id: str) -> str:
 
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n|\Z)", re.DOTALL)
-_FM_FIELD_RE = re.compile(r"^(name|description):\s*(.*)$")
+_FM_FIELD_RE = re.compile(r"^(name|description|category):\s*(.*)$")
 
 
 def _frontmatter_scalar(text: str) -> str:
@@ -163,12 +163,15 @@ def _frontmatter_scalar(text: str) -> str:
 
 
 def parse_skill_frontmatter_minimal(markdown: str) -> dict[str, str]:
-    """Read only ``name``/``description`` from a SKILL.md frontmatter block.
+    """Read only ``name``/``description``/``category`` from a SKILL.md frontmatter block.
 
     Deliberately tiny and stdlib-only: the market layer must not import the
     hub loader (ADR 0007 / SPEC-002 §1 metadata-only rule).  Quoted scalars
     are unquoted; everything else (including folded values spanning lines)
-    keeps its first line, which is all the indexer needs for name/summary.
+    keeps its first line, which is all the indexer needs for name/summary and
+    the category facet.  ``category`` is the market's index-time category code
+    (SPEC-006 §1 addendum): the skill tree declares it once, here, and the
+    builder carries it into ``extra.category``.
     """
 
     match = _FRONTMATTER_RE.match(markdown)
@@ -261,6 +264,13 @@ class BundledSource:
             overlay = bundled_skill_i18n(skill_dir.name)
             if overlay:
                 payload["i18n"] = overlay
+            # SPEC-006 §1 addendum: a bundled skill declares its market
+            # category in the manifest frontmatter; carry it as the index-time
+            # ``extra.category`` code so the skill kind feeds the same facet as
+            # the expert/team corpora (no client-side code table).
+            category = _frontmatter_scalar(meta.get("category") or "")
+            if category:
+                payload["extra"] = {"category": category}
             record = DraftRecord("SKILL.md", 0, lf.RowView(row_id=listing_id, kind="skill", display_id=skill_dir.name), payload)
             listing, _ = contracts.Listing.try_from_payload(payload)
             if listing is None or listing.id in seen:

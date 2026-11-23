@@ -2,6 +2,7 @@
 name: pdf-toolkit
 visibility: public
 invocation: direct
+category: S1-OfficeDocs
 description: "Structured `.pdf` operations: extract text/tables, merge pages from multiple PDFs, split a PDF by page ranges, fill PDF form fields, and generate fresh PDFs from JSON. Trigger when the user wants deterministic programmatic PDF work — examples: pull tables from a report, combine three PDFs, extract pages 5-12, fill a tax form, or build a new PDF from data. This is the single public PDF entry and uses pypdf, pdfplumber, and reportlab."
 description_zh: "结构化的 .pdf 操作：提取文本/表格、合并多个PDF的页面、按页码范围拆分PDF、填写PDF表单字段以及从JSON生成新PDF。当用户需要确定性的程序化PDF处理时触发，例如从报告提取表格、合并三个PDF、提取第5-12页、填写税表或用数据构建新PDF。本技能是唯一公开的 PDF 入口，通过 pypdf、pdfplumber 和 reportlab 执行。"
 homepage: https://pypdf.readthedocs.io/

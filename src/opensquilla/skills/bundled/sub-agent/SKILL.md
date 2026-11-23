@@ -2,6 +2,7 @@
 name: sub-agent
 visibility: experimental
 invocation: experimental_internal
+category: S5-AgentOps
 description: "Delegate a self-contained task to a coding assistant through a non-interactive background process. Use for feature development, code review, refactoring, and tasks requiring substantial file exploration."
 description_zh: "通过非交互后台进程将独立任务委派给编码助手，适用于功能开发、代码审查、重构和需要广泛阅读文件的任务。"
 provenance:
