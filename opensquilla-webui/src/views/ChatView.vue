@@ -592,6 +592,7 @@
       :safe-setup-available="composerSafeSetupAvailable"
       :run-mode-locked="runModeLocked"
       :run-mode-lock-message="t('chat.composer.runModeLocked')"
+      :mounted-expert-label="mountedExpertLabel"
       :session-routing-mode="sessionViewCache.presentation.value?.modelRoutingMode ?? modelRoutingMode"
       :session-routing-busy="modelRoutingMutationBusy"
       :session-routing-control-blocked="preparingHostSession || goalBusy || modelRoutingSettingsBusy || sessionViewCache.showingPreview.value"
@@ -839,6 +840,7 @@ import { useChatAttachments } from '@/composables/chat/useChatAttachments'
 import { useLocalPathPicker } from '@/composables/chat/useLocalPathPicker'
 import { useChatCompaction } from '@/composables/chat/useChatCompaction'
 import { useChatComposerShortcuts } from '@/composables/chat/useChatComposerShortcuts'
+import { useMountedExpert } from '@/composables/chat/useMountedExpert'
 import { useDeliverableUpdateIndicator } from '@/composables/chat/useDeliverableUpdateIndicator'
 import { useChatRouteHeaderBridge, type ChatRouteHeaderAction } from '@/composables/chat/useChatRouteHeaderBridge'
 import { configureWorkbenchSessionCollaboration, configureWorkbenchSessionRouting, useWorkbenchSessionPreparation } from '@/composables/chat/useWorkbenchSessionPreparation'
@@ -1359,7 +1361,7 @@ const artifactDocumentsStore = useArtifactDocumentsStore()
 const artifactImageLightbox = useArtifactImageLightbox()
 const platform = usePlatform()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { pushToast } = useToasts()
 const { confirm } = useConfirm()
 const projectWorkspaces = useProjectWorkspaces()
@@ -2339,6 +2341,17 @@ const {
 const composerDefaultModel = computed(() => defaultModelForAgent(
   isProvisionalDraftSession() ? draftAgentId() : agentIdFromSessionKey(sessionKey.value),
 ))
+
+// Mounted expert persona shown next to the composer controls. The agents.list
+// roster is the only source the GUI already reads, and an expert is registered
+// under its profession title at install time (agent_install.role_display_name),
+// so switching personas is reflected without an extra RPC.
+const mountedExpertAgentId = computed(() => (
+  isProvisionalDraftSession() ? draftAgentId() : agentIdFromSessionKey(sessionKey.value)
+))
+const mountedExpert = useMountedExpert(mountedExpertAgentId, { locale })
+const mountedExpertLabel = computed(() => mountedExpert.label.value)
+watch(mountedExpertAgentId, () => { void mountedExpert.load() }, { immediate: true })
 
 const chatSessionModel = useChatSessionModel({
   directory: sessionDirectory,

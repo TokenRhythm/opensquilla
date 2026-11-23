@@ -86,13 +86,37 @@
           <LoadingSpinner />
         </div>
         <template v-else>
-          <p v-if="market.rows.value.length" class="mk-count" data-testid="market-count">
-            {{ t('market.view.resultCount', { count: market.searchTotal.value || market.rows.value.length }) }}
+          <!-- Expert-only category axis, between the search row and the count
+               row. Wraps instead of scrolling so 1024px keeps every chip
+               reachable without covering the count line. -->
+          <div
+            v-if="kind === 'expert'"
+            class="mk-categories"
+            role="group"
+            :aria-label="t('market.categories.label')"
+            data-testid="market-categories"
+          >
+            <button
+              v-for="option in categoryOptions"
+              :key="option.code || 'all'"
+              type="button"
+              class="mk-categories__chip"
+              :class="{ 'is-active': activeCategory === option.code }"
+              :aria-pressed="activeCategory === option.code"
+              :data-category="option.code"
+              :disabled="!market.searchSupported.value"
+              @click="selectCategory(option.code)"
+            >
+              {{ t(option.labelKey) }}
+            </button>
+          </div>
+          <p v-if="displayedRows.length" class="mk-count" data-testid="market-count">
+            {{ t('market.view.resultCount', { count: countValue }) }}
             <span v-if="market.searchPartial.value" class="mk-count__partial">{{ t('market.view.partial') }}</span>
           </p>
-          <div v-if="market.rows.value.length" class="mk-grid">
+          <div v-if="displayedRows.length" class="mk-grid">
             <MarketCard
-              v-for="row in market.rows.value"
+              v-for="row in displayedRows"
               :key="row.id"
               :row="row"
               :outdated="market.outdatedByListing.value[row.id] ?? null"
@@ -160,6 +184,11 @@ import MarketCard from '@/components/market/MarketCard.vue'
 import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
 import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
+import {
+  EXPERT_CATEGORY_ALL,
+  EXPERT_CATEGORY_CODES,
+  expertCategoryLabelKey,
+} from '@/composables/market/useMarketCategories'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
 
@@ -189,6 +218,26 @@ const kindOptions = [
   { value: 'team', labelKey: 'market.kind.team' },
 ] as const
 
+// Category filter: an expert-tab-only axis over the rows already on screen.
+// The codes are the index-time `extra.category` values, so the chip list is
+// fixed while the counts stay data-driven (no fabricated categories).
+const activeCategory = ref(EXPERT_CATEGORY_ALL)
+const categoryOptions = computed(() => [
+  { code: EXPERT_CATEGORY_ALL, labelKey: 'market.categories.all' },
+  ...EXPERT_CATEGORY_CODES.map(code => ({ code, labelKey: expertCategoryLabelKey(code) })),
+])
+const displayedRows = computed(
+  () => market.filterByCategory(market.rows.value, activeCategory.value),
+)
+const countValue = computed(() => (
+  activeCategory.value ? displayedRows.value.length : market.searchTotal.value || displayedRows.value.length
+))
+
+function selectCategory(code: string): void {
+  if (activeCategory.value === code) return
+  activeCategory.value = code
+}
+
 /**
  * Minimal {id, kind} reference for the open drawer: the search row when
  * present, else the info payload (the drawer can outlive a search change).
@@ -215,16 +264,21 @@ const canManage = computed(
 
 async function runSearch(): Promise<void> {
   await market.search(query.value.trim(), kind.value)
+  // Expert tab only: the chip row is hidden elsewhere, and rows the gateway
+  // ships without `extra.category` are resolved lazily (cached per id).
+  if (kind.value === 'expert') void market.resolveCategories(market.rows.value)
 }
 
 /**
  * Select a kind tab and re-run the search. Faithful to the old <select>'s
  * @change: only fires when the value actually changes (no redundant search on
- * re-clicking the active tab).
+ * re-clicking the active tab). A category from the previous tab never leaks
+ * into the new result set.
  */
 function selectKind(value: string): void {
   if (kind.value === value) return
   kind.value = value
+  activeCategory.value = EXPERT_CATEGORY_ALL
   void runSearch()
 }
 
@@ -539,6 +593,49 @@ async function chatListing(listingId: string): Promise<void> {
 .mk-count__partial {
   margin-left: var(--sp-2);
   color: var(--warn);
+}
+
+/* Expert category axis: chips wrap onto extra lines instead of scrolling, so
+   the count row below is never covered and every category stays reachable at
+   the 1024px layout width. */
+.mk-categories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+}
+
+.mk-categories__chip {
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px 12px;
+  white-space: nowrap;
+}
+
+.mk-categories__chip:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.mk-categories__chip.is-active {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--text);
+}
+
+.mk-categories__chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mk-categories__chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .mk-grid {

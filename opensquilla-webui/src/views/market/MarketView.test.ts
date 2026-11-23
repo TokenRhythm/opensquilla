@@ -942,3 +942,155 @@ describe('MarketView GUI localization (ADR 0005)', () => {
     })
   })
 })
+
+describe('MarketView expert category filter', () => {
+  const designExpert: MarketSearchRow = {
+    ...expertRow,
+    id: 'expert.uidesigner',
+    name: 'UI Designer',
+    extra: { category: '01-ProductDesign' },
+  }
+  const codeExpert: MarketSearchRow = {
+    ...expertRow,
+    id: 'expert.codeengineer',
+    name: 'Code Engineer',
+    extra: { category: '02-Engineering' },
+  }
+
+  function categoryChips(root: HTMLElement): HTMLButtonElement[] {
+    return [...root.querySelectorAll<HTMLButtonElement>('.mk-categories__chip')]
+  }
+
+  function chip(root: HTMLElement, code: string): HTMLButtonElement | null {
+    return root.querySelector<HTMLButtonElement>(`.mk-categories__chip[data-category="${code}"]`)
+  }
+
+  function cardTitles(root: HTMLElement): Array<string | null | undefined> {
+    return [...root.querySelectorAll('.mk-card__title')].map(el => el.textContent)
+  }
+
+  it('renders All + the 14 catalog categories on the expert tab only', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    // Every other tab keeps the plain search + count layout.
+    expect(root.querySelector('[data-testid="market-categories"]')).toBeNull()
+
+    const expertTab = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Expert')
+    click(expertTab)
+    await settle()
+
+    const chips = categoryChips(root)
+    expect(chips).toHaveLength(15)
+    expect(chips[0].textContent?.trim()).toBe('All')
+    expect(chips[0].getAttribute('data-category')).toBe('')
+    expect(chips[0].getAttribute('aria-pressed')).toBe('true')
+    expect(chips.slice(1).map(el => el.getAttribute('data-category'))).toEqual([
+      '01-ProductDesign',
+      '02-Engineering',
+      '03-GameSpatial',
+      '04-DataAI',
+      '05-MarketingGrowth',
+      '06-ContentCreative',
+      '07-SalesCommerce',
+      '08-FinanceInvestment',
+      '09-OperationsHR',
+      '10-ProjectQuality',
+      '11-SecurityCompliance',
+      '12-IndustryConsultant',
+      '14-GlobalDevelopment',
+      '15-BackToSchool',
+    ])
+  })
+
+  it('filters the grid and the count, and restores the full list from All', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([designExpert, codeExpert])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+    const expertTab = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Expert')
+    click(expertTab)
+    await settle()
+    expect(cardTitles(root)).toEqual(['UI Designer', 'Code Engineer'])
+    expect(root.querySelector('[data-testid="market-count"]')?.textContent).toContain('2 listing(s)')
+
+    click(chip(root, '01-ProductDesign'))
+    await settle()
+
+    expect(cardTitles(root)).toEqual(['UI Designer'])
+    expect(root.querySelector('[data-testid="market-count"]')?.textContent).toContain('1 listing(s)')
+    expect(chip(root, '01-ProductDesign')?.getAttribute('aria-pressed')).toBe('true')
+    expect(chip(root, '02-Engineering')?.getAttribute('aria-pressed')).toBe('false')
+
+    click(chip(root, ''))
+    await settle()
+
+    expect(cardTitles(root)).toEqual(['UI Designer', 'Code Engineer'])
+    expect(root.querySelector('[data-testid="market-count"]')?.textContent).toContain('2 listing(s)')
+  })
+
+  it('resolves rows the gateway ships without an inline category via market.info', async () => {
+    const bareExpert: MarketSearchRow = { ...expertRow, id: 'expert.bare', name: 'Bare Expert' }
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([bareExpert])
+      if (method === 'market.info') {
+        return {
+          ok: true,
+          data: {
+            success: true,
+            item: { ...bareExpert, extra: { category: '02-Engineering' } },
+            data: [],
+          },
+        }
+      }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+    const expertTab = [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Expert')
+    click(expertTab)
+    await settle()
+
+    expect(mocks.calls.some(entry => entry.method === 'market.info')).toBe(true)
+    click(chip(root, '02-Engineering'))
+    await settle()
+    expect(cardTitles(root)).toEqual(['Bare Expert'])
+
+    click(chip(root, '01-ProductDesign'))
+    await settle()
+    expect(cardTitles(root)).toEqual([])
+    expect(root.querySelector('.mk-empty')).not.toBeNull()
+  })
+
+  it('drops the active category when the kind tab changes', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([designExpert, codeExpert])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+    const tab = (label: string) => [...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === label)
+    click(tab('Expert'))
+    await settle()
+    click(chip(root, '01-ProductDesign'))
+    await settle()
+    expect(cardTitles(root)).toEqual(['UI Designer'])
+
+    click(tab('All kinds'))
+    await settle()
+    click(tab('Expert'))
+    await settle()
+    expect(chip(root, '')?.getAttribute('aria-pressed')).toBe('true')
+    expect(cardTitles(root)).toEqual(['UI Designer', 'Code Engineer'])
+  })
+})

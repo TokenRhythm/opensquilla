@@ -35,6 +35,12 @@ export interface MarketSearchRow {
   installable: boolean
   /** Localized name/summary map (ADR 0005); base fields stay the fallback. */
   i18n?: Record<string, Record<string, string>>
+  /**
+   * Index-time detail fields. `market.search` narrows rows to the compact
+   * projection in some gateway builds, so consumers must treat this as
+   * optional and fall back to `market.info` for `extra.category`.
+   */
+  extra?: MarketListingExtra
 }
 
 /**
@@ -76,6 +82,8 @@ export interface MarketListingExtra {
   missing_skills?: string[]
   /** Other listing ids whose normalized agent id collides with this one. */
   id_collision_with?: string[]
+  /** Expert-center category code (`01-ProductDesign` …), written at index time. */
+  category?: string
   [key: string]: unknown
 }
 

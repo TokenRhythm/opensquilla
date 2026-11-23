@@ -4862,6 +4862,8 @@
       }
     },
     "composer": {
+      "mountedExpert": "当前专家",
+      "mountedExpertTip": "当前挂载的专家：{name}",
       "searchCapabilities": "搜索能力或操作",
       "workStyleGroup": "工作方式",
       "contentGroup": "内容",
@@ -5489,6 +5491,26 @@
       "plugin": "插件",
       "expert": "专家",
       "team": "团队"
+    },
+    "categories": {
+      "label": "分类",
+      "all": "全部"
+    },
+    "category": {
+      "01-ProductDesign": "产品设计",
+      "02-Engineering": "工程开发",
+      "03-GameSpatial": "游戏与空间",
+      "04-DataAI": "数据与AI",
+      "05-MarketingGrowth": "营销增长",
+      "06-ContentCreative": "内容创意",
+      "07-SalesCommerce": "销售与电商",
+      "08-FinanceInvestment": "金融投资",
+      "09-OperationsHR": "运营与人事",
+      "10-ProjectQuality": "项目与质量",
+      "11-SecurityCompliance": "安全合规",
+      "12-IndustryConsultant": "行业顾问",
+      "14-GlobalDevelopment": "全球拓展",
+      "15-BackToSchool": "返校专题"
     },
     "adapter": {
       "bundled": "内置",

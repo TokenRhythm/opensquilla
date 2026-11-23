@@ -4862,6 +4862,8 @@
       }
     },
     "composer": {
+      "mountedExpert": "現在のエキスパート",
+      "mountedExpertTip": "現在マウント中のエキスパート：{name}",
       "searchCapabilities": "機能や操作を検索",
       "workStyleGroup": "作業方法",
       "contentGroup": "コンテンツ",
@@ -5489,6 +5491,26 @@
       "plugin": "プラグイン",
       "expert": "エキスパート",
       "team": "チーム"
+    },
+    "categories": {
+      "label": "カテゴリ",
+      "all": "すべて"
+    },
+    "category": {
+      "01-ProductDesign": "プロダクトデザイン",
+      "02-Engineering": "エンジニアリング",
+      "03-GameSpatial": "ゲームと空間",
+      "04-DataAI": "データとAI",
+      "05-MarketingGrowth": "マーケティング成長",
+      "06-ContentCreative": "コンテンツ制作",
+      "07-SalesCommerce": "営業とEC",
+      "08-FinanceInvestment": "金融投資",
+      "09-OperationsHR": "運用と人事",
+      "10-ProjectQuality": "プロジェクトと品質",
+      "11-SecurityCompliance": "セキュリティとコンプライアンス",
+      "12-IndustryConsultant": "業界コンサルティング",
+      "14-GlobalDevelopment": "グローバル展開",
+      "15-BackToSchool": "学校復帰"
     },
     "adapter": {
       "bundled": "バンドル",

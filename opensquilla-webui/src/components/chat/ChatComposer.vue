@@ -283,6 +283,18 @@
                 @set-run-mode="emit('setRunMode', $event)"
               />
             </div>
+            <!-- Mounted expert persona (profession title) next to the run-mode
+                 control; hidden when the session runs the implicit main agent. -->
+            <span
+              v-if="mountedExpertLabel"
+              class="chat-mounted-expert"
+              :title="t('chat.composer.mountedExpertTip', { name: mountedExpertLabel })"
+              :aria-label="`${t('chat.composer.mountedExpert')}: ${mountedExpertLabel}`"
+              data-testid="composer-mounted-expert"
+            >
+              <Icon name="sparkles" :size="14" aria-hidden="true" />
+              <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
+            </span>
             <div
               v-if="showProjectContext && projectWorkspace"
               class="chat-project-chip"
@@ -559,6 +571,8 @@ const props = withDefaults(defineProps<{
   safeSetupAvailable?: boolean
   runModeLocked: boolean
   runModeLockMessage: string
+  /** Mounted expert persona title (profession); empty hides the chip. */
+  mountedExpertLabel?: string
   sessionRoutingMode: ModelRoutingMode
   sessionRoutingBusy: boolean
   sessionRoutingControlBlocked?: boolean
@@ -1860,6 +1874,36 @@ button.attachment-chip__primary:focus-visible {
 
 .chat-model-routing-btn[aria-disabled="true"] {
   cursor: default;
+}
+
+/* Mounted expert persona: names the expert this composer is talking to.
+   Shrinks and ellipsizes before the row's fixed controls lose their targets. */
+.chat-mounted-expert {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(220px, 40vw);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.chat-mounted-expert > .icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.chat-mounted-expert__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-run-mode-btn {

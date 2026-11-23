@@ -4862,6 +4862,8 @@
       }
     },
     "composer": {
+      "mountedExpert": "Aktiver Experte",
+      "mountedExpertTip": "Aktiver Experte: {name}",
       "searchCapabilities": "Fähigkeiten oder Aktionen suchen",
       "workStyleGroup": "Arbeitsweise",
       "contentGroup": "Inhalt",
@@ -5489,6 +5491,26 @@
       "plugin": "Plugin",
       "expert": "Experte",
       "team": "Team"
+    },
+    "categories": {
+      "label": "Kategorien",
+      "all": "Alle"
+    },
+    "category": {
+      "01-ProductDesign": "Produktdesign",
+      "02-Engineering": "Engineering",
+      "03-GameSpatial": "Spiele und Raum",
+      "04-DataAI": "Daten und KI",
+      "05-MarketingGrowth": "Marketing und Wachstum",
+      "06-ContentCreative": "Content und Kreativ",
+      "07-SalesCommerce": "Vertrieb und Handel",
+      "08-FinanceInvestment": "Finanzen und Investment",
+      "09-OperationsHR": "Betrieb und Personal",
+      "10-ProjectQuality": "Projekt und Qualität",
+      "11-SecurityCompliance": "Sicherheit und Compliance",
+      "12-IndustryConsultant": "Branchenberatung",
+      "14-GlobalDevelopment": "Globale Entwicklung",
+      "15-BackToSchool": "Back to School"
     },
     "adapter": {
       "bundled": "Integriert",
