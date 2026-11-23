@@ -7,7 +7,6 @@ import { useMarketSearch } from './useMarketSearch'
 import { useMarketInfo } from './useMarketInfo'
 import { useMarketActivation } from './useMarketActivation'
 import { useMarketInstall } from './useMarketInstall'
-import { useMarketCategories } from './useMarketCategories'
 
 /**
  * Market panel facade over the gateway `market.*` RPC surface (SPEC-006 §2).
@@ -191,10 +190,6 @@ export function useMarket(
     invalidateInfo: info.cache.invalidate,
     effects: activation.mutationEffects,
   })
-  // Expert-tab category axis: rows carry `extra.category` when the gateway
-  // inline-projects it; otherwise the same detail read used by the drawer
-  // resolves it lazily (see useMarketCategories).
-  const categories = useMarketCategories({ request, supports })
 
   return {
     searchSupported,
@@ -202,10 +197,6 @@ export function useMarket(
     isLocalOwner,
     // search + outdated + sources (useMarketSearch)
     rows: search.rows,
-    // expert-tab category axis (useMarketCategories)
-    categoryOf: categories.categoryOf,
-    resolveCategories: categories.resolveCategories,
-    filterByCategory: categories.filterByCategory,
     searchBusy: search.searchBusy,
     searchError: search.searchError,
     searchPartial: search.searchPartial,

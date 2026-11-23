@@ -32,7 +32,13 @@ export function useMarketSearch(deps: {
   const searchTotal = ref(0)
   const searched = ref(false)
 
-  async function search(query: string, kind = ''): Promise<void> {
+  /**
+   * Run one search. `category` is the additive server-side filter (SPEC-006 §1
+   * addendum): it is applied before the server caps the page, so the returned
+   * `total` and rows describe the whole category instead of one unfiltered
+   * page. Empty keeps the existing behaviour.
+   */
+  async function search(query: string, kind = '', category = ''): Promise<void> {
     if (!supports('market.search')) return
     searchBusy.value = true
     searchError.value = null
@@ -40,6 +46,7 @@ export function useMarketSearch(deps: {
       const envelope = await request<MarketEnvelope>('market.search', {
         query,
         ...(kind ? { kind } : {}),
+        ...(category ? { category } : {}),
       })
       const data = envelope?.data ?? {}
       if (envelope?.ok && data.success !== false) {

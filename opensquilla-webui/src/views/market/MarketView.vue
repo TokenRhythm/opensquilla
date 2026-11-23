@@ -86,11 +86,11 @@
           <LoadingSpinner />
         </div>
         <template v-else>
-          <!-- Expert-only category axis, between the search row and the count
+          <!-- Expert/team category axis, between the search row and the count
                row. Wraps instead of scrolling so 1024px keeps every chip
                reachable without covering the count line. -->
           <div
-            v-if="kind === 'expert'"
+            v-if="showCategories"
             class="mk-categories"
             role="group"
             :aria-label="t('market.categories.label')"
@@ -188,6 +188,7 @@ import {
   EXPERT_CATEGORY_ALL,
   EXPERT_CATEGORY_CODES,
   expertCategoryLabelKey,
+  TEAM_CATEGORY_CODES,
 } from '@/composables/market/useMarketCategories'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
@@ -218,24 +219,35 @@ const kindOptions = [
   { value: 'team', labelKey: 'market.kind.team' },
 ] as const
 
-// Category filter: an expert-tab-only axis over the rows already on screen.
-// The codes are the index-time `extra.category` values, so the chip list is
-// fixed while the counts stay data-driven (no fabricated categories).
+// Category filter: an expert/team-only axis served by the search itself. The
+// codes are the index-time `extra.category` values, so the chip list is fixed
+// while the counts stay server-reported (no fabricated categories).
 const activeCategory = ref(EXPERT_CATEGORY_ALL)
+const categoryCodes = computed<readonly string[]>(() => {
+  if (kind.value === 'expert') return EXPERT_CATEGORY_CODES
+  if (kind.value === 'team') return TEAM_CATEGORY_CODES
+  return []
+})
+const showCategories = computed(() => categoryCodes.value.length > 0)
 const categoryOptions = computed(() => [
   { code: EXPERT_CATEGORY_ALL, labelKey: 'market.categories.all' },
-  ...EXPERT_CATEGORY_CODES.map(code => ({ code, labelKey: expertCategoryLabelKey(code) })),
+  ...categoryCodes.value.map(code => ({ code, labelKey: expertCategoryLabelKey(code) })),
 ])
-const displayedRows = computed(
-  () => market.filterByCategory(market.rows.value, activeCategory.value),
-)
+// The server already filtered and capped this page; filtering it again here is
+// what left a category empty whenever its members sorted past the cut.
+const displayedRows = computed(() => market.rows.value)
 const countValue = computed(() => (
-  activeCategory.value ? displayedRows.value.length : market.searchTotal.value || displayedRows.value.length
+  activeCategory.value
+    ? market.searchTotal.value
+    : market.searchTotal.value || displayedRows.value.length
 ))
 
 function selectCategory(code: string): void {
   if (activeCategory.value === code) return
   activeCategory.value = code
+  // Re-run through the server so the category is filtered before the page cap
+  // and the count is the category's real total.
+  void runSearch()
 }
 
 /**
@@ -263,10 +275,9 @@ const canManage = computed(
 )
 
 async function runSearch(): Promise<void> {
-  await market.search(query.value.trim(), kind.value)
-  // Expert tab only: the chip row is hidden elsewhere, and rows the gateway
-  // ships without `extra.category` are resolved lazily (cached per id).
-  if (kind.value === 'expert') void market.resolveCategories(market.rows.value)
+  // The category rides the search so the server filters before it caps the
+  // page; only the expert/team tabs ever set it.
+  await market.search(query.value.trim(), kind.value, activeCategory.value)
 }
 
 /**
@@ -595,9 +606,9 @@ async function chatListing(listingId: string): Promise<void> {
   color: var(--warn);
 }
 
-/* Expert category axis: chips wrap onto extra lines instead of scrolling, so
-   the count row below is never covered and every category stays reachable at
-   the 1024px layout width. */
+/* Expert/team category axis: chips wrap onto extra lines instead of scrolling,
+   so the count row below is never covered and every category stays reachable
+   at the 1024px layout width. */
 .mk-categories {
   display: flex;
   flex-wrap: wrap;
