@@ -55,6 +55,9 @@ __all__ = [
     "LocalSource",
     "TapSource",
     "TapTreeFetcher",
+    "MAX_TEAM_TITLE_LENGTH",
+    "MAX_TEAM_TITLE_LENGTH_EN",
+    "TEAM_TITLES_FILENAME",
     "build_catalog",
     "build_catalog_payload",
     "count_line",
@@ -63,6 +66,7 @@ __all__ = [
     "materialize_cite_ref",
     "normalize_id",
     "source_root_from_config",
+    "team_title_overrides",
 ]
 
 BUILDER = "opensquilla-market-build/0.2.0"
@@ -71,6 +75,23 @@ BUILDER = "opensquilla-market-build/0.2.0"
 #: become relative artifact refs (the audit corpus writes absolute-looking
 #: ``/plugins/...`` paths; SPEC-002 §3 maps promptFile to a *relative* ref).
 _ABS_ROOT_RE = re.compile(r"^(?:[A-Za-z]:)?/{1,2}")
+
+#: Repo-authored team titles live beside this module (``{id: {zh, en}}``).
+#: A team card must name the *profession* ("光模块产业链信号监控专家团") while
+#: the corpus keeps the creator's persona name ("相信光么"): the corpus fills
+#: both profession columns from one value, so 39 of 46 team professions simply
+#: repeat the display name.  Curation stays in the repo — the corpus is never
+#: rewritten, and only ``i18n.*.profession`` is overlaid, so name/summary keep
+#: travelling verbatim (SPEC-002 §3).
+TEAM_TITLES_FILENAME = "team_titles.json"
+
+#: One-line card-title ceilings for a curated override.  A longer entry is
+#: dropped instead of truncated: a bad row must degrade to the corpus
+#: profession, never to a chopped title.  ``zh`` is the tight one.
+MAX_TEAM_TITLE_LENGTH = 20
+MAX_TEAM_TITLE_LENGTH_EN = 80
+_TEAM_TITLE_LENGTHS = {"zh": MAX_TEAM_TITLE_LENGTH, "en": MAX_TEAM_TITLE_LENGTH_EN}
+_team_title_cache: dict[str, dict[str, str]] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +143,89 @@ class DiscoveryResult:
 # ---------------------------------------------------------------------------
 # id normalization
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# curated team titles (a team card names the function, not the persona)
+# ---------------------------------------------------------------------------
+
+
+def _clean_team_title(value: object, limit: int) -> str:
+    """Collapse a curated title to one line, or "" when it breaks the cap."""
+
+    if not isinstance(value, str):
+        return ""
+    flat = " ".join(value.split())
+    return flat if flat and len(flat) <= limit else ""
+
+
+def _normalize_team_title_table(raw: object) -> dict[str, dict[str, str]]:
+    """Validate the curated table: it is data, never a build gate.
+
+    Malformed rows (non-mapping entry, non-string title, over-long title,
+    unknown locale) are dropped row-locally, so one bad line cannot cost the
+    whole override set.
+    """
+
+    if not isinstance(raw, Mapping):
+        return {}
+    table: dict[str, dict[str, str]] = {}
+    for listing_id, titles in raw.items():
+        if not isinstance(listing_id, str) or not isinstance(titles, Mapping):
+            continue
+        clean = {
+            locale: text
+            for locale, limit in _TEAM_TITLE_LENGTHS.items()
+            if (text := _clean_team_title(titles.get(locale), limit))
+        }
+        if clean:
+            table[listing_id.strip().lower()] = clean
+    return table
+
+
+def team_title_overrides() -> dict[str, dict[str, str]]:
+    """The curated ``{listing id: {zh, en}}`` table, loaded once per process.
+
+    Fail-open: a missing or unreadable file yields no overrides and team cards
+    keep the corpus profession — an index build must not fail over a packaging
+    slip.
+    """
+
+    global _team_title_cache
+    cached = _team_title_cache
+    if cached is None:
+        try:
+            raw = json.loads(
+                Path(__file__).with_name(TEAM_TITLES_FILENAME).read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            raw = {}
+        cached = _normalize_team_title_table(raw)
+        _team_title_cache = cached
+    return cached
+
+
+def _apply_team_title(
+    kind: ListingKind,
+    listing_id: str,
+    i18n: dict[str, dict[str, str]],
+    titles: Mapping[str, Mapping[str, str]],
+) -> None:
+    """Overlay a curated title onto a TEAM listing's ``i18n.*.profession``.
+
+    Teams only: no other kind is ever retitled, even if the table happened to
+    hold a matching key.  A curated row REPLACES the corpus profession (the
+    corpus often repeats the persona name there); without a row nothing is
+    written and the corpus value keeps travelling.
+    """
+
+    if kind != ListingKind.TEAM:
+        return
+    curated = titles.get(listing_id.strip().lower())
+    if not curated:
+        return
+    for locale, title in curated.items():
+        i18n.setdefault(locale, {})["profession"] = title
 
 
 def normalize_id(kind: str, raw_id: str) -> str:
@@ -1066,6 +1170,7 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
         i18n.setdefault(locale, {}).update({"summary": table["summary"]})
     for locale, table in profession_i18n.items():
         i18n.setdefault(locale, {}).update({"profession": table["profession"]})
+    _apply_team_title(kind, listing_id, i18n, team_title_overrides())
 
     visibility = str(payload.get("visibility", "")).strip()
     risk_level = "high" if visibility and visibility.lower() not in {"all", "public"} else "low"

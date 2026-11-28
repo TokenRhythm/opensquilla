@@ -1,0 +1,46 @@
+{
+  "team.academicjournalselector": {
+    "en": "Academic Journal Selection Advisory Team",
+    "zh": "学术选刊顾问团"
+  },
+  "team.believeinlight": {
+    "en": "Optical Module Industry Chain Signal Monitoring Team",
+    "zh": "光模块产业链信号监控专家团"
+  },
+  "team.citongshuopro": {
+    "en": "Investment Community Research Team",
+    "zh": "投资社群投研专家团"
+  },
+  "team.fbsireightseatboard": {
+    "en": "Independent Business Decision Review Board",
+    "zh": "经营决策独立审议专家团"
+  },
+  "team.gamedevelopmentstudio": {
+    "en": "Game Development Expert Team",
+    "zh": "游戏研发专家团"
+  },
+  "team.huashudatapro": {
+    "en": "Local Data Analysis Team",
+    "zh": "本地数据分析专家团"
+  },
+  "team.humanizepptteam": {
+    "en": "Presentation Generation & Delivery Team",
+    "zh": "PPT生成与演示交付专家团"
+  },
+  "team.papertopicselection": {
+    "en": "Thesis Topic Advisory Team",
+    "zh": "论文选题顾问团"
+  },
+  "team.promocreatorteam": {
+    "en": "Promo Video Production Team",
+    "zh": "宣传片创作专家团"
+  },
+  "team.softwarecompany": {
+    "en": "Software Development Team",
+    "zh": "软件开发团队"
+  },
+  "team.softwareworkshop": {
+    "en": "Software Engineering Review & Delivery Team",
+    "zh": "软件工程评审与交付专家团"
+  }
+}
