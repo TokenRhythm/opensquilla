@@ -15,6 +15,12 @@ class AssetBudget:
     maximum_bytes: int
 
 
+# The mandatory router bundle uses a quantized BERT intent head and LightGBM tier head.
+# Its artifact manifest records 76,723,309 resource bytes plus 3,803 manifest
+# bytes. Keep this fixed allowance separate from candidate sizes and shared BGE assets.
+LIGHTGBM_ASSET_ALLOWANCE = 76_728_123
+
+
 ASSET_BUDGETS: dict[str, tuple[AssetBudget, ...]] = {
     "macos": (
         # #1224 established the v0.5.3 reduction targets. #1913 added four
@@ -22,11 +28,11 @@ ASSET_BUDGETS: dict[str, tuple[AssetBudget, ...]] = {
         # This is a one-time fixed allowance for those assets, not a measured
         # DMG compression delta or a budget derived from the candidate size.
         # The package gate still forbids bundled developer Runtime Packs.
-        AssetBudget("OpenSquilla-*-mac-arm64.dmg", 400_886_040),
-        AssetBudget("OpenSquilla-*-mac-arm64.zip", 405_301_192),
+        AssetBudget("OpenSquilla-*-mac-arm64.dmg", 400_886_040 + LIGHTGBM_ASSET_ALLOWANCE),
+        AssetBudget("OpenSquilla-*-mac-arm64.zip", 405_301_192 + LIGHTGBM_ASSET_ALLOWANCE),
     ),
     "windows": (
-        AssetBudget("OpenSquilla-*-win-x64.exe", 423_062_346),
+        AssetBudget("OpenSquilla-*-win-x64.exe", 423_062_346 + LIGHTGBM_ASSET_ALLOWANCE),
     ),
 }
 

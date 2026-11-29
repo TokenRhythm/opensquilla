@@ -150,6 +150,7 @@ export interface EnsembleCustomLineupView {
 }
 
 export interface EnsembleConfigSlice {
+  recommended_profiles?: Record<string, SavedEnsembleRecommendation>
   enabled?: boolean
   selection_mode?: string
   selection_configured?: boolean
@@ -170,6 +171,17 @@ export interface EnsembleConfigSlice {
   // report an explicit operator override instead of the static default.
   proposer_timeout_seconds?: number
   aggregator_timeout_seconds?: number
+}
+
+export interface EnsembleLineupIssue {
+  kind: 'minimum' | 'maximum' | 'aggregators' | 'invalid'
+  proposerCount: number
+}
+
+export interface SavedEnsembleRecommendation {
+  revision: string
+  proposers: Array<{ model: string; thinking_level: string | null }>
+  aggregator: { model: string; thinking_level: string | null }
 }
 
 interface EnsembleTierCandidate {
@@ -289,6 +301,23 @@ function normalizeCandidates(value: unknown): EnsembleCandidateConfig[] {
   return out
 }
 
+function customLineupIssue(rows: readonly EnsembleCandidateConfig[]): EnsembleLineupIssue | null {
+  const candidates = normalizeCandidates(rows).filter(candidate => candidate.enabled !== false)
+  const proposers = candidates.filter(candidate => candidate.role !== 'aggregator').length
+  const issue = (kind: EnsembleLineupIssue['kind']): EnsembleLineupIssue => ({ kind, proposerCount: proposers })
+  if (proposers < CUSTOM_B5_MIN_PROPOSERS) return issue('minimum')
+  if (proposers > CUSTOM_B5_MAX_PROPOSERS) return issue('maximum')
+  if (candidates.filter(candidate => candidate.role === 'aggregator').length > 1) return issue('aggregators')
+
+  // An omitted candidates payload preserves historical rows verbatim. The
+  // Gateway counts those rows, without deduplication, for its upper bounds.
+  // Do not silently rewrite them or let duplicates satisfy the minimum.
+  const enabledRows = rows.filter(candidate => candidate.enabled !== false)
+  const aggregatorCount = enabledRows.filter(candidate => normalizeCandidateRole(candidate.role) === 'aggregator').length
+  if (aggregatorCount > 1 || enabledRows.length - aggregatorCount > CUSTOM_B5_MAX_PROPOSERS) return issue('invalid')
+  return null
+}
+
 function legacyDefaultModelOptions(options: readonly string[]): boolean {
   if (options.length !== LEGACY_OPENROUTER_MODEL_OPTIONS.length) return false
   return options.every((option, index) => option === LEGACY_OPENROUTER_MODEL_OPTIONS[index])
@@ -373,6 +402,7 @@ function uniqueCandidateViews(candidates: EnsembleCandidateView[]): EnsembleCand
 }
 
 export function useSetupEnsembleForm() {
+  const recommendedProfiles = ref<Record<string, SavedEnsembleRecommendation>>({})
   const enabled = ref(false)
   const selectionMode = ref(DEFAULT_SELECTION_MODE)
   const modelOptions = ref<string[]>([])
@@ -444,6 +474,7 @@ export function useSetupEnsembleForm() {
   }
 
   function initFromConfig(config: EnsembleConfigSlice) {
+    recommendedProfiles.value = JSON.parse(JSON.stringify(config.recommended_profiles || {}))
     enabled.value = config.enabled === true
     const usePlannedActivation = (
       config.enabled !== true && config.selection_configured === false
@@ -832,7 +863,13 @@ export function useSetupEnsembleForm() {
     modelOptions.value = []
     if (!candidates.value.some(candidate => candidate.enabled !== false)) {
       const profile = presetMode ? STATIC_B5_PROFILES[presetMode] : null
-      if (profile) candidates.value = customSeedFromProfile(profile)
+      if (profile) {
+        const saved = recommendedProfiles.value[profile.provider]
+        candidates.value = saved ? [
+          ...saved.proposers.map(row => ({ provider: profile.provider, model: row.model, role: 'proposer', thinking_level: row.thinking_level || '', source: 'custom' as const, enabled: true })),
+          { provider: profile.provider, model: saved.aggregator.model, role: 'aggregator', thinking_level: saved.aggregator.thinking_level || '', source: 'custom' as const, enabled: true },
+        ] : customSeedFromProfile(profile)
+      }
     }
   }
 
@@ -947,6 +984,48 @@ export function useSetupEnsembleForm() {
     return params
   }
 
+  function prepareSave(config: EnsembleConfigSlice): { params: ConfigureEnsemble; issue: EnsembleLineupIssue | null } {
+    const params = payload()
+    if (!Object.keys(params).length) return { params, issue: null }
+
+    if (params.candidates !== undefined) {
+      // Validate exactly the normalized rows being submitted. Do not mutate
+      // the draft, and preserve partial writes when candidates are omitted.
+      params.candidates = normalizeCandidates(params.candidates)
+      if (selectionMode.value === CUSTOM_B5_SELECTION_MODE && config.selection_mode !== CUSTOM_B5_SELECTION_MODE) {
+        params.selectionMode = CUSTOM_B5_SELECTION_MODE
+      }
+    }
+    if (
+      params.enabled === true && config.enabled !== true
+      && config.selection_configured === false
+      && params.selectionMode === undefined && params.candidates === undefined
+    ) {
+      // The first enabled-only save asks the Gateway to materialize its plan;
+      // validate its preview, not the dormant stored candidate array. An
+      // unknown/empty custom draft must remain editable without being sent.
+      const activationMode = config.activation_preview?.selection_mode ?? selectionMode.value
+      if (config.activation_preview?.blocked_reason) {
+        return { params, issue: { kind: 'invalid', proposerCount: 0 } }
+      }
+      return {
+        params,
+        issue: activationMode === CUSTOM_B5_SELECTION_MODE
+          ? customLineupIssue(config.activation_preview?.candidates ?? candidates.value)
+          : null,
+      }
+    }
+
+    const mode = params.selectionMode ?? config.selection_mode ?? selectionMode.value
+    if (mode !== CUSTOM_B5_SELECTION_MODE) return { params, issue: null }
+    const rows = (params.candidates ?? config.candidates ?? []) as EnsembleCandidateConfig[]
+    return { params, issue: customLineupIssue(rows) }
+  }
+
+  function draftLineupIssue(): EnsembleLineupIssue | null {
+    return customLineupIssue(candidates.value)
+  }
+
   function effectiveFacts(proposerCount: number, isPreset: boolean): EnsembleEffectiveFacts {
     // Mirrors the gateway builder: static presets and custom_b5 lineups get
     // the static defaults only while the stored value still equals the legacy
@@ -1035,11 +1114,12 @@ export function useSetupEnsembleForm() {
       )
         ? STATIC_B5_PROFILES[storedStaticMode]
         : null
+      const savedProfile = activeStaticProfile ? recommendedProfiles.value[activeStaticProfile.provider] : null
       const fixedProfile: EnsembleFixedProfileView | null = activeStaticProfile
         ? {
             providerLabel: activeStaticProfile.label,
-            proposers: activeStaticProfile.proposers.map(model => withCredential(activeStaticProfile.provider, model, 'openrouter_fixed', credentialStatus, true, 'proposer', activeStaticProfile.thinkingLevel || '')),
-            aggregator: withCredential(activeStaticProfile.provider, activeStaticProfile.aggregator, 'openrouter_fixed', credentialStatus, true, 'aggregator', activeStaticProfile.thinkingLevel || ''),
+            proposers: (savedProfile?.proposers || activeStaticProfile.proposers.map(model => ({ model, thinking_level: activeStaticProfile.thinkingLevel }))).map(row => withCredential(activeStaticProfile.provider, row.model, 'openrouter_fixed', credentialStatus, true, 'proposer', row.thinking_level || '')),
+            aggregator: withCredential(activeStaticProfile.provider, savedProfile?.aggregator.model || activeStaticProfile.aggregator, 'openrouter_fixed', credentialStatus, true, 'aggregator', savedProfile ? savedProfile.aggregator.thinking_level || '' : activeStaticProfile.thinkingLevel || ''),
             credential: credentialFor(activeStaticProfile.provider, credentialStatus),
           }
         : null
@@ -1098,7 +1178,7 @@ export function useSetupEnsembleForm() {
           && storedStaticMode !== providerStaticMode
         ),
         presetFacts: effectiveFacts(
-          activeStaticProfile ? activeStaticProfile.proposers.length : 4,
+          fixedProfile ? fixedProfile.proposers.length : 4,
           true,
         ),
         // Back-compat aliases (older panel/test names).
@@ -1165,6 +1245,8 @@ export function useSetupEnsembleForm() {
     setAllFailedPolicy,
     setProposerMaxRetries,
     payload,
+    prepareSave,
+    draftLineupIssue,
     createPanel,
   }
 }

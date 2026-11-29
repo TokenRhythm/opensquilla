@@ -141,8 +141,11 @@ jobs:
           enable-cache: true
       - name: Hydrate router assets
         run: |
-          git lfs pull --include='src/opensquilla/squilla_router/models/**'
+          git lfs pull --include='src/opensquilla/squilla_router/models/**,src/opensquilla/squilla_router/lightgbm_model/assets/**'
           if ($LASTEXITCODE -ne 0) { throw 'Router LFS fetch failed' }
+          $env:PYTHONPATH = 'src'
+          python -c "from opensquilla.squilla_router.lightgbm_model import validate_artifacts; print(validate_artifacts())"
+          if ($LASTEXITCODE -ne 0) { throw 'Router artifact validation failed' }
       - name: Build and verify complete WebUI
         if: ${{ (inputs.frontend_artifact_name || '') == '' }}
         working-directory: opensquilla-webui
@@ -335,6 +338,8 @@ jobs:
                   if ($LASTEXITCODE -ne 0) { throw 'Frozen dependency audit failed' }
                 }
                 'gateway-smoke' {
+                  # Preserve probe diagnostics in the always-uploaded execution proof.
+                  $env:CI_REPORT_DIR = $proofRoot
                   # Select the disposable runner's real user profile; the child validates its SID.
                   $env:OPENSQUILLA_SMOKE_SANDBOX_PROFILE_ROOT = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.opensquilla'
                   Push-Location desktop/electron

@@ -15,7 +15,8 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from inspect import Parameter, signature
-from typing import Any, Protocol, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import structlog
 
@@ -75,6 +76,9 @@ from opensquilla.squilla_router.controller import (
 )
 from opensquilla.token_estimation import estimate_material_text_tokens, estimate_tokens
 
+if TYPE_CHECKING:
+    from opensquilla.squilla_router.lightgbm_model import LightGBMRouterModel
+
 log = structlog.get_logger(__name__)
 _log_std = logging.getLogger(__name__)
 
@@ -89,7 +93,7 @@ class RouterStrategy(Protocol):
     ) -> tuple[str, float, str, dict]: ...
 
 
-_strategy: RouterStrategy | None = None
+_strategy: RouterStrategy | LightGBMRouterModel | None = None
 _strategy_key: tuple | None = None
 _strategy_lock = threading.Lock()
 _router_runtime_warning_lock = threading.Lock()
@@ -577,6 +581,8 @@ class _UnavailableV4Strategy:
 
 def _strategy_cache_key(config: object) -> tuple:
     strategy_name = _strategy_name(config)
+    if strategy_name == "lightgbm_model":
+        return strategy_name, getattr(config, "lightgbm_model_dir", None)
     confidence = getattr(config, "confidence_threshold", 0.5)
     return (
         strategy_name,
@@ -588,14 +594,9 @@ def _strategy_cache_key(config: object) -> tuple:
 
 
 def _strategy_name(config: object) -> str:
-    configured = str(getattr(config, "strategy", "v4_phase3") or "v4_phase3")
-    if configured != "v4_phase3":
-        log.warning(
-            "squilla_router.removed_strategy_ignored",
-            strategy=configured,
-            using="v4_phase3",
-        )
-    return "v4_phase3"
+    if getattr(config, "strategy", "lightgbm_model") == "legacy_v4_phase3":
+        return "v4_phase3"
+    return "lightgbm_model"
 
 
 def _is_history_strategy(strategy_name: str) -> bool:
@@ -628,7 +629,7 @@ def _degraded_fallback_strategy(error: Exception) -> RouterStrategy:
         return _UnavailableV4Strategy(error)
 
 
-def _get_strategy(config: object) -> RouterStrategy:
+def _get_strategy(config: object) -> RouterStrategy | LightGBMRouterModel:
     global _strategy, _strategy_key  # noqa: PLW0603
     with _strategy_lock:
         key = _strategy_cache_key(config)
@@ -636,6 +637,14 @@ def _get_strategy(config: object) -> RouterStrategy:
             return _strategy
         if _strategy_key is not None and _strategy_key != key:
             _history_store.clear()
+
+        if _strategy_name(config) == "lightgbm_model":
+            from opensquilla.squilla_router.lightgbm_model import LightGBMRouterModel
+
+            # Integrity failures must not substitute an unrelated classifier.
+            _strategy = LightGBMRouterModel(getattr(config, "lightgbm_model_dir", None))
+            _strategy_key = key
+            return _strategy
 
         base_dir = getattr(config, "v4_bundle_dir", None)
 
@@ -672,7 +681,14 @@ def _get_strategy(config: object) -> RouterStrategy:
         return strategy
 
 
-def preload_strategy(config: object) -> RouterStrategy:
+def validate_model_assets(model_dir: Path) -> None:
+    """Check model assets through the engine boundary without loading inference."""
+    from opensquilla.squilla_router.lightgbm_model import validate_artifacts
+
+    validate_artifacts(model_dir)
+
+
+def preload_strategy(config: object) -> RouterStrategy | LightGBMRouterModel:
     return _get_strategy(config)
 
 
@@ -743,12 +759,12 @@ def router_runtime_status() -> dict[str, Any]:
             "error": None,
         }
     source = str(getattr(strategy, "source", "") or "")
-    if source == "v4_phase3" and getattr(strategy, "_available", False):
+    if source in {"v4_phase3", "lightgbm_model"} and getattr(strategy, "_available", False):
         return {
             "initialized": True,
             "loaded": True,
             "code": None,
-            "strategy": "v4_phase3",
+            "strategy": source,
             "error": None,
         }
     error = getattr(strategy, "error", None)
@@ -899,6 +915,10 @@ def _material_estimated_tokens(ctx: TurnContext, semantic_message: str) -> int:
     attachment_tokens = _token_estimate(
         metadata.get("attachment_material_estimated_tokens")
     ) or 0
+    if metadata.get("image_input_mode") == "marker":
+        marker_tokens = _token_estimate(metadata.get("attachment_marker_material_estimated_tokens"))
+        if marker_tokens is not None:
+            attachment_tokens = marker_tokens
     generated_normalization_tokens = _token_estimate(
         metadata.get("attachment_generated_normalization_estimated_tokens")
     ) or 0
@@ -959,6 +979,22 @@ def _request_jsonable(value: Any) -> Any:
     return value
 
 
+def _routing_history_capacity(ctx: TurnContext) -> tuple[int, int, bool]:
+    metadata = ctx.metadata
+    prefix = "routing_history_capacity"
+    if (
+        metadata.get("image_input_mode") == "marker"
+        and _token_estimate(metadata.get("routing_history_marker_capacity_estimated_tokens"))
+        is not None
+    ):
+        prefix = "routing_history_marker_capacity"
+    return (
+        _token_estimate(metadata.get(f"{prefix}_estimated_tokens")) or 0,
+        _token_estimate(metadata.get(f"{prefix}_message_count")) or 0,
+        metadata.get(f"{prefix}_estimate_complete") is True,
+    )
+
+
 def _complete_request_estimated_tokens(
     ctx: TurnContext,
     semantic_message: str,
@@ -974,12 +1010,7 @@ def _complete_request_estimated_tokens(
 
     metadata = getattr(ctx, "metadata", {}) or {}
     material_tokens = _final_material_estimated_tokens(ctx, semantic_message)
-    history_tokens = _token_estimate(
-        metadata.get("routing_history_capacity_estimated_tokens")
-    ) or 0
-    history_messages = _token_estimate(
-        metadata.get("routing_history_capacity_message_count")
-    ) or 0
+    history_tokens, history_messages, _ = _routing_history_capacity(ctx)
     additional_context_tokens = _token_estimate(
         metadata.get("routing_additional_request_context_tokens")
     ) or 0
@@ -1285,6 +1316,19 @@ async def finalize_squilla_router_capacity(
     """
 
     router_cfg = getattr(ctx.config, "squilla_router", None) if ctx.config else None
+    if ctx.metadata.get("router_tier_policy") == "model":
+        from opensquilla.engine.steps.model_router import (
+            resolve_model_image_route,
+            validate_model_route_capacity,
+        )
+
+        # Compaction re-admits the deployment already bound to the agent. A
+        # smaller history must not change only route metadata behind its back.
+        if not retry_after_compaction:
+            resolve_model_image_route(ctx)
+        return validate_model_route_capacity(
+            ctx, allow_compaction_retry=allow_compaction_retry,
+        )
     if (
         not router_cfg
         or not getattr(router_cfg, "enabled", False)
@@ -2002,6 +2046,11 @@ async def apply_squilla_router(ctx: TurnContext) -> TurnContext:
     # decision in the session receives one monotonic identity.
     routing_turn_index = _ensure_routing_turn_index(ctx)
 
+    if _strategy_name(router_cfg) == "lightgbm_model":
+        from opensquilla.engine.steps.model_router import apply_model_router
+
+        return await apply_model_router(ctx)
+
     # Capacity follows the actual semantic user input, never a shorter
     # process-local routing hint (for example a Goal objective snapshot).
     material_estimated_tokens = _material_estimated_tokens(ctx, semantic_message)
@@ -2470,7 +2519,8 @@ async def apply_squilla_router(ctx: TurnContext) -> TurnContext:
             )
             return ctx
 
-    strategy = _get_strategy(router_cfg)
+    # The model-policy strategy was dispatched before this legacy classify path.
+    strategy = cast(RouterStrategy, _get_strategy(router_cfg))
     strategy_name = _strategy_name(router_cfg)
     defer_history = bool(ctx.metadata.get(_DEFER_ROUTING_HISTORY_KEY))
 

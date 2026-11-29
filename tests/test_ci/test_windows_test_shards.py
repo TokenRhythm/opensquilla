@@ -573,6 +573,10 @@ def test_runner_saturated_subprocess_contracts_are_marked_ci_serial() -> None:
     ("test_file", "function_name"),
     [
         (
+            "tests/test_cli/test_agent_invalid_api_key_process.py",
+            "test_invalid_api_key_exits_promptly_with_nonzero_status",
+        ),
+        (
             "tests/test_tools/test_shell_blocking_launch.py",
             "test_slow_native_launch_preserves_loop_and_ownership",
         ),
@@ -619,6 +623,14 @@ def test_runner_saturated_subprocess_contracts_are_marked_ci_serial() -> None:
         (
             "tests/test_gateway/test_rpc_sessions.py",
             "test_direct_send_rejects_dropping_durable_runner",
+        ),
+        (
+            "tests/test_gateway/test_task_progress_projection.py",
+            "test_discovered_progress_projects_ordinary_task_and_naturally_created_and_edited_goal",
+        ),
+        (
+            "tests/test_gateway/test_task_progress_projection.py",
+            "test_progress_cannot_publish_goal_cleared_before_observer_runs",
         ),
         (
             "tests/test_engine/test_interactive_approval_retry.py",
@@ -668,6 +680,7 @@ def test_telemetry_process_probes_are_explicitly_serial(function_name: str) -> N
     "test_close_drains_native_before_reconnect",
     "test_close_probe_rejects_broken_resource_contracts",
     "test_close_probe_watchdog_terminates_noncooperative_close",
+    "test_concurrent_close_is_serial_and_cancellation_keeps_physical_ownership",
 ])
 def test_recovery_close_probes_are_explicitly_serial(function_name: str) -> None:
     assert "pytest.mark.ci_serial" in _function_decorators(
@@ -678,10 +691,11 @@ def test_recovery_close_probes_are_explicitly_serial(function_name: str) -> None
 @pytest.mark.ci_serial
 @pytest.mark.parametrize(("target", "serial_count"), [
     ("tests/test_telemetry/test_client_runtime.py", 5),
-    ("tests/test_session/test_recovery_reads.py", 9),
+    ("tests/test_session/test_recovery_reads.py", 11),
     ("tests/test_gateway/test_native_attachment_import.py", 3),
     ("tests/test_observability/test_http_client.py", 2),
     ("tests/test_recovery/test_runtime_writer_guard.py", 3),
+    ("tests/test_gateway/test_task_progress_projection.py", 4),
 ])
 def test_process_probe_collection_is_complete_and_disjoint(target: str, serial_count: int) -> None:
     """Exercise actual pytest collection, not fixture-setup-time marker changes."""

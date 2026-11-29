@@ -1,10 +1,11 @@
+import { useAccountStore } from '@/stores/account'
 import { inject, provide, ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import i18n from '@/i18n'
 import { MODEL_CAPACITY_KEY, useModelCapacityForm } from './useModelCapacityForm'
 import { useSetupCapabilitiesForm } from '@/composables/setup/useSetupCapabilitiesForm'
+import { useModelRecommendations } from '@/composables/setup/useModelRecommendations'
 import { useSetupBehaviorForm } from '@/composables/setup/useSetupBehaviorForm'
 import {
-  hasEffectiveProvider,
   catalogNeedsRefresh,
   updateDiscoveredCatalog,
   normalizeCatalogSyncStatus,
@@ -30,8 +31,12 @@ import {
   type EnsembleCandidateRole,
   type EnsembleCandidateView,
   type EnsembleCredentialStatus,
+  type EnsembleLineupIssue,
+  type SavedEnsembleRecommendation,
 } from '@/composables/setup/useSetupEnsembleForm'
 import {
+  CUSTOM_B5_MAX_PROPOSERS,
+  CUSTOM_B5_MIN_PROPOSERS,
   CUSTOM_B5_SELECTION_MODE,
   LEGACY_OPENROUTER_MODEL_OPTIONS,
   ROUTER_DYNAMIC_SELECTION_MODE,
@@ -50,6 +55,12 @@ import { GATEWAY_ACCESS_KEY } from '@/modules/gatewayAccess'
 import { useToasts, type ToastTone } from '@/composables/useToasts'
 import { useConfirm } from '@/composables/useConfirm'
 import { chooseRouterConflictAction, submitPrimaryProviderTransition } from '@/composables/setup/primaryProviderTransition'
+import {
+  activateAccountPrimary,
+  AccountPrimaryActivationError,
+  primaryProviderIsConfigured,
+  representativeAccountProviderModel,
+} from './accountPrimaryActivation'
 import { savedRouterActivationSafe } from '@/composables/setup/savedRouterSafety'
 import {
   isSetupCapabilityUnsupported,
@@ -202,6 +213,7 @@ interface SectionDetail {
 }
 
 interface OnboardingStatus {
+  tokenRhythmManual?: { credential?: OnboardingStatus['llmCredentialStatus']; configured?: boolean; ready?: boolean; credentialSource?: string; credentialEnv?: string; reason?: string } | null
   needsOnboarding?: boolean
   hasConfig?: boolean
   llmConfigured?: boolean
@@ -314,6 +326,7 @@ export interface LastProbeStatus {
 }
 
 export interface ConfiguredProviderView {
+  connectionId?: string
   providerId: string
   label: string
   active: boolean
@@ -378,6 +391,7 @@ interface ConfigData {
     tiers?: Record<string, TierConfig>
   }
   llm_ensemble?: {
+    recommended_profiles?: Record<string, SavedEnsembleRecommendation>
     enabled?: boolean
     selection_mode?: string
     selection_configured?: boolean
@@ -477,6 +491,8 @@ const setupWorkflow: SetupWorkflow = injectedSetupWorkflow
 const injectedProviderConfiguration = inject(PROVIDER_CONFIGURATION_KEY)
 if (!injectedProviderConfiguration) throw new Error('ProviderConfiguration was not provided')
 const providerConfiguration: ProviderConfiguration = injectedProviderConfiguration
+const account = useAccountStore()
+const accountPrimary = computed(() => account.state?.source === 'account' && currentProvider.value === 'tokenrhythm' && account.state.selectedAccountId === account.state.profile?.accountId)
 const modelCapacity = useModelCapacityForm(providerConfiguration)
 provide(MODEL_CAPACITY_KEY, modelCapacity)
 let restoreProviderCapacityDrafts: (() => void) | null = null
@@ -495,6 +511,17 @@ const capabilityResetPending = ref<CapabilityId | ''>('')
 const saveAllPending = ref(false)
 const providerSavePending = ref(false)
 const primaryMutationPending = ref(false)
+let ownsPrimaryMutationLock = false
+function setPrimaryMutationPending(pending: boolean) {
+  primaryMutationPending.value = pending
+  if (pending && !account.primaryMutationBusy) {
+    account.primaryMutationBusy = true
+    ownsPrimaryMutationLock = true
+  } else if (!pending && ownsPrimaryMutationLock) {
+    account.primaryMutationBusy = false
+    ownsPrimaryMutationLock = false
+  }
+}
 const modelStrategyRoutingBusy = ref(false)
 // Immediate mode writes reuse the forms, but their optimistic changes are not
 // manual drafts. Keep the existing draft indicators stable until they settle.
@@ -527,6 +554,7 @@ const providerActivation = ref<{
 let providerActivationRequestPending = false
 const providerCredentialRemovalPending = ref(false)
 const providerSelectionKind = ref<'primary' | 'profile' | 'new'>('primary')
+const accountEditing = ref(false)
 // This is an operation intent, not persisted image form state. It is reset for
 // each provider selection and only rendered for the one safe default case:
 // official OpenRouter onboarding while image generation is unconfigured.
@@ -572,36 +600,6 @@ let imageModelDiscoveryEpoch = 0
 
 function normalizeProviderId(value: unknown): string {
   return String(value || '').trim().toLowerCase()
-}
-
-function primaryProviderIsConfigured(
-  llm: ConfigData['llm'],
-  onboardingStatus: OnboardingStatus,
-  effective: EffectiveConfigData,
-): boolean {
-  if (!normalizeProviderId(llm?.provider)) return false
-
-  // Config/effective may report a materialized provider default as coming from
-  // "config" even when provider resolution rejected it because multiple
-  // credential-shaped environment variables disagree. In that state the
-  // Gateway deliberately withholds every credential and cannot run a turn.
-  // Never turn that unresolved default into an Active/Configured provider card;
-  // doing so makes a successful read-only probe look like completed setup while
-  // the authoritative onboarding status remains blocking.
-  const resolution = onboardingStatus.sectionDetails?.llm?.providerResolution
-  if (String(resolution?.status || '').trim().toLowerCase() === 'conflict') {
-    return false
-  }
-
-  // A config file can exist because the user changed an unrelated setting;
-  // config.get still materializes llm defaults in that case. Prefer the
-  // effective field's provenance so only an operator choice (or a usable
-  // registry-default credential) hydrates the primary provider editor.
-  const source = String(effective.fields?.['llm.provider']?.source || '')
-  if (source) {
-    return source !== 'default' || onboardingStatus.llmConfigured === true
-  }
-  return hasEffectiveProvider(llm || {}, onboardingStatus)
 }
 
 function resetTierModelDiscovery() {
@@ -705,7 +703,7 @@ function discoverTierProviderModels(providerId: string): Promise<void> {
   if (!provider) return Promise.resolve()
 
   const selectedProvider = normalizeProviderId(providerForm.selectedProvider.value)
-  if (provider === selectedProvider) {
+  if (provider === selectedProvider && !separateAccountCatalog(provider)) {
     // Keep using the provider form's discovery state for the selected provider
     // so its live catalog feeds both Model Service and Model Routing.
     // A selected stored profile has write-only credentials/endpoint state, so
@@ -782,6 +780,7 @@ async function maybeDiscoverModelsForStrategy(): Promise<void> {
 function maybeDiscoverProviderModels(): Promise<void> {
   if (section.value !== 'provider' || !loaded.value) return Promise.resolve()
   return providerForm.discoverModels({
+    ...editorCredentialCommand(),
     storedProfile: providerSelectionKind.value === 'profile',
   })
 }
@@ -803,6 +802,27 @@ watch(section, value => {
 let catalogMounted = false
 let initialLoadPending = false
 let initialLoadRetryPending = false
+let refreshAfterExternalPrimaryMutation = false
+
+function reloadAfterExternalPrimaryMutation() {
+  if (!refreshAfterExternalPrimaryMutation || account.primaryMutationBusy
+    || !catalogMounted || !loaded.value || !gatewayAccess.isAvailable) return
+  refreshAfterExternalPrimaryMutation = false
+  void loadData({ preserveProviderDraft: true, preserveDirtySectionDrafts: true })
+}
+
+// The login coordinator can finish while this dialog is open, including when
+// the account binding itself stays unchanged. Refresh its provider snapshot
+// after that shared transaction, without duplicating our own save reloads.
+watch(() => account.primaryMutationBusy, busy => {
+  if (busy) {
+    refreshAfterExternalPrimaryMutation = !primaryMutationPending.value
+    return
+  }
+  reloadAfterExternalPrimaryMutation()
+}, { flush: 'sync', immediate: true })
+
+watch([loaded, () => gatewayAccess.isAvailable], reloadAfterExternalPrimaryMutation)
 
 async function loadInitialData() {
   if (!catalogMounted || loaded.value || !gatewayAccess.isAvailable) return
@@ -832,7 +852,21 @@ async function loadInitialData() {
 
 onMounted(() => {
   catalogMounted = true
+  void account.init()
   void loadInitialData()
+})
+
+watch([
+  () => account.state?.source,
+  () => account.state?.profile?.accountId,
+  () => account.ready,
+  () => account.state?.selectedAccountId,
+  () => account.state?.mediaSources.image,
+  () => account.state?.mediaSources.video,
+], () => {
+  if (loaded.value && catalogMounted && gatewayAccess.isAvailable && !primaryMutationPending.value) {
+    void loadData({ preserveProviderDraft: true, preserveDirtySectionDrafts: true })
+  }
 })
 
 watch(() => gatewayAccess.isAvailable, available => {
@@ -857,6 +891,7 @@ async function loadData(options: {
   preserveDirtySectionDrafts?: boolean
   forceResetModelStrategy?: boolean
   forceResetRouter?: boolean
+  forceResetEnsemble?: boolean
   resetProviderConnection?: boolean
   throwOnError?: boolean
   rebaseSections?: ReadonlySet<string>
@@ -881,7 +916,7 @@ async function loadData(options: {
           memoryCapture: promotedForm.captureDirty.value,
           thinking: thinkingDraftScope.value === 'modelStrategy' && promotedForm.thinkingDirty.value && !options.forceResetModelStrategy,
           router: !options.forceResetModelStrategy && !options.forceResetRouter && routerForm.isDirty.value,
-          ensemble: !options.forceResetModelStrategy && ensembleForm.isDirty.value,
+          ensemble: !options.forceResetModelStrategy && !options.forceResetEnsemble && ensembleForm.isDirty.value,
           fixedModel: !options.forceResetModelStrategy && (
             modelStrategyForm.fixedProviderDirty.value
             || modelStrategyForm.fixedModelDirty.value
@@ -1169,6 +1204,19 @@ const configuredProviders = computed<ConfiguredProviderView[]>(() => {
       lastProbe: lastProbeView(profile.lastProbe),
     })
   }
+  if (account.supported && status.value.tokenRhythmManual) {
+    const manual = status.value.tokenRhythmManual
+    if (!manual.configured) rows.delete('tokenrhythm')
+    else {
+      const previous = rows.get('tokenrhythm')
+      const isActive = active === 'tokenrhythm' && account.state?.source !== 'account'
+      rows.set('tokenrhythm', {
+        providerId: 'tokenrhythm', connectionId: 'tokenrhythm:manual', label: t('account.manualKey'), active: isActive,
+        ready: manual.ready === true, credentialSource: String(manual.credentialSource || 'none'), credentialEnv: String(manual.credentialEnv || ''), endpointSource: previous?.endpointSource || '', reason: String(manual.reason || ''),
+        primaryEligible: !isActive && manual.ready === true, primaryBlockReason: isActive ? 'already_active' : manual.ready ? '' : String(manual.reason || 'credential_missing'), probeModelAvailable: true, lastProbe: previous?.lastProbe || null,
+      })
+    }
+  }
   return Array.from(rows.values()).sort((left, right) => {
     if (left.active !== right.active) return left.active ? -1 : 1
     return left.label.localeCompare(right.label)
@@ -1176,7 +1224,15 @@ const configuredProviders = computed<ConfiguredProviderView[]>(() => {
 })
 
 const configuredProviderIds = computed(() => new Set(
-  configuredProviders.value.map(provider => normalizeProviderId(provider.providerId)),
+  [
+    ...configuredProviders.value.map(provider => normalizeProviderId(provider.providerId)),
+    // Login alone does not create a saved deployment. Account-only connections
+    // enter routing after activation has materialized their primary/profile.
+    ...(account.supported && (
+      (currentProvider.value === 'tokenrhythm' && hasConfiguredPrimaryProvider.value)
+      || storedProfileIds.value.has('tokenrhythm')
+    ) ? ['tokenrhythm'] : []),
+  ],
 ))
 
 const routingProviderOptions = computed(() => {
@@ -1269,6 +1325,7 @@ const selectedProfileStatus = computed(() => configuredProviders.value.find(prov
   normalizeProviderId(provider.providerId) === normalizeProviderId(providerForm.selectedProvider.value)
 )) || null)
 const providerEditorConfig = computed(() => {
+  if (accountEditing.value) return { model: editingPrimaryProvider.value ? config.value.llm?.model || '' : storedProfileConfig('tokenrhythm').model || providerSpec.value?.defaultDirectModel || '' }
   if (editingPrimaryProvider.value) return config.value.llm || {}
   const profile = selectedProfileStatus.value
   const stored = storedProfileConfig(providerForm.selectedProvider.value)
@@ -1301,7 +1358,7 @@ const providerImageGenerationOffer = computed(() => {
     && sameEndpointApiBase(effectiveBaseUrl, spec.defaultBaseUrl),
   )
 })
-const providerFields = computed(() => providerSpec.value?.fields || [])
+const providerFields = computed(() => (providerSpec.value?.fields || []).filter(field => !accountEditing.value || field.name === 'model'))
 const providerCoreFields = computed(() => providerFields.value.filter(f => !isProviderCredentialField(f) && !isProviderAdvancedField(f)))
 const providerAdvancedFields = computed(() => providerFields.value.filter(f => !isProviderCredentialField(f) && isProviderAdvancedField(f)))
 
@@ -1656,7 +1713,7 @@ const providerProbeDisabledReason = computed(() => {
 const providerCredentialPanel = computed<ProviderCredentialPanelState | null>(() => {
   if (!providerSpec.value) return null
   const selectedProviderId = String(providerForm.selectedProvider.value || '').trim().toLowerCase()
-  const primaryCredential = status.value.llmCredentialStatus || {}
+  const primaryCredential = (account.state?.source === 'account' && currentProvider.value === 'tokenrhythm' ? status.value.tokenRhythmManual?.credential : status.value.llmCredentialStatus) || {}
   const savedProviderId = String(primaryCredential.provider || '').trim().toLowerCase()
   const profileCredential = selectedProfileStatus.value
   const savedMatchesSelected = editingPrimaryProvider.value
@@ -1729,7 +1786,7 @@ const providerCredentialPanel = computed<ProviderCredentialPanelState | null>(()
       })
     : (!credentialReady ? t('setup.provider.addKeyToTestHint') : '')
 
-  return {
+  const panel: ProviderCredentialPanelState = {
     providerLabel: providerSpec.value.label || providerForm.selectedProvider.value,
     providerSelected: Boolean(providerForm.selectedProvider.value),
     acceptsApiKey,
@@ -1765,15 +1822,16 @@ const providerCredentialPanel = computed<ProviderCredentialPanelState | null>(()
     // another provider action temporarily locks interactions.
     onHideReveal: () => providerForm.hideRevealedCredential(),
     onReplace: () => {
-      if (!providerInteractionLocked()) providerForm.startCredentialReplace()
+      if (!providerInteractionLocked() && !accountEditing.value) providerForm.startCredentialReplace()
     },
     onCancelReplace: () => {
       if (!providerInteractionLocked()) providerForm.cancelCredentialReplace()
     },
     onRemoveCredential: () => {
-      void removeProviderCredential()
+      if (!accountEditing.value) void removeProviderCredential()
     },
   }
+  return accountEditing.value ? { ...panel, acceptsApiKey: false, requiresApiKey: false, available: account.ready, removable: false, source: 'account', envKey: '', masked: '', revealAllowed: false, revealed: '', apiKeyValue: '', apiKeyEnvValue: '', draftCredentialSource: '', probeReady: account.ready && fieldsReady, reachabilityReady: account.ready, probeDisabledReason: account.ready ? providerProbeDisabledReason.value : t('account.modelUnavailable'), reachabilityDisabledReason: account.ready ? '' : t('account.modelUnavailable'), probeButtonLabel: t('setup.provider.testModel') } : panel
 })
 
 const selectedStoredProfile = computed(() => providerSelectionKind.value === 'profile')
@@ -1865,7 +1923,7 @@ const routerBinding = computed<'follow_primary' | 'custom' | 'legacy'>(() => {
   return 'legacy'
 })
 const ensembleEnabled = computed(() => config.value.llm_ensemble?.enabled === true)
-const resetRecommendedSupported = computed(() => providerConfiguration.resetRecommendedSupported === true)
+const resetRecommendedSupported = computed(() => providerConfiguration.recommendationsSupported === true || providerConfiguration.resetRecommendedSupported === true)
 const recommendedRouterProvider = computed(() => {
   // The recommendation and summary share the saved primary. Existing custom
   // tiers and unsaved provider/tier drafts must not change the reset target.
@@ -1957,6 +2015,10 @@ const providerPanel = computed(() => {
   const panel = providerFormPanel.value
   return {
     ...panel,
+    accountSupported: account.supported,
+    accountPrimary: accountPrimary.value,
+    accountEditing: accountEditing.value,
+    accountReady: account.ready,
     busy: providerInteractionLocked(),
     primaryReady: primaryReady.value,
     // Once a primary provider exists, llm.model is owned by Model Routing.
@@ -2061,7 +2123,7 @@ const routerPanel = routerForm.createPanel({
   discoveredModelsByProvider: computed(() => {
     const catalogs: DiscoveredModelsByProvider = { ...tierModelCatalogs.value }
     const provider = normalizeProviderId(providerForm.selectedProvider.value)
-    if (provider) {
+    if (provider && !separateAccountCatalog(provider)) {
       catalogs[provider] = {
         ...providerForm.connection.value,
         models: providerForm.connection.value.models,
@@ -2101,7 +2163,7 @@ const fixedModelCatalog = computed<DiscoveredModelCatalog>(() => {
     modelStrategyForm.fixedProvider.value || currentProvider.value,
   )
   if (!provider) return emptyFixedModelCatalog
-  if (provider === normalizeProviderId(providerForm.selectedProvider.value)) {
+  if (provider === normalizeProviderId(providerForm.selectedProvider.value) && !separateAccountCatalog(provider)) {
     return {
       ...providerForm.connection.value,
       models: providerForm.connection.value.models,
@@ -2122,6 +2184,52 @@ const modelStrategyPanel = modelStrategyForm.createPanel({
   fixedModelCatalog,
   llmThinking: computed(() => promotedForm.llmThinking.value),
 })
+
+const recommendedEnsembleProvider = computed(() => {
+  const storedProfile = STATIC_B5_PROFILES[ensembleForm.selectionMode.value]
+  const provider = storedProfile?.provider || normalizeProviderId(currentProvider.value)
+  return provider === 'openrouter' || provider === 'tokenrhythm' ? provider : ''
+})
+const recommendations = useModelRecommendations(providerConfiguration, {
+  active: computed(() => loaded.value && gatewayAccess.isAvailable && section.value === 'modelStrategy'),
+  relevantProviders: computed(() => [recommendedRouterProvider.value, recommendedEnsembleProvider.value].filter(Boolean)),
+  draft(kind) {
+    if (kind === 'router') return {
+      dirty: routerForm.isDirty.value,
+      rows: routerPanel.value.tierRows.map(row => ({ role: row.name, provider: row.provider, model: row.model, thinkingLevel: row.thinkingLevel || null })),
+    }
+    const panel = ensemblePanel.value
+    const candidates = panel.scheme === 'preset' && panel.fixedProfile
+      ? [...panel.fixedProfile.proposers, panel.fixedProfile.aggregator]
+      : panel.customCandidates
+    let proposer = 0
+    return {
+      dirty: ensembleForm.isDirty.value,
+      rows: candidates.map(row => ({ role: row.role === 'aggregator' ? 'aggregator' : `proposer_${++proposer}`, provider: row.provider, model: row.model, thinkingLevel: row.thinkingLevel || null })),
+    }
+  },
+  async applied(kind) {
+    await loadData({ preserveProviderDraft: true, preserveDirtySectionDrafts: true, forceResetRouter: kind === 'router', forceResetEnsemble: kind === 'ensemble', throwOnError: true })
+  },
+  async uncertain(error) {
+    if (primaryMutationResultUncertain(error)) {
+      try { await loadData({ preserveFormDrafts: true, throwOnError: true }) } catch { /* Keep the user's draft. */ }
+      pushToast(t('setup.modelStrategy.resultUncertain'), { tone: 'danger' })
+    }
+  },
+})
+const routerRecommendation = computed(() => recommendations.find(recommendedRouterProvider.value, 'router'))
+const ensembleRecommendation = computed(() => recommendations.find(recommendedEnsembleProvider.value, 'ensemble'))
+watch(config, () => {
+  if (loaded.value && gatewayAccess.isAvailable && section.value === 'modelStrategy') {
+    void recommendations.refresh().catch(() => { /* Keep the last recommendation without changing forms. */ })
+  }
+})
+
+function resetRecommendedEnsemble() {
+  if (providerInteractionLocked() || recommendations.saving.value) return Promise.resolve(false)
+  return recommendations.open(recommendedEnsembleProvider.value, 'ensemble')
+}
 
 
 const capabilitiesPanel = capabilitiesForm.createPanel({
@@ -2562,7 +2670,8 @@ function providerProbeFieldLabel(field: FieldSpec): string {
 
 function providerInteractionLocked(): boolean {
   return (
-    providerSavePending.value
+    account.primaryMutationBusy
+    || providerSavePending.value
     || modelStrategyRoutingBusy.value
     || routerResetPending.value
     || primaryMutationPending.value
@@ -2574,6 +2683,7 @@ function providerInteractionLocked(): boolean {
 
 function selectProvider(value: string) {
   if (providerInteractionLocked()) return
+  accountEditing.value = false
   providerForm.selectProvider(value)
 }
 
@@ -2589,6 +2699,7 @@ function resetProviderThinkingDraft() {
 }
 
 function applyConfiguredProviderSelection(value: string) {
+  accountEditing.value = false
   resetProviderThinkingDraft()
   const provider = normalizeProviderId(value)
   if (!provider) return
@@ -2607,12 +2718,36 @@ function applyConfiguredProviderSelection(value: string) {
   // Resolve the selected saved deployment without issuing a chat/probe call.
   // initFromConfig/initStoredProfile bumped the form epoch, so a response from
   // the previously selected row cannot overwrite this provider's catalog.
-  void providerForm.discoverModels({ storedProfile: providerSelectionKind.value === 'profile' })
+  void providerForm.discoverModels({ ...manualCredentialCommand(provider), storedProfile: providerSelectionKind.value === 'profile' })
 }
 
 function selectConfiguredProvider(value: string) {
   if (providerInteractionLocked()) return
   applyConfiguredProviderSelection(value)
+}
+
+function applyAccountProviderSelection() {
+  resetProviderThinkingDraft()
+  accountEditing.value = true
+  providerSelectionKind.value = currentProvider.value === 'tokenrhythm' ? 'primary' : 'profile'
+  const model = editingPrimaryProvider.value
+    ? String(config.value.llm?.model || '')
+    : String(storedProfileConfig('tokenrhythm').model || representativeProviderModel('tokenrhythm'))
+  // Hydrate only public model settings. A retained API Key deployment can have
+  // its own endpoint and proxy; none of those fields belongs to this editor.
+  providerForm.initStoredProfile('tokenrhythm', { model })
+  promotedForm.reseedContextWindow(config.value, 'tokenrhythm', model)
+  if (account.ready) void providerForm.discoverModels({ credentialSource: 'account' })
+}
+
+function requestSelectAccountProvider() {
+  if (providerInteractionLocked() || !account.loggedIn) return
+  restoreProviderCapacityDrafts ??= modelCapacity.captureProviderDrafts('tokenrhythm')
+  providerFixedModelDraftSnapshot.value ??= {
+    provider: modelStrategyForm.fixedProvider.value,
+    model: modelStrategyForm.fixedModel.value,
+  }
+  applyAccountProviderSelection()
 }
 
 async function confirmProviderDraftDiscard(): Promise<boolean> {
@@ -2632,7 +2767,7 @@ async function requestSelectConfiguredProvider(value: string) {
       model: modelStrategyForm.fixedModel.value,
     }
   }
-  if (next === normalizeProviderId(providerForm.selectedProvider.value)) {
+  if (!accountEditing.value && next === normalizeProviderId(providerForm.selectedProvider.value)) {
     // Re-clicking the current row is not a navigation. In particular, do not
     // rehydrate from saved config and silently discard the editor's draft.
     return
@@ -2646,12 +2781,14 @@ async function requestAddProvider(value: string) {
   const next = normalizeProviderId(value)
   if (!next || !(await confirmProviderDraftDiscard())) return
   restoreProviderCapacityDrafts ??= modelCapacity.captureProviderDrafts(next)
+  accountEditing.value = false
   providerForm.selectProvider(next)
   onProviderChange()
 }
 
 function cancelProviderEdit() {
   if (providerInteractionLocked()) return
+  const wasAccountEditing = accountEditing.value
   resetProviderThinkingDraft()
   if (restoreProviderCapacityDrafts) restoreProviderCapacityDrafts()
   else modelCapacity.discard(`provider:${normalizeProviderId(providerForm.selectedProvider.value)}`)
@@ -2663,6 +2800,7 @@ function cancelProviderEdit() {
     providerOwnsFixedModelDraft.value = false
   }
   providerFixedModelDraftSnapshot.value = null
+  if (wasAccountEditing) { applyAccountProviderSelection(); return }
   const selected = normalizeProviderId(providerForm.selectedProvider.value)
   if (selected && configuredProviderIds.value.has(selected)) {
     applyConfiguredProviderSelection(selected)
@@ -2745,6 +2883,7 @@ async function reportPrimaryMutationFailure(error: unknown, options: SaveOptions
 
 function representativeProviderModel(providerId: string): string {
   const provider = normalizeProviderId(providerId)
+  if (provider === 'tokenrhythm') return representativeAccountProviderModel(config.value, catalog.value)
   const savedModel = String(storedProfileConfig(provider).model || '').trim()
   if (savedModel) return savedModel
 
@@ -2904,13 +3043,71 @@ function cancelConfiguredProviderProbe(value: string) {
   configuredProviderProbes.value = next
 }
 
+async function activateAccountProvider() {
+  if (providerInteractionLocked() || !account.ready) return
+  setPrimaryMutationPending(true)
+  try {
+    await account.cancelPrimaryActivation?.()
+    const result = await activateAccountPrimary({
+      setupWorkflow,
+      currentProvider: currentProvider.value,
+      hasStoredProfile: storedProfileIds.value.has('tokenrhythm'),
+      model: representativeProviderModel('tokenrhythm'),
+      providerLabel: providerCatalogLabel,
+      bind: () => selectProviderCredentialSource('account'),
+      refresh: () => loadData({ preserveDirtySectionDrafts: true, throwOnError: true }),
+      onRouterAction: acceptPrimaryRouterAction,
+    })
+    if (result.status === 'success') invalidateReadiness()
+  } catch (error) {
+    if (error instanceof AccountPrimaryActivationError && (error.providerCommitted || error.bindingCommitted)) {
+      pushToast(t(error.bindingCommitted ? 'setup.modelStrategy.savedRefreshFailed' : 'setup.provider.primarySavedAdditionalFailed'), { tone: 'warn' })
+    } else await reportPrimaryMutationFailure(error instanceof AccountPrimaryActivationError ? error.cause : error)
+  } finally { setPrimaryMutationPending(false) }
+}
+
+function separateAccountCatalog(providerId: string): boolean {
+  return account.supported && normalizeProviderId(providerId) === 'tokenrhythm'
+}
+
+function editorCredentialCommand(): { credentialSource?: 'manual' | 'account' } {
+  return accountEditing.value ? { credentialSource: 'account' } : manualCredentialCommand(providerForm.selectedProvider.value)
+}
+
+function manualCredentialCommand(providerId: string): { credentialSource?: 'manual' } {
+  return separateAccountCatalog(providerId) ? { credentialSource: 'manual' } : {}
+}
+
+async function selectManualProviderSource(providerId: string): Promise<void> {
+  if (!separateAccountCatalog(providerId) || account.state?.source === 'manual') return
+  await selectProviderCredentialSource('manual')
+}
+
+async function selectProviderCredentialSource(source: 'manual' | 'account'): Promise<void> {
+  try {
+    await account.selectSource(source)
+  } catch (error) {
+    // A provider mutation may already have committed. Reconcile its identity so an
+    // explicit retry selects the source without replaying that mutation.
+    await loadData({ preserveFormDrafts: true, throwOnError: true }).catch(() => {})
+    throw error
+  }
+}
+
 async function activateProvider(value: string) {
   if (providerInteractionLocked()) return
   const providerId = normalizeProviderId(value)
   const row = configuredProviders.value.find(item => normalizeProviderId(item.providerId) === providerId)
   if (!providerId || !row?.primaryEligible || row.active) return
+  if (providerId === 'tokenrhythm' && currentProvider.value === 'tokenrhythm' && account.supported && account.state?.source === 'account') {
+    setPrimaryMutationPending(true)
+    try { await account.cancelPrimaryActivation?.(); await account.selectSource('manual'); await loadData({ preserveDirtySectionDrafts: true, throwOnError: true }); invalidateReadiness() }
+    catch (error) { await reportPrimaryMutationFailure(error) }
+    finally { setPrimaryMutationPending(false) }
+    return
+  }
   providerActivationRequestPending = true
-  primaryMutationPending.value = true
+  setPrimaryMutationPending(true)
   let acknowledged = false
   const previousBinding = routerBinding.value
   const replacesRouter = primarySwitchReplacesRouter(providerId, currentProvider.value)
@@ -2923,12 +3120,15 @@ async function activateProvider(value: string) {
       error: '',
     }
     try {
+      await account.cancelPrimaryActivation?.()
       const transition = await submitPrimaryProviderTransition({
         providerId,
+        ...manualCredentialCommand(providerId),
         imageGenerationIntent: 'preserve',
       }, command => setupWorkflow.profile.activateProfile(command), providerCatalogLabel)
       if (!transition) return
       acknowledged = true
+      await selectManualProviderSource(providerId)
       acceptPrimaryRouterAction(transition.routerAction)
       await loadData({
         preserveDirtySectionDrafts: true,
@@ -2946,7 +3146,7 @@ async function activateProvider(value: string) {
       providerId: '', phase: 'idle', models: [], suggestedModel: '', error: '',
     }
     providerActivationRequestPending = false
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
@@ -3045,7 +3245,7 @@ function updateFixedModel(value: string) {
 }
 
 function updateProviderField(name: string, value: unknown) {
-  if (providerInteractionLocked()) return
+  if (providerInteractionLocked() || (accountEditing.value && name !== 'model')) return
   if (name === 'model' && editingPrimaryProvider.value && hasConfiguredPrimaryProvider.value) {
     if (providerFixedModelDraftSnapshot.value == null) {
       providerFixedModelDraftSnapshot.value = {
@@ -3134,13 +3334,14 @@ async function removeProviderCredential() {
 // form values. Never gates saving. Only the explicit model test needs a model;
 // endpoint reachability can run before the user chooses one.
 async function probeProviderConnection(mode: 'reachability' | 'model' = 'reachability') {
-  if (providerInteractionLocked()) return
+  if (providerInteractionLocked() || (accountEditing.value && !account.ready)) return
   const credentialPanel = providerCredentialPanel.value
   if (!credentialPanel) return
   if (mode === 'reachability' ? !credentialPanel.reachabilityReady : !credentialPanel.probeReady) return
   const storedProfileDraft = selectedStoredProfile.value && providerForm.isDirty.value
   const persistedStoredProfile = selectedStoredProfile.value && !storedProfileDraft
   await providerForm.probeConnection({
+    ...editorCredentialCommand(),
     defaultModel: selectedStoredProfile.value
       ? providerProbeModel.value
       : currentFormModelValue() || providerSpec.value?.defaultModel || '',
@@ -3157,9 +3358,10 @@ async function probeProviderConnection(mode: 'reachability' | 'model' = 'reachab
 }
 
 async function refreshProviderModels() {
-  if (providerInteractionLocked()) return
+  if (providerInteractionLocked() || (accountEditing.value && !account.ready)) return
   const storedProfileDraft = selectedStoredProfile.value && providerForm.isDirty.value
   await providerForm.discoverModels({
+    ...editorCredentialCommand(),
     storedProfile: selectedStoredProfile.value && !storedProfileDraft,
     draftProfile: storedProfileDraft,
     forceRefresh: true,
@@ -3195,7 +3397,8 @@ async function removeProviderProfile(providerId: string) {
   // Defend against stale callers as well as the rendered-list filter. A
   // Router/Ensemble deployment status is not proof that an llm_profile exists,
   // so never show a confirmation or issue a destructive RPC for it.
-  if (!row.active && !storedProfileIds.value.has(provider)) return
+  const accountOwnsPrimary = provider === 'tokenrhythm' && currentProvider.value === provider && account.state?.source === 'account'
+  if (!row.active && !storedProfileIds.value.has(provider) && !accountOwnsPrimary) return
   if (row.active && !primaryProviderRemovalSupported.value) return
   const replacement = row.active
     ? configuredProviders.value.find(item => (
@@ -3209,7 +3412,7 @@ async function removeProviderProfile(providerId: string) {
     return
   }
   const imageUsedProfileCredential = imageGenerationUsesProfileCredential(provider)
-  primaryMutationPending.value = true
+  setPrimaryMutationPending(true)
   try {
   if (!(await confirmProviderDraftDiscard())) return
   const baseConfirmationBody = row.active
@@ -3226,7 +3429,9 @@ async function removeProviderProfile(providerId: string) {
     primaryLabel: t('setup.provider.removeConfirmPrimary'),
   })
   if (!ok) return
+  let removalAcknowledged = false
   try {
+    if (row.active) await account.cancelPrimaryActivation?.()
     if (row.active && replacement) {
       // Removing the active profile keeps the existing removal contract. The
       // replacement is promoted atomically by the Gateway; router conflict
@@ -3234,12 +3439,16 @@ async function removeProviderProfile(providerId: string) {
       await setupWorkflow.profile.removeActiveProfile({
         providerId: provider,
         replacementProviderId: replacement.providerId,
+        ...manualCredentialCommand(replacement.providerId),
         ...imageGenerationIntentPayload(replacement.providerId, {
           respectProviderEditorChoice: false,
         }),
       })
+      removalAcknowledged = true
+      await selectManualProviderSource(replacement.providerId)
     } else {
       await setupWorkflow.profile.removeProfile(provider)
+      removalAcknowledged = true
     }
     await loadData({ preserveDirtySectionDrafts: true, throwOnError: true })
     const providerLabel = providerCatalogLabel(provider)
@@ -3265,7 +3474,7 @@ async function removeProviderProfile(providerId: string) {
       }), { tone: 'warn' })
     }
   } catch (err) {
-    pushToast(saveFailedMessage(err), { tone: 'danger' })
+    pushToast(removalAcknowledged ? t('setup.provider.primarySavedAdditionalFailed') : saveFailedMessage(err), { tone: removalAcknowledged ? 'warn' : 'danger' })
     // A transport failure can arrive after the gateway committed the atomic
     // mutation but before its response reached this tab. Reconcile the saved
     // provider list without discarding unrelated settings drafts.
@@ -3274,7 +3483,7 @@ async function removeProviderProfile(providerId: string) {
     }
   }
   } finally {
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
@@ -3328,14 +3537,6 @@ function routingModeForStrategy(strategy: ModelStrategy): 'direct' | 'router' | 
   return 'direct'
 }
 
-function ensembleLineupIdentity(provider: unknown, model: unknown): string {
-  const normalizedProvider = normalizeProviderId(provider)
-  const normalizedModel = String(model || '').trim()
-  return normalizedProvider && normalizedModel
-    ? `${normalizedProvider}\n${normalizedModel}`
-    : ''
-}
-
 /**
  * A fresh Ensemble selection is a draft when its lineup is not runnable yet.
  * The mode card must still open the editor so the user can add the second
@@ -3344,36 +3545,17 @@ function ensembleLineupIdentity(provider: unknown, model: unknown): string {
  */
 function ensembleLineupReady(): boolean {
   const selectionMode = String(ensembleForm.selectionMode.value || '').trim()
-  // OpenRouter and TokenRhythm have a server-owned fixed B5 lineup. Their
-  // candidates are intentionally not copied into the custom editor, so the
-  // mode transition can be committed without a local candidate array.
-  if (selectionMode in STATIC_B5_PROFILES || staticB5ModeForProvider(currentProvider.value)) return true
-
-  const identities = new Set<string>()
-  for (const candidate of ensembleForm.candidates.value || []) {
-    if (candidate.enabled === false || String(candidate.role || '').trim().toLowerCase() === 'aggregator') continue
-    const identity = ensembleLineupIdentity(candidate.provider, candidate.model)
-    if (identity) identities.add(identity)
-  }
-  for (const model of ensembleForm.modelOptions.value || []) {
-    const identity = ensembleLineupIdentity(
-      String(model || '').includes('/') ? 'openrouter' : currentProvider.value,
-      model,
-    )
-    if (identity) identities.add(identity)
-  }
-  return identities.size >= 2
+  // Static/dynamic plans own their lineup; a custom draft is independent of
+  // the primary provider's preset support and of legacy model_options.
+  if (selectionMode in STATIC_B5_PROFILES || selectionMode === ROUTER_DYNAMIC_SELECTION_MODE) return true
+  return ensembleForm.draftLineupIssue() === null
 }
 
-function ensembleLineupHint(): string {
-  const proposerCount = (ensembleForm.candidates.value || []).filter(candidate => (
-    candidate.enabled !== false
-    && String(candidate.role || '').trim().toLowerCase() !== 'aggregator'
-    && ensembleLineupIdentity(candidate.provider, candidate.model)
-  )).length
-  return proposerCount > 0
-    ? t('setup.modelStrategy.ensembleMinimum')
-    : t('setup.modelStrategy.ensembleEmpty')
+function ensembleLineupHint(issue: EnsembleLineupIssue): string {
+  if (issue.kind === 'maximum') return t('setup.modelStrategy.ensembleMaximum', { max: CUSTOM_B5_MAX_PROPOSERS })
+  if (issue.kind === 'aggregators') return t('setup.modelStrategy.ensembleAggregatorMaximum', { max: 1 })
+  if (issue.kind === 'invalid') return t('errors.onboarding.ensemble')
+  return t('setup.modelStrategy.ensembleMinimumCount', { min: CUSTOM_B5_MIN_PROPOSERS, count: issue.proposerCount })
 }
 
 async function setModelStrategy(strategy: ModelStrategy) {
@@ -3411,6 +3593,12 @@ async function setModelStrategy(strategy: ModelStrategy) {
       || ensembleRoutingState.candidates.length > 0
       || ensembleRoutingState.modelOptions.length > 0
     )
+    const seededFirstStaticPlan = (
+      !hasExistingEnsembleDraft
+      && config.value.llm_ensemble?.selection_configured === false
+      && ensembleForm.selectionMode.value in STATIC_B5_PROFILES
+      && ensembleRoutingState.selectionMode === CUSTOM_B5_SELECTION_MODE
+    )
     if (hasExistingEnsembleDraft || (strategy === 'ensemble' && ensembleLineupReady())) {
       ensembleForm.restoreRoutingModeDetails(ensembleRoutingState)
     }
@@ -3420,7 +3608,9 @@ async function setModelStrategy(strategy: ModelStrategy) {
     // two distinct models for Ensemble. Keep the choice local and expose the
     // lineup editor; the eventual Save will validate the completed snapshot.
     // This avoids rejecting the user before they can add the second model.
-    if (strategy === 'ensemble' && !ensembleLineupReady()) return
+    // A fresh static plan is materialized by this RPC, not by copying a
+    // temporary preset into the draft. Its empty pre-activation state is valid.
+    if (strategy === 'ensemble' && !seededFirstStaticPlan && !ensembleLineupReady()) return
 
     let response
     let replacedRouter = false
@@ -3460,6 +3650,7 @@ async function setModelStrategy(strategy: ModelStrategy) {
 
 async function resetRecommendedRouter(): Promise<boolean> {
   if (routingSummary.value.resetDisabledReason || !recommendedRouterProvider.value) return false
+  if (recommendations.supported.value) return recommendations.open(recommendedRouterProvider.value, 'router')
   const providerId = recommendedRouterProvider.value
   routerResetPending.value = true
   let acknowledged = false
@@ -3577,6 +3768,12 @@ function resetEnsembleCandidates() {
 
 function setEnsembleScheme(scheme: 'preset' | 'custom') {
   if (providerInteractionLocked()) return
+  if (scheme === 'preset' && recommendations.supported.value) {
+    // The existing preset selector explicitly chooses the primary provider's
+    // plan; the separate recommendation button updates the stored plan's provider.
+    void recommendations.open(normalizeProviderId(currentProvider.value), 'ensemble')
+    return
+  }
   ensembleForm.setScheme(scheme, staticB5ModeForProvider(currentProvider.value))
   routerForm.setEnsembleContext(ensembleForm.selectionMode.value, ensembleForm.enabled.value)
 }
@@ -4019,12 +4216,84 @@ function saveProviderAndActivate(): Promise<boolean> {
   return saveProvider({ activate: true })
 }
 
+async function saveAccountProvider(options: SaveOptions): Promise<boolean> {
+  const scope = 'provider:tokenrhythm'
+  if (!account.ready || !modelCapacity.valid(scope)) {
+    pushToast(t(!account.ready ? 'account.modelUnavailable' : 'setup.capacity.invalid'), { tone: 'danger' })
+    return false
+  }
+  const primary = editingPrimaryProvider.value
+  const ownsModel = primary && providerOwnsFixedModelDraft.value
+  const model = currentFormModelValue()
+  const fields = primary ? {
+    ...promotedForm.providerPatches(),
+    ...(thinkingDraftScope.value === 'provider' ? promotedForm.thinkingPatch() ?? {} : {}),
+    ...(ownsModel && modelStrategyForm.fixedModelDirty.value ? { 'llm.model': model } : {}),
+  } : {}
+  const contextPatch = model ? promotedForm.contextWindowPatch('tokenrhythm', model) : null
+  const profileModelChanged = !primary && providerForm.isDirty.value
+  providerSavePending.value = true
+  setPrimaryMutationPending(true)
+  let wrote = false
+  let restartRequired = false
+  try {
+    // Model policy is shared by provider identity, while credential selection
+    // remains unchanged. Never run a configure/activate credential mutation.
+    if (Object.keys(fields).length) {
+      restartRequired ||= await patchConfig(fields)
+      wrote = true
+      if ('llm.thinking' in fields) promotedForm.acceptLlmThinking(fields['llm.thinking'])
+    }
+    if (profileModelChanged) {
+      const existing = storedProfileIds.value.has('tokenrhythm')
+      const restart = await deepPatchConfig({ llm_profiles: { tokenrhythm: {
+        model,
+        ...(!existing ? { credential_source: 'account' } : {}),
+      } } })
+      restartRequired ||= restart
+      wrote = true
+    }
+    if (contextPatch) {
+      const restart = await deepPatchConfig(contextPatch)
+      restartRequired ||= restart
+      wrote = true
+    }
+    await modelCapacity.save(scope, async patch => {
+      const restart = await deepPatchConfig(patch)
+      restartRequired ||= restart
+      wrote = true
+      return restart
+    })
+    restoreProviderCapacityDrafts = null
+    providerThinkingDraftSnapshot = null
+    if (ownsModel) {
+      providerOwnsFixedModelDraft.value = false
+      providerFixedModelDraftSnapshot.value = null
+    }
+    if (options.reload !== false) {
+      await loadData({ preserveDirtySectionDrafts: true, forceResetModelStrategy: ownsModel, throwOnError: true })
+      applyAccountProviderSelection()
+    }
+    saveToast(options, t(restartRequired ? 'setup.toast.providerSavedRestart' : 'setup.toast.providerSaved'))
+    return true
+  } catch (error) {
+    saveToast(options, wrote
+      ? `${t('setup.capacity.providerPartialSaved')} ${saveFailedMessage(error)}`
+      : saveFailedMessage(error), { tone: wrote ? 'warn' : 'danger' })
+    return false
+  } finally {
+    providerSavePending.value = false
+    setPrimaryMutationPending(false)
+  }
+}
+
 async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
   if (providerInteractionLocked()) return false
   if (!providerForm.selectedProvider.value) {
     pushToast(t('setup.toast.chooseProvider'), { tone: 'danger' })
     return false
   }
+  if (accountEditing.value) return saveAccountProvider(options)
   const capacityScope = `provider:${normalizeProviderId(providerForm.selectedProvider.value)}`
   if (!modelCapacity.valid(capacityScope)) {
     pushToast(t('setup.capacity.invalid'), { tone: 'danger' })
@@ -4039,7 +4308,7 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
     && !options.activate
   if (settingsOnly) {
     providerSavePending.value = true
-    primaryMutationPending.value = true
+    setPrimaryMutationPending(true)
     let thinkingAcknowledged = false
     let writesCompleted = false
     let restartRequired = false
@@ -4080,7 +4349,7 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
       return false
     } finally {
       providerSavePending.value = false
-      primaryMutationPending.value = false
+      setPrimaryMutationPending(false)
     }
   }
   // A saved identity with an unavailable primary is still a first usable
@@ -4150,7 +4419,7 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
     providerFixedModelDraftSnapshot.value = null
   }
   providerSavePending.value = true
-  primaryMutationPending.value = true
+  setPrimaryMutationPending(true)
   // Snapshot all provider-owned patches before a conflict dialog can yield.
   const providerPatches: Record<string, unknown> = {
     ...promotedForm.providerPatches(),
@@ -4183,10 +4452,16 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
       if (activateProfile) {
         const transition = await submitPrimaryProviderTransition({
           ...payload,
+          ...manualCredentialCommand(selectedProviderId),
           ...imageGenerationIntentPayload(selectedProviderId),
-        }, command => setupWorkflow.profile.upsertAndActivateProfile(command), providerCatalogLabel)
+        }, async command => {
+          await account.cancelPrimaryActivation?.()
+          return setupWorkflow.profile.upsertAndActivateProfile(command)
+        }, providerCatalogLabel)
         if (!transition) return false
+        primaryAcknowledged = true
         restartRequired ||= transition.result?.restartRequired === true
+        await selectManualProviderSource(selectedProviderId)
         resolvedRouterAction = transition.routerAction
         replacedRouter = primarySwitchReplacesRouter(selectedProviderId, previousProvider)
         acceptPrimaryRouterAction(resolvedRouterAction)
@@ -4227,10 +4502,16 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
     // replace-primary flow: the legacy configure RPC atomically swaps the
     // provider, credential, endpoint, and default model after verification.
     const payload = providerConfigurePayload(options.includeProviderModelDraft === true)
-    const transition = await submitPrimaryProviderTransition(payload, command => setupWorkflow.provider.configurePrimary(command), providerCatalogLabel)
+    const transition = await submitPrimaryProviderTransition(payload, async command => {
+      await account.cancelPrimaryActivation?.()
+      return setupWorkflow.provider.configurePrimary(command)
+    }, providerCatalogLabel)
     if (!transition) return false
     restartRequired ||= transition.result?.restartRequired === true
     primaryAcknowledged = true
+    // Editing a saved manual connection alongside a healthy account does not
+    // activate it. First-use/recovery and explicit activation do select it.
+    if (options.activate || !primaryReady.value) await selectManualProviderSource(selectedProviderId)
     resolvedRouterAction = transition.routerAction
     replacedRouter = primarySwitchReplacesRouter(selectedProviderId, previousProvider)
     acceptPrimaryRouterAction(resolvedRouterAction)
@@ -4302,7 +4583,7 @@ async function saveProvider(options: SaveOptions = {}): Promise<boolean> {
     return false
   } finally {
     providerSavePending.value = false
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
@@ -4379,7 +4660,7 @@ async function saveRouter() {
     return
   }
   if (providerInteractionLocked()) return
-  primaryMutationPending.value = true
+  setPrimaryMutationPending(true)
   let routingAcknowledged = false
   try {
     if (routerForm.routingDirty.value) {
@@ -4394,18 +4675,22 @@ async function saveRouter() {
       pushToast(primaryMutationResultUncertain(err) ? message : `${message} ${saveFailedMessage(err)}`, { tone: 'warn' })
     } else await reportSaveFailure(err, {})
   } finally {
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
 async function saveEnsemble() {
   if (providerInteractionLocked()) return
-  primaryMutationPending.value = true
+  const { params, issue } = ensembleForm.prepareSave(config.value.llm_ensemble || {})
+  if (issue) {
+    pushToast(ensembleLineupHint(issue), { tone: 'danger' })
+    return
+  }
+  setPrimaryMutationPending(true)
   try {
     // Partial payload: only the keys the user actually changed; the gateway
     // keeps current values for everything omitted. No restart — the turn
     // loop reads [llm_ensemble] live.
-    const params = ensembleForm.payload()
     if (Object.keys(params).length) {
       await setupWorkflow.capability.configureEnsemble(params)
     }
@@ -4413,7 +4698,7 @@ async function saveEnsemble() {
   } catch (err) {
     await reportSaveFailure(err, {})
   } finally {
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
@@ -4428,7 +4713,8 @@ async function saveModelStrategy(options: SaveOptions & {
   const fixedProviderChanged = modelStrategyForm.fixedProviderDirty.value
   const fixedProviderId = normalizeProviderId(modelStrategyForm.fixedProvider.value)
   const fixedModel = modelStrategyForm.fixedModel.value.trim()
-  const ensemblePayload = JSON.parse(JSON.stringify(ensembleForm.payload()))
+  const { params: ensembleParams, issue: ensembleIssue } = ensembleForm.prepareSave(config.value.llm_ensemble || {})
+  const ensemblePayload = JSON.parse(JSON.stringify(ensembleParams))
   const hasRouterWork = Boolean(routerRoutingPayload) || Object.keys(routerVisualPatches).length > 0
   const hasFixedModelWork = fixedProviderChanged || Object.keys(fixedModelPatches).length > 0
   const hasEnsembleWork = Object.keys(ensemblePayload).length > 0
@@ -4450,11 +4736,11 @@ async function saveModelStrategy(options: SaveOptions & {
     saveToast(options, t('setup.toast.chooseProvider'), { tone: 'danger' })
     return false
   }
-  if (hasEnsembleWork && ensembleForm.enabled.value && !ensembleLineupReady()) {
+  if (ensembleIssue) {
     // Keep this client-side guard aligned with the Gateway's runtime
     // requirement. It prevents a predictable rejected write and leaves the
     // lineup draft intact for the user to complete.
-    saveToast(options, ensembleLineupHint(), { tone: 'danger' })
+    saveToast(options, ensembleLineupHint(ensembleIssue), { tone: 'danger' })
     return false
   }
 
@@ -4531,8 +4817,9 @@ async function saveModelStrategy(options: SaveOptions & {
     if (cancelled) options.onCancelled?.(savedSections)
     saveToast(options, message, { tone: cancelled ? 'info' : 'warn' }, restartRequired)
   }
-  primaryMutationPending.value = true
+  setPrimaryMutationPending(true)
   try {
+    if (fixedProviderChanged) await account.cancelPrimaryActivation?.()
     if (hasRouterWork) {
       if (routerRoutingPayload) {
         const result = await setupWorkflow.capability.configureRouter(routerRoutingPayload)
@@ -4557,9 +4844,13 @@ async function saveModelStrategy(options: SaveOptions & {
       let restart = false
       if (fixedProviderChanged) {
         const providerId = fixedProviderId
+        // Routing chooses a provider, not a new billing source. A retained
+        // manual profile may still be using the explicitly selected account.
+        const manualSource = account.state?.source !== 'account'
         primaryActivationAttempted = true
         const transition = await submitPrimaryProviderTransition({
           providerId, model: fixedModel, imageGenerationIntent: 'preserve',
+          ...(manualSource ? manualCredentialCommand(providerId) : {}),
         }, command => setupWorkflow.profile.activateProfile(command), providerCatalogLabel)
         if (!transition) {
           if (savedAny) await refreshPartialSave(undefined, true)
@@ -4567,6 +4858,9 @@ async function saveModelStrategy(options: SaveOptions & {
           return false
         }
         restart = transition.result?.restartRequired === true
+        fixedSaved = true
+        savedAny = true
+        if (manualSource) await selectManualProviderSource(providerId)
       } else {
         restart = await patchConfig(fixedModelPatches)
       }
@@ -4611,7 +4905,7 @@ async function saveModelStrategy(options: SaveOptions & {
     }
     return false
   } finally {
-    primaryMutationPending.value = false
+    setPrimaryMutationPending(false)
   }
 }
 
@@ -4736,6 +5030,13 @@ async function copyConfigPath() {
     memoryPanel,
     modelStrategyPanel,
     resetRecommendedRouter,
+    resetRecommendedEnsemble,
+    routerRecommendation,
+    ensembleRecommendation,
+    recommendationPreview: recommendations.preview,
+    recommendationSaving: recommendations.saving,
+    closeRecommendationPreview: recommendations.close,
+    applyRecommendation: recommendations.apply,
     routerPanel,
     ensemblePanel,
     capabilitiesPanel,
@@ -4762,6 +5063,7 @@ async function copyConfigPath() {
     selectProvider,
     selectConfiguredProvider,
     requestSelectConfiguredProvider,
+    requestSelectAccountProvider,
     requestAddProvider,
     cancelProviderEdit,
     setAutoSessionTitles,
@@ -4803,6 +5105,7 @@ async function copyConfigPath() {
     probeConfiguredProvider,
     cancelConfiguredProviderProbe,
     activateProvider,
+    activateAccountProvider,
     removeProviderProfile,
     revealProviderCredential,
     removeProviderCredential,

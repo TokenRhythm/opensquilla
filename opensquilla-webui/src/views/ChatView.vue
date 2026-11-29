@@ -170,6 +170,8 @@
           :loading="historyState.loadingEarlier"
           :blocked="historyState.loading"
           :error="historyState.loadEarlierError"
+          :failure="historyState.loadEarlierFailure"
+          :metadata-limited="historyState.metadataLimited"
           :canonical-available="historyState.canonicalAvailable"
           :canonical-complete="historyState.canonicalComplete"
           :cursor="historyState.oldestCursor"
@@ -190,6 +192,14 @@
         <div v-if="findContextMessages" class="chat-find-context" role="status">
           <span>{{ t('chat.find.historyContext') }}</span>
           <button type="button" @click="chatFind.close()">{{ t('chat.find.returnToConversation') }}</button>
+        </div>
+        <div
+          v-if="findContextMessages && findPresentation.metadataLimited.value"
+          class="chat-find-context"
+          role="status"
+          data-testid="chat-find-metadata-limited"
+        >
+          <span>{{ t('chat.earlierHistoryFailure.metadataLimited') }}</span>
         </div>
         <div v-if="findPresentation.sourceSnippet.value" class="chat-find-context" role="status">
           <span>{{ findPresentation.sourceSnippet.value }}</span>
@@ -849,8 +859,9 @@ import { useLocalPathDraft } from '@/composables/chat/useLocalPathDraft'
 import { useChatElevatedMode } from '@/composables/chat/useChatElevatedMode'
 import { useChatFeatureToggles } from '@/composables/chat/useChatFeatureToggles'
 import { useChatSessionRouting } from '@/composables/chat/useChatSessionRouting'
+import { useLastManualChatSelection, type LastManualChatSelection } from '@/composables/chat/useLastManualChatSelection'
 import { useStableStopControl } from '@/composables/chat/useStableStopControl'
-import { useNewTaskModelSelection, type NewTaskModelSelection } from '@/composables/chat/useNewTaskModelSelection'
+import { readDraftRoutingMode, useNewTaskModelSelection, type NewTaskModelSelection } from '@/composables/chat/useNewTaskModelSelection'
 import { SESSION_ROUTING_KEY, type SessionRouting } from '@/modules/sessionRouting'
 import { USAGE_REPORTING_KEY, type UsageReporting } from '@/modules/usageReporting'
 import SkillLoadStatus from '@/components/chat/SkillLoadStatus.vue'
@@ -876,7 +887,8 @@ import { useChatHistory } from '@/composables/chat/useChatHistory'
 import ChatDeliveryRecoveryStatus from '@/components/chat/ChatDeliveryRecoveryStatus.vue'
 import { useChatHistoryDetails } from '@/composables/chat/useChatHistoryDetails'
 import { useChatMarkdownExport } from '@/composables/chat/useChatMarkdownExport'
-import { useChatMessageActions } from '@/composables/chat/useChatMessageActions'
+import { recoverMessageAttachments } from '@/utils/chat/regenerateAttachments'
+import { useChatMessageActions, type RegenerateInputPayload } from '@/composables/chat/useChatMessageActions'
 import { useChatMessageContent } from '@/composables/chat/useChatMessageContent'
 import {
   resolveChatHeaderTitle,
@@ -2075,6 +2087,7 @@ watch(
 )
 
 let sendCurrentInput: () => void = () => {}
+let sendRegeneratedInput: (payload: RegenerateInputPayload, isCurrent: () => boolean) => Promise<boolean> = async () => false
 let sendAutomaticInput: () => void = () => {}
 let sendUsageBarrierReplay: (payload: {
   text: string
@@ -2342,12 +2355,29 @@ const sessionRoutingAvailable = computed(() => {
     && gatewayAccess.isAuthenticated
     && sessionRouting.available()
 })
+const lastManualChatSelection = useLastManualChatSelection({
+  ...(props.embedded ? { storage: props.draftStorage ?? null } : {}),
+})
+let draftInitialSelection: { key: string; selection: LastManualChatSelection | null } | null = null
+function manualSelectionForNewDraft(): LastManualChatSelection | null {
+  if (!isDraftSurface()) return null
+  if (draftInitialSelection?.key !== sessionKey.value) {
+    // Read once per new draft so its mode and pin come from the same manual
+    // selection, including a later choice in another tab or mounted composer.
+    draftInitialSelection = { key: sessionKey.value, selection: lastManualChatSelection.readLatest() }
+  }
+  return draftInitialSelection.selection
+}
 const chatSessionRouting = useChatSessionRouting({
   routing: sessionRouting,
   sessionKey,
   connectionEpoch: computed(() => gatewayAccess.subscriptionEpoch),
   modelSelectionCapable: computed(() => gatewayAccess.sessionsRoutingModelSelection && sessionRoutingAvailable.value),
   globalMode: globalModelRoutingMode,
+  recoveredDraftMode: () => readDraftRoutingMode(
+    sessionKey.value, props.embedded ? props.draftStorage ?? null : undefined,
+  ),
+  lastManualMode: () => manualSelectionForNewDraft()?.mode ?? null,
   globalImageInputAdmission,
   globalImageInputAdmissionReason,
   capabilitiesByMode: modelRoutingCapabilitiesByMode,
@@ -2369,6 +2399,10 @@ const {
 } = chatSessionRouting
 const newTaskModel = useNewTaskModelSelection({
   ...(props.embedded ? { storage: props.draftStorage ?? null } : {}),
+  initialSelection: () => {
+    const selection = manualSelectionForNewDraft()
+    return selection?.mode === 'off' ? selection.model : null
+  },
   catalog: injectedProviderConfiguration,
   catalogAvailable: computed(() => gatewayAccess.isAvailable && gatewayAccess.isAuthenticated
     && (gatewayAccess.chatSendInitialModel || chatSessionRouting.modelSelectionSupported.value)),
@@ -2412,8 +2446,8 @@ watch(
   ([selection, available]) => {
     // A recovered draft pin was an explicit single-model choice. Reapply its
     // local strategy before sending, without changing the gateway default.
-    if (selection && available && isProvisionalDraftSession() && initialRoutingMode.value === null) {
-      void chatSessionRouting.setMode('off')
+    if (selection && available && isProvisionalDraftSession()) {
+      void chatSessionRouting.restoreDraftModelMode()
     }
   },
   { immediate: true },
@@ -2876,6 +2910,8 @@ const voiceReady = computed(() => voiceCapability.data.value?.audioConfigured ==
 const { readMessageText } = useChatMessageContent(sessionKey)
 const messageActionSessionIdentity = () => JSON.stringify([sessionKey.value, currentEpoch.value])
 const chatMessageActions = useChatMessageActions({
+  pendingAttachments,
+  attachmentWorkBusy: () => attachmentWorkBusy.value,
   sessionIdentity: messageActionSessionIdentity,
   readMessageText,
   selectedSkills,
@@ -2887,7 +2923,9 @@ const chatMessageActions = useChatMessageActions({
   sanitizeCopyText,
   stripTimePrefix,
   autoResizeTextarea,
-  sendCurrentInput: () => sendCurrentInput(),
+  readAttachments: (message, signal) => recoverMessageAttachments(artifactWorkbench.content, message, sessionKey.value, signal),
+  sendRegeneratedInput: (payload, isCurrent) => sendRegeneratedInput(payload, isCurrent),
+  notifyAttachmentRecoveryFailed: name => pushToast(t('chat.toast.couldNotReadFile', { name }), { tone: 'danger' }),
   sendUsageBarrierReplay: payload => sendUsageBarrierReplay(payload),
   focusComposer: () => composerRef.value?.focusTextarea(),
   pendingForkBeforeMessageId,
@@ -2897,9 +2935,9 @@ const chatMessageActions = useChatMessageActions({
     && !deliveryBlockedReason.value
   ),
   notifyDeliveryBlocked: () => {
-    if (deliveryBlockedReason.value) {
-      pushToast(deliveryBlockedReason.value, { tone: 'info' })
-    }
+    const reason = deliveryBlockedReason.value || composerSendBlockedMessage.value
+      || (attachmentWorkBusy.value ? t('chat.toast.waitAttachments') : '')
+    if (reason) pushToast(reason, { tone: 'info' })
   },
   notifyMessagePending: () => pushToast(t('chat.toast.messageStillSaving'), { tone: 'info' }),
   notifyEditBlocked: () => pushToast(t('chat.pending.editWhileStreaming'), { tone: 'info' }),
@@ -4121,6 +4159,7 @@ const {
   recoverResponseHandoffs,
 } = chatSend
 sendUsageBarrierReplay = dispatchUsageBarrierReplay
+sendRegeneratedInput = chatSend.sendRegeneratedInput
 void recoverResponseHandoffs()
 watch(
   [() => gatewayAccess.availability, sessionKey],
@@ -5471,18 +5510,50 @@ function runComposerSandboxSetupInBackground(): void {
   composerSandboxSetupOpen.value = false
 }
 
+let manualSelectionOperation = 0
+let rememberedManualSelectionOperation = 0
+
+async function applyManualComposerSelection(
+  mode: ModelRoutingMode,
+  apply: () => Promise<boolean>,
+  expectedModel?: NewTaskModelSelection | null,
+) {
+  const operation = ++manualSelectionOperation
+  const key = sessionKey.value
+  const epoch = gatewayAccess.subscriptionEpoch
+  const wasDraft = isProvisionalDraftSession()
+  // Reserve the choice order before the RPC, across all views sharing storage.
+  const token = await lastManualChatSelection.beginSelection()
+  if (operation !== manualSelectionOperation || key !== sessionKey.value
+    || epoch !== gatewayAccess.subscriptionEpoch || wasDraft !== isProvisionalDraftSession()) return
+  const updated = await apply()
+  // Only an applied picker action can update the next-chat preference. An
+  // async response must not capture another session or a later picker action.
+  if (!updated || operation < rememberedManualSelectionOperation || key !== sessionKey.value
+    || epoch !== gatewayAccess.subscriptionEpoch || wasDraft !== isProvisionalDraftSession()
+    || modelRoutingMode.value !== mode) return
+  const model = composerModelSelection.value
+  if (expectedModel !== undefined && (model?.model !== expectedModel?.model
+    || model?.provider !== expectedModel?.provider)) return
+  rememberedManualSelectionOperation = operation
+  await lastManualChatSelection.remember({
+    mode,
+    model: mode === 'off' && model?.provider
+      ? { model: model.model, provider: model.provider } : null,
+  }, token)
+}
+
 async function setComposerSessionRoutingMode(mode: ModelRoutingMode) {
   if (preparingHostSession.value || goalBusy.value) return
-  await newTaskModel.selectRoutingMode(mode, chatSessionRouting.setMode)
+  await applyManualComposerSelection(mode, () => newTaskModel.selectRoutingMode(mode, chatSessionRouting.setMode))
 }
 
 async function setComposerModel(selection: NewTaskModelSelection | null) {
   if (goalBusy.value || composerModelDisabledReason.value === 'busy') return
-  if (isProvisionalDraftSession()) {
-    await newTaskModel.selectWithRouting(selection, chatSessionRouting.setMode)
-  } else {
-    await chatSessionRouting.setModel(selection)
-  }
+  const target = selection ? { ...selection } : null
+  await applyManualComposerSelection('off', () => isProvisionalDraftSession()
+    ? newTaskModel.selectWithRouting(target, chatSessionRouting.setMode)
+    : chatSessionRouting.setModel(target), target)
 }
 
 async function refreshComposerModels() {

@@ -82,6 +82,8 @@ function mockCatalog() {
     }),
     privacyPanel: ref({}),
     memoryPanel: ref({ autoCapture: true }),
+    recommendationPreview: ref(null), recommendationSaving: ref(false),
+    routerRecommendation: ref(undefined), ensembleRecommendation: ref(undefined),
     modelStrategyPanel: ref({}),
     channelsPanel: ref({}),
     capabilitiesPanel: ref({}),
@@ -867,6 +869,27 @@ describe('SettingsDialog keyboard focus loop', () => {
 })
 
 describe('SettingsDialog exit protection', () => {
+  it('restores focus to the footer Settings button when its original invoker unmounts', async () => {
+    const controls = mockCatalog()
+    controls.saveAllPending.value = false
+    controls.hasUnsavedChanges.value = false
+    catalogApi.dirtySections.value = []
+    const sidebar = document.createElement('div')
+    sidebar.className = 'sidebar-foot'
+    sidebar.innerHTML = '<button data-testid="sidebar-account-trigger">Account</button><button data-testid="sidebar-footer-settings" data-icon="settings">Settings</button>'
+    const settings = sidebar.querySelector<HTMLButtonElement>('[data-icon="settings"]')!
+    const initialInvoker = document.createElement('button')
+    document.body.append(sidebar, initialInvoker)
+    initialInvoker.focus()
+    await mountDialog()
+    initialInvoker.remove()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+
+    expect(document.activeElement).toBe(settings)
+  })
+
   it.each(['inert', 'hidden', 'cold'])('restores the sidebar opener when the Settings entry is %s', async (state) => {
     const controls = mockCatalog()
     controls.saveAllPending.value = false
@@ -874,7 +897,7 @@ describe('SettingsDialog exit protection', () => {
     catalogApi.dirtySections.value = []
     const sidebar = document.createElement('div')
     sidebar.className = 'sidebar-foot'
-    sidebar.innerHTML = '<button data-icon="settings">Settings</button>'
+    sidebar.innerHTML = '<button data-testid="sidebar-footer-settings" data-icon="settings">Settings</button>'
     const invoker = sidebar.querySelector<HTMLButtonElement>('button')!
     const opener = document.createElement('button')
     opener.dataset.testid = 'sidebar-toggle-collapsed'

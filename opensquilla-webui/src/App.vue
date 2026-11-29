@@ -103,6 +103,7 @@
       :contract-debug-enabled="contractDebugEnabled"
       :can-manage-projects="gatewayAccess.canManageProjectWorkspaces"
       :can-create-projects="gatewayAccess.canChooseProject"
+      :project-catalog-state="sidebarProjectCatalogState"
       @select="switchToSession"
       @refresh="loadSidebarData"
       @load-more="loadMoreSessions"
@@ -124,10 +125,13 @@
     <!-- Fixed footer: settings and the desktop update entry -->
     <div class="sidebar-foot">
       <SidebarDesktopUpdate @open="openDesktopUpdateSettings" />
+      <SidebarAccountMenu v-if="platform.account" :collapsed="!effectiveSidebarOpen" @settings="openSettings" />
       <button
+        v-else
         type="button"
         class="sidebar-fn-item"
         data-icon="settings"
+        data-testid="sidebar-footer-settings"
         @click="openSettings"
       >
         <Icon name="settings-2" :size="17" />
@@ -454,16 +458,19 @@
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { SettingsBackgroundRoute, useSettingsRouteOverlay } from './router/settingsRouteOverlay'
+import SidebarAccountMenu from './components/SidebarAccountMenu.vue'
 import { useI18n } from 'vue-i18n'
 import { routeTitle } from './router'
 import { getPlatform } from '@/platform'
 import { copyTextWithFallback } from '@/utils/browser'
 import { currentSessionLink } from '@/utils/chat/sessionLinks'
 import { useAppStore, type PendingApproval } from './stores/app'
+import { useAccountStore } from './stores/account'
 import { GATEWAY_ACCESS_KEY } from './modules/gatewayAccess'
 import { PRODUCT_ACTIVITY_KEY } from './modules/productActivity'
 import { useProductActivity } from './composables/useProductActivity'
 import { useReadinessConnectionSync } from './composables/setup/useReadinessConnectionSync'
+import { useAccountPrimaryActivation } from './composables/setup/useAccountPrimaryActivation'
 import { SESSION_DIRECTORY_KEY } from './modules/sessionDirectory'
 import { SESSION_DIRECTORY_CHANGES_KEY } from './modules/sessionDirectoryChanges'
 import { SESSION_LIFECYCLE_KEY } from './modules/sessionLifecycle'
@@ -471,6 +478,7 @@ import { APPROVAL_CENTER_KEY, type ApprovalEvent, type ApprovalItem, type Approv
 import {
   arrangeSidebarSections,
   useSessions,
+  useSidebarProjectDisplay,
   type SessionItem,
   type SessionListLoadResult,
   type SidebarSection,
@@ -561,7 +569,8 @@ const platform = getPlatform()
 const injectedGatewayAccess = inject(GATEWAY_ACCESS_KEY)
 if (!injectedGatewayAccess) throw new Error('GatewayAccess was not provided')
 const gatewayAccess = injectedGatewayAccess
-useReadinessConnectionSync(gatewayAccess)
+useReadinessConnectionSync(gatewayAccess, useAccountStore())
+useAccountPrimaryActivation(gatewayAccess)
 const productActivity = inject(PRODUCT_ACTIVITY_KEY)
 if (productActivity) useProductActivity(gatewayAccess, productActivity)
 const injectedSessionDirectory = inject(SESSION_DIRECTORY_KEY)
@@ -1245,13 +1254,23 @@ const sidebarPinnedSessionKeys = ref<string[]>(readStoredSessionKeys(SIDEBAR_PIN
 // Collapsible family sections (Chats / Channels / Automations). Row titles and
 // agent names are resolved here so the raw-session-id scrub and the display-name
 // lookup stay in App.vue; subagents indent under their parent via the helper.
+const sidebarProjectDisplay = useSidebarProjectDisplay({
+  scope: () => gatewayAccess.presentationScope ?? null,
+  catalog: () => gatewayAccess.canManageProjectWorkspaces && projectWorkspaces.hasLoaded.value
+    ? projectWorkspaces.workspaces.value : null,
+  unavailable: () => gatewayAccess.projectCatalogAvailability === 'unavailable'
+    || gatewayAccess.connectionBlocked === true,
+})
+const sidebarProjectCatalogState = computed(() => sidebarProjectDisplay.value.kind === 'canonical'
+  ? 'ready'
+  : projectWorkspaces.error.value || gatewayAccess.projectCatalogAvailability === 'unavailable'
+    || gatewayAccess.availability === 'unavailable'
+    ? 'unavailable' : 'loading')
 const sidebarSections = computed((): SidebarSection[] => {
   const byKey = new Map(sidebarSessionItems.value.map(item => [item.key, item]))
   return arrangeSidebarSections(
     sidebarSessionItems.value,
-    gatewayAccess.canManageProjectWorkspaces && projectWorkspaces.hasLoaded.value
-      ? projectWorkspaces.workspaces.value
-      : undefined,
+    sidebarProjectDisplay.value,
     sidebarSessionOrder.value,
     sidebarPinnedSessionKeys.value,
   ).map(section => ({

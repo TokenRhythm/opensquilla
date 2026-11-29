@@ -1,6 +1,13 @@
 import { app, BrowserWindow, clipboard, dialog, Menu, ipcMain, nativeTheme, net as electronNet, powerMonitor, protocol, safeStorage, screen, shell, Tray } from 'electron'
 import electronUpdater from 'electron-updater'
 import { parse as parseToml } from 'smol-toml'
+import { TokenRhythmAccount, AccountError, accountPrimaryActivation, pauseAccountsForMaintenance, type AccountMaintenancePause } from './tokenrhythm-account.js'
+import { bindAccountPrimaryActivationLifecycle } from './account-primary-activation-lifecycle.js'
+import { TokenRhythmModelProxy } from './tokenrhythm-model-proxy.js'
+import { resolveAccountOrigin } from './tokenrhythm-environment.js'
+import { LocalAccountSecrets, LOCAL_ACCOUNT_FILE } from './local-account-secrets.js'
+import { requestAccountLogin } from './account-login-recovery.js'
+import type { AccountAction, AccountLink, AccountMediaSource, ModelCredentialSource } from '../../../contracts/desktop/tokenrhythm-account.js'
 import { spawn, spawnSync, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, lstatSync, mkdirSync, opendirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, type Stats } from 'node:fs'
@@ -42,6 +49,7 @@ import {
 } from './desktop-process-cleanup.js'
 import {
   buildDesktopQuitDialogHtml,
+  normalizeDesktopQuitDialogPalette,
   parseDesktopQuitDialogResponse,
   type DesktopQuitDialogDecision,
 } from './desktop-quit-dialog.js'
@@ -72,8 +80,11 @@ import {
   DESKTOP_GATEWAY_STARTUP_TIMEOUT_MS,
   GatewayReadinessTimeoutError,
   lifecycleAllowsProcessSpawn,
+  observeGatewayProcessLifecycle,
   stopAndJoinLifecycleProcesses,
   waitForGatewayReadiness,
+  type GatewayProcessDiagnostics,
+  type GatewayStopReason,
 } from './gateway-lifecycle.js'
 import {
   OnboardingFlowCoordinator,
@@ -334,6 +345,7 @@ interface DesktopConnection {
   model: string
   baseUrl: string
   apiKeyEnv: string
+  credentialSource?: 'account'
   encryptedApiKey?: string
   modelRoutingMode: ModelRoutingMode
   routerMode: RouterMode
@@ -618,8 +630,8 @@ interface MacInstallContext {
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-// Keep stable data in its established location. Prerelease binaries receive
-// independent Chromium, credential and Gateway state before any writer starts.
+// Test installers retain the stable app's Chromium, credential and Gateway state.
+// Other prerelease channels select their own state before any writer starts.
 // Changing the update feed never changes this process's active profile.
 const channelUserData = channelUserDataPath(app.getPath('userData'), app.getVersion())
 if (channelUserData !== resolve(app.getPath('userData'))) {
@@ -627,6 +639,10 @@ if (channelUserData !== resolve(app.getPath('userData'))) {
   app.setPath('userData', channelUserData)
 }
 const packageRoot = resolve(__dirname, '..')
+const tokenrhythmAccountOrigin = resolveAccountOrigin(
+  JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).opensquillaTokenRhythmOrigin,
+  process.env.OPENSQUILLA_TOKENRHYTHM_ORIGIN,
+)
 const defaultRepoRoot = resolve(packageRoot, '..', '..')
 const repoRoot = process.env.OPENSQUILLA_DESKTOP_REPO_ROOT
   ? resolve(process.env.OPENSQUILLA_DESKTOP_REPO_ROOT)
@@ -656,6 +672,7 @@ let desktopPreferencesCache: {
 let desktopPreferencesWritePromise: Promise<void> = Promise.resolve()
 
 type DesktopNativeThemeSource = 'light' | 'dark' | 'system'
+let desktopQuitDialogPalette: Record<string, string> = {}
 
 const DESKTOP_LIGHT_BACKGROUND_COLOR = '#FFFFFF'
 const DESKTOP_DARK_BACKGROUND_COLOR = '#18181A'
@@ -675,7 +692,10 @@ function normalizeDesktopNativeThemeSource(payload: unknown): DesktopNativeTheme
   return source === 'light' || source === 'dark' || source === 'system' ? source : 'system'
 }
 
-function applyDesktopNativeTheme(source: DesktopNativeThemeSource): { source: DesktopNativeThemeSource; shouldUseDarkColors: boolean } {
+function applyDesktopNativeTheme(source: DesktopNativeThemeSource, palette?: unknown): { source: DesktopNativeThemeSource; shouldUseDarkColors: boolean } {
+  // System mode stays live through native media queries, including while the
+  // modal blocks interaction with the main window. No renderer read at Quit.
+  desktopQuitDialogPalette = source === 'system' ? {} : normalizeDesktopQuitDialogPalette(palette)
   nativeTheme.themeSource = source
   const backgroundColor = desktopWindowBackgroundColor()
   for (const window of [mainWindow, onboardingWindow]) {
@@ -697,6 +717,7 @@ let gatewayShutdownRequestInterceptorInstalled = false
 // clears the current slot so a replacement cannot accidentally reuse it. Quit,
 // update, cleanup, and recovery all join this set before Electron may exit.
 const gatewayStoppingProcesses = new Set<ChildProcessWithoutNullStreams>()
+const gatewayProcessDiagnostics = new WeakMap<ChildProcessWithoutNullStreams, GatewayProcessDiagnostics>()
 const gatewayProcessOwnershipContexts = new WeakMap<ChildProcessWithoutNullStreams, {
   nonce: string
   ownershipDir: string
@@ -926,6 +947,10 @@ const onboardingFlows = new OnboardingFlowCoordinator<
 >()
 let secretStorageBackendCache: SecretEncryption | null = null
 const decryptedSecretCache = new SecretDecryptionCache()
+type DesktopCredentialSlot = 'encryptedApiKey' | 'encryptedSearchApiKey'
+const unreadableDesktopCredentials = new Map<string, Partial<Record<DesktopCredentialSlot, string>>>()
+const credentialRecoveryNotices = new Set<string>()
+let desktopStartupConnectionPromise: Promise<DesktopConnection | null> | null = null
 let macCodeSignatureDiagnosticCache: string | null = null
 let bootStatus: BootStatus = {
   phaseId: 'profile',
@@ -945,15 +970,16 @@ let recoveryOperationBusy = false
 let recoveryOperationError: string | null = null
 const desktopCleanupPreviews = new DesktopCleanupPreviewStore()
 let desktopCleanupBusy = false
+let desktopMigrationBusy = false
 // Keep the post-exit delete-all helper and its open stdin pipe strongly
 // reachable until Electron exits. The pipe is unref'ed (so it cannot delay
 // exit) but must not be garbage-collected and closed while Chromium still owns
 // userData handles.
 let pendingDeleteAllHelper: ChildProcess | null = null
 const gatewayProcessTreeChildren = new WeakSet<ChildProcessWithoutNullStreams>()
-const gatewayProcessTreeTerminations = new WeakMap<
+const gatewayProcessTreeTerminations = new Map<
   ChildProcessWithoutNullStreams,
-  Promise<boolean>
+  { promise: Promise<boolean>; controller: AbortController }
 >()
 const gatewayHardTerminatedProcesses = new WeakSet<ChildProcessWithoutNullStreams>()
 const desktopWriters = new DesktopWriterAdmission()
@@ -1625,7 +1651,7 @@ async function proxyDesktopRendererRequest(
   if (isCurrentGatewayShutdownRequest(`${gatewayState.url}${pathAndQuery}`, method)) {
     const child = gatewayProcess
     if (child && gatewayState.owned) {
-      trackStoppingGatewayProcess(child)
+      trackStoppingGatewayProcess(child, 'shutdown_endpoint')
       cancelGatewayUnexpectedExitRestart('Gateway shutdown endpoint requested')
     }
   }
@@ -1902,7 +1928,7 @@ const LEGACY_TEXT_TIER_ALIASES: Record<string, TextRouterTier> = {
 function canonicalTierKey(name: string): string {
   return LEGACY_TEXT_TIER_ALIASES[name] ?? name
 }
-const TOKENRHYTHM_REGISTER_URL = 'https://tokenrhythm.studio/register'
+const TOKENRHYTHM_REGISTER_URL = new URL('/register', tokenrhythmAccountOrigin).href
 const PROVIDER_CATALOG: ProviderCatalogEntry[] = ([
   {
     id: 'tokenrhythm',
@@ -2518,10 +2544,7 @@ function configureChromiumKeychainPolicy(): void {
     envMode: process.env.OPENSQUILLA_DESKTOP_SECRET_STORAGE,
     platform: process.platform,
     appPackaged: app.isPackaged,
-    codesignDiagnostic: macCodeSignatureDiagnostic(),
-  })) {
-    app.commandLine.appendSwitch('use-mock-keychain')
-  }
+  })) app.commandLine.appendSwitch('use-mock-keychain')
 }
 
 function desktopSecretStoragePolicyBackend(): SecretEncryption {
@@ -2574,7 +2597,7 @@ function decryptSecret(encryptedValue: string | undefined, encryption: SecretEnc
   const payload = Buffer.from(encryptedValue, 'base64')
   if (encryption === 'safeStorage') {
     if (desktopSecretStorageBackend() !== 'safeStorage') {
-      throw new Error('Saved desktop credential requires macOS Keychain, but this local build uses plain credential storage.')
+      throw new Error('This credential uses the previous OS storage. Enter the API key again to save it locally.')
     }
     return decryptedSecretCache.resolve(
       activeDesktopProfile().home,
@@ -2622,6 +2645,50 @@ function decryptSearchApiKey(record: DesktopConnection): string {
   return decryptSecret(record.encryptedSearchApiKey, record.encryption)
 }
 
+function readDesktopStartupSecret(record: DesktopConnection, slot: DesktopCredentialSlot): string {
+  const home = activeDesktopProfile().home
+  const failures = unreadableDesktopCredentials.get(home) ?? {}
+  try {
+    const value = slot === 'encryptedApiKey' ? decryptApiKey(record) : decryptSearchApiKey(record)
+    delete failures[slot]
+    unreadableDesktopCredentials.set(home, failures)
+    return value
+  } catch (error) {
+    failures[slot] = record[slot]
+    unreadableDesktopCredentials.set(home, failures)
+    desktopLog('desktop_credential_unreadable', {
+      credential: slot === 'encryptedApiKey' ? 'model' : 'search',
+      error: error instanceof Error ? error.message : String(error),
+    })
+    // Only the failed process-local injection is omitted. Keep the original
+    // credential and the authoritative config intact so the client can open.
+    return ''
+  }
+}
+
+function desktopCredentialNeedsRecovery(profile = activeDesktopProfile()): boolean {
+  return Object.keys(unreadableDesktopCredentials.get(profile.home) ?? {}).length > 0
+}
+
+async function offerDesktopCredentialRecovery(): Promise<void> {
+  const profile = activeDesktopProfile()
+  if (!desktopCredentialNeedsRecovery(profile) || credentialRecoveryNotices.has(profile.home)) return
+  credentialRecoveryNotices.add(profile.home)
+  const result = await dialog.showMessageBox({
+    type: 'warning', title: desktopT('credentialRecovery.title'),
+    message: desktopT('credentialRecovery.message'),
+    buttons: [desktopT('credentialRecovery.open'), desktopT('common.cancel')],
+    defaultId: 0, cancelId: 1, noLink: true,
+  })
+  if (result.response !== 0 || isQuitting || activeDesktopProfile().home !== profile.home) return
+  const credential = await loadDesktopCredential()
+  if (credential?.configAuthority === 'profile') {
+    await currentMainWindow()?.loadURL(new URL('/settings', DESKTOP_RENDERER_URL).toString())
+  } else if (!onboardingFlows.active) {
+    await runOnboarding()
+  }
+}
+
 function isConnectionReady(record: DesktopConnection): boolean {
   return !providerDefaults(record.provider).requiresApiKey || Boolean(decryptApiKey(record))
 }
@@ -2657,7 +2724,10 @@ function normalizeDesktopCredential(parsed: Partial<DesktopConnection>): Desktop
     provider,
     model: parsed.model || routerDefaultModel(routerTiers, routerDefaultTier) || defaults.model,
     baseUrl: parsed.baseUrl || defaults.baseUrl,
-    apiKeyEnv: parsed.apiKeyEnv || defaults.apiKeyEnv,
+    apiKeyEnv: parsed.credentialSource === 'account' && provider === 'tokenrhythm'
+      ? '' : parsed.apiKeyEnv || defaults.apiKeyEnv,
+    ...(parsed.credentialSource === 'account' && provider === 'tokenrhythm'
+      ? { credentialSource: 'account' as const } : {}),
     encryptedApiKey: parsed.encryptedApiKey || '',
     modelRoutingMode,
     routerMode,
@@ -2683,6 +2753,7 @@ const DESKTOP_CREDENTIAL_CONFIGURATION_FIELDS = [
   'model',
   'baseUrl',
   'apiKeyEnv',
+  'credentialSource',
   'encryptedApiKey',
   'modelRoutingMode',
   'routerMode',
@@ -2900,6 +2971,7 @@ async function saveDesktopCredential(
   payload: OnboardingPayload,
   writerReserved = false,
   completingOnboarding = false,
+  accountPrimary = false,
 ): Promise<DesktopConnection> {
   const targetProfile = activeDesktopProfile()
   const expectedCredential = await readOptionalDesktopText(targetProfile.credentialPath)
@@ -2911,6 +2983,7 @@ async function saveDesktopCredential(
     )
   }
   const provider = normalizeProvider(payload.provider ?? existing?.provider)
+  if (accountPrimary && provider !== 'tokenrhythm') throw new AccountError('INVALID_ACCOUNT_SOURCE')
   const defaults = providerDefaults(provider)
   const hasModelRoutingMode = Object.prototype.hasOwnProperty.call(payload, 'modelRoutingMode')
   const hasRouterMode = Object.prototype.hasOwnProperty.call(payload, 'routerMode')
@@ -2969,15 +3042,20 @@ async function saveDesktopCredential(
     : routerModel || directModel
   const baseUrl = String(payload.baseUrl || (!providerChanged && existing?.baseUrl) || defaults.baseUrl).trim() || defaults.baseUrl
   const searchApiKey = String(payload.searchApiKey || '').trim()
-  const resolvedApiKey = apiKey || (existing && provider === existing.provider ? decryptApiKey(existing) : '')
-  const resolvedSearchApiKey = searchDefaults.requiresApiKey
+  // Account tokens stay in the private bridge. The trusted account action must
+  // neither decrypt the old model key nor discard/re-encrypt a search key.
+  const resolvedApiKey = accountPrimary ? ''
+    : apiKey || (existing && provider === existing.provider ? decryptApiKey(existing) : '')
+  const resolvedSearchApiKey = !accountPrimary && searchDefaults.requiresApiKey
     ? searchApiKey || (existing && searchProvider === existing.searchProvider ? decryptSearchApiKey(existing) : '')
     : ''
   const apiKeySecret = resolvedApiKey ? encryptSecret(resolvedApiKey) : null
   const searchApiKeySecret = resolvedSearchApiKey ? encryptSecret(resolvedSearchApiKey) : null
   const encryptedApiKey = apiKeySecret?.value || ''
-  const encryptedSearchApiKey = searchApiKeySecret?.value || ''
-  const encryption = apiKeySecret?.encryption || searchApiKeySecret?.encryption || 'plain'
+  const encryptedSearchApiKey = accountPrimary ? existing?.encryptedSearchApiKey || ''
+    : searchApiKeySecret?.value || ''
+  const encryption = accountPrimary ? existing?.encryption || 'safeStorage'
+    : apiKeySecret?.encryption || searchApiKeySecret?.encryption || 'plain'
   const configDisableNetworkObservability = readDesktopConfigNetworkObservabilitySetting()
   const disableNetworkObservability = Object.prototype.hasOwnProperty.call(payload, 'disableNetworkObservability')
     ? normalizeBooleanSetting(payload.disableNetworkObservability, existing?.disableNetworkObservability ?? false)
@@ -2995,14 +3073,14 @@ async function saveDesktopCredential(
       ? emptyDesktopTelemetryConsent()
       : null
 
-  if (defaults.requiresApiKey && !encryptedApiKey) throw new Error('API key is required.')
+  if (!accountPrimary && defaults.requiresApiKey && !encryptedApiKey) throw new Error('API key is required.')
   if (modelRoutingMode === 'llm_ensemble' && !modelRoutingModeAllowed(modelRoutingMode, provider)
     && !(primaryChange && !hasModelRoutingMode && !hasRouterMode)) {
     throw new Error('LLM Ensemble requires OpenRouter or TokenRhythm in desktop onboarding.')
   }
   if (!routerModel && routerMode !== 'disabled') throw new Error('Router tiers require a default model.')
   if (!model) throw new Error('Model is required.')
-  if (searchDefaults.requiresApiKey && !encryptedSearchApiKey) {
+  if (!accountPrimary && searchDefaults.requiresApiKey && !encryptedSearchApiKey) {
     throw new Error(`${searchDefaults.label} search API key is required.`)
   }
 
@@ -3021,7 +3099,8 @@ async function saveDesktopCredential(
     provider,
     model,
     baseUrl,
-    apiKeyEnv: defaults.apiKeyEnv,
+    apiKeyEnv: accountPrimary ? '' : defaults.apiKeyEnv,
+    ...(accountPrimary ? { credentialSource: 'account' as const } : {}),
     encryptedApiKey,
     modelRoutingMode,
     routerMode,
@@ -3330,6 +3409,7 @@ function renderDesktopConfigAfterPreflight(
     '[llm]',
     `provider = ${tomlString(credential.provider)}`,
     `model = ${tomlString(credential.model)}`,
+    ...(credential.credentialSource === 'account' ? ['credential_source = "account"'] : []),
     ...(credential.apiKeyEnv ? [`api_key_env = ${tomlString(credential.apiKeyEnv)}`] : []),
     `base_url = ${tomlString(credential.baseUrl)}`,
     '',
@@ -3385,6 +3465,23 @@ async function applyDesktopSettingsPair(
     if (currentCredential !== expectedCredential) {
       throw new Error('Desktop credential changed while settings were being prepared; retry.')
     }
+    if (expectedCredential !== null && candidateCredential !== expectedCredential
+      && (desktopCredentialNeedsRecovery(profile) || credential.credentialSource === 'account')) {
+      // An explicit replacement must retain the unreadable original even after
+      // the settings transaction cleans up its temporary rollback files.
+      await writeFile(
+        join(dirname(profile.credentialPath), `desktop-credential.unreadable-${randomUUID()}.json`),
+        expectedCredential, { flag: 'wx', mode: 0o600, flush: true },
+      )
+    }
+    if (credential.credentialSource === 'account' && expectedConfig !== null) {
+      // Provider selection may replace an inline manual key as well as the
+      // credential mirror. Preserve both originals before the explicit switch.
+      await writeFile(
+        join(profile.home, `config.toml.before-account-${randomUUID()}`),
+        expectedConfig, { flag: 'wx', mode: 0o600, flush: true },
+      )
+    }
     const candidateConfig = renderDesktopConfigAfterPreflight(
       profile,
       credential,
@@ -3419,7 +3516,10 @@ async function applyDesktopSettingsPair(
     if (!restartSafe) {
       throw new Error(`Desktop settings were not applied (${result.stable_code}).`)
     }
-    if (candidateCredential !== expectedCredential) decryptedSecretCache.clear()
+    if (candidateCredential !== expectedCredential) {
+      decryptedSecretCache.clear()
+      unreadableDesktopCredentials.delete(profile.home)
+    }
     return result
   } finally {
     if (ownedGatewayWasRunning && desktopProfileKey() === targetProfileKey) {
@@ -3472,7 +3572,8 @@ function settingsSnapshot(connection: DesktopConnection | null): DesktopSettings
     provider,
     model: connection?.model || routerDefaultModel(routerTiers, routerDefaultTier) || defaults.model,
     baseUrl: connection?.baseUrl || defaults.baseUrl,
-    apiKeyConfigured: Boolean(connection?.encryptedApiKey),
+    apiKeyConfigured: Boolean(connection?.encryptedApiKey)
+      && unreadableDesktopCredentials.get(activeDesktopProfile().home)?.encryptedApiKey !== connection?.encryptedApiKey,
     modelRoutingMode,
     routerMode,
     routerDefaultTier,
@@ -3481,7 +3582,8 @@ function settingsSnapshot(connection: DesktopConnection | null): DesktopSettings
       ? { routerPresetBinding: normalizeRouterPresetBinding(connection?.routerPresetBinding) } : {}),
     searchProvider,
     searchApiKeyEnv: connection?.searchApiKeyEnv || searchDefaults.envKey,
-    searchApiKeyConfigured: Boolean(connection?.encryptedSearchApiKey),
+    searchApiKeyConfigured: Boolean(connection?.encryptedSearchApiKey)
+      && unreadableDesktopCredentials.get(activeDesktopProfile().home)?.encryptedSearchApiKey !== connection?.encryptedSearchApiKey,
     disableNetworkObservability: connection?.disableNetworkObservability ?? false,
     configManagedByProfile: connection?.configAuthority === 'profile',
     searchProviders: SEARCH_PROVIDER_CATALOG,
@@ -3498,6 +3600,112 @@ function settingsSnapshot(connection: DesktopConnection | null): DesktopSettings
 async function loadDesktopSettings(): Promise<DesktopSettingsSnapshot> {
   return settingsSnapshot(await loadDesktopCredential())
 }
+
+const desktopAccounts = new Map<string, { account: TokenRhythmAccount; proxy: TokenRhythmModelProxy }>()
+function desktopAccount() {
+  const profile = activeDesktopProfile()
+  const origin = tokenrhythmAccountOrigin
+  const identity = `${profile.home}\0${origin}`
+  const existing = desktopAccounts.get(identity)
+  if (existing) return existing
+  if (updateApplying || isQuitting || desktopCleanupBusy || desktopMigrationBusy) throw new AccountError('ACCOUNT_CLOSING')
+  let proxy: TokenRhythmModelProxy
+  const directory = join(profile.home, 'desktop-account', createHash('sha256').update(origin).digest('hex').slice(0, 16))
+  const secrets = new LocalAccountSecrets(directory)
+  const account = new TokenRhythmAccount({
+    directory,
+    storageFile: LOCAL_ACCOUNT_FILE,
+    legacyStorageFile: 'account.enc',
+    origin,
+    assertSecureStorage: () => secrets.assertAvailable(),
+    encrypt: value => secrets.encrypt(value),
+    decrypt: value => secrets.decrypt(value),
+    recoverStorage: value => secrets.recover(value),
+    openExternal: url => shell.openExternal(url),
+    openAppViaProtocol: app.isPackaged,
+    onOpenDesktop: async () => {
+      if (activeDesktopProfile().home !== profile.home) throw new AccountError('ACCOUNT_CLOSING')
+      await activateMainWindow('tokenrhythm-login')
+    },
+    onState: state => {
+      if (activeDesktopProfile().home !== profile.home) return
+      for (const window of [currentMainWindow(), onboardingWindow]) {
+        if (window && !window.isDestroyed()) window.webContents.send('desktop:account:state', state)
+      }
+    },
+    onInvalidate: () => proxy?.invalidate(),
+  })
+  proxy = new TokenRhythmModelProxy(account)
+  const entry = { account, proxy }
+  desktopAccounts.set(identity, entry)
+  return entry
+}
+
+function requireAccountSender(event: Electron.IpcMainInvokeEvent): void {
+  if (!trustedMainWindowControlIpc(event) && !trustedOnboardingIpc(event)) throw new AccountError('ACCOUNT_IPC_FORBIDDEN')
+  if (updateApplying || isQuitting || desktopCleanupBusy || desktopMigrationBusy) throw new AccountError('ACCOUNT_CLOSING')
+}
+
+async function confirmAccountRecovery(event: Electron.IpcMainInvokeEvent, account: TokenRhythmAccount): Promise<boolean> {
+  const options: Electron.MessageBoxOptions = {
+    type: 'warning', title: desktopT('account.recoveryTitle'),
+    message: desktopT('account.recoveryMessage'), detail: desktopT('account.recoveryDetail'),
+    buttons: [desktopT('common.cancel'), desktopT('account.recoveryConfirm')],
+    defaultId: 0, cancelId: 0, noLink: true,
+  }
+  const window = BrowserWindow.fromWebContents(event.sender)
+  const result = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
+  requireAccountSender(event)
+  if (desktopAccount().account !== account) throw new AccountError('ACCOUNT_CLOSING')
+  return result.response === 1
+}
+
+async function prepareAccountProfile(event: Electron.IpcMainInvokeEvent): Promise<void> {
+  requireAccountSender(event)
+  if (!(await pathExists(desktopConfigPath()))) {
+    await prepareDesktopStartupConnection()
+    requireAccountSender(event)
+  }
+}
+
+ipcMain.handle('desktop:account:get', async event => {
+  await prepareAccountProfile(event)
+  const { account } = desktopAccount()
+  await account.initialize()
+  return account.snapshot()
+})
+ipcMain.handle('desktop:account:action', async (event, action: AccountAction) => {
+  await prepareAccountProfile(event)
+  const { account } = desktopAccount()
+  await account.initialize()
+  switch (action) {
+    case 'login': return requestAccountLogin(account, () => confirmAccountRecovery(event, account))
+    case 'cancel': return account.cancel()
+    case 'reopen': return account.reopen()
+    case 'refresh': await account.verify(true); return account.snapshot()
+    case 'test': return account.testModel()
+    case 'retry-key': return account.retryKey()
+    case 'logout': return account.logout()
+    default: throw new AccountError('INVALID_ACCOUNT_ACTION')
+  }
+})
+ipcMain.handle('desktop:account:source', async (event, source: ModelCredentialSource, expected?: unknown) => {
+  await prepareAccountProfile(event)
+  return desktopAccount().account.selectSource(source, expected === undefined ? undefined : accountPrimaryActivation(expected))
+})
+ipcMain.handle('desktop:account:cancel-primary', async (event, id?: unknown) => {
+  requireAccountSender(event)
+  if (id !== undefined && typeof id !== 'string') throw new AccountError('INVALID_ACCOUNT_ACTIVATION')
+  return desktopAccount().account.cancelPrimaryActivation(id)
+})
+ipcMain.handle('desktop:account:media-source', async (event, kind: 'image' | 'video', source: AccountMediaSource) => {
+  await prepareAccountProfile(event)
+  return desktopAccount().account.selectMediaSource(kind, source)
+})
+ipcMain.handle('desktop:account:link', async (event, link: AccountLink) => {
+  requireAccountSender(event)
+  return desktopAccount().account.openLink(link)
+})
 
 async function saveDesktopSettings(payload: DesktopSettingsPayload): Promise<DesktopSettingsSnapshot> {
   cancelGatewayUnexpectedExitRestart('desktop settings save started')
@@ -3832,6 +4040,19 @@ function applyDesktopLocaleChoice(raw: unknown): void {
 
 const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
   en: {
+    'credentialRecovery.title': 'Saved credentials need attention',
+    'credentialRecovery.message': 'A saved model or search API key could not be decrypted. Your original credentials, conversations and workspace are preserved. Unlock OS credential storage and restart, or open setup to enter keys again or sign in. Imported profiles use Settings.',
+    'credentialRecovery.open': 'Open credential settings',
+    'common.cancel': 'Cancel',
+    "account.recoveryTitle": "Reset local sign-in?",
+    "account.recoveryMessage": "Local sign-in information cannot be restored.",
+    "account.recoveryDetail": "The current credentials will be backed up before resetting sign-in and opening the browser for authorization. Your conversations, model settings and website account balance will be kept.",
+    "account.recoveryConfirm": "Back up and authorize again",
+    "onboarding.account.recoveryLogin": "Reset sign-in and authorize again",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "The local sign-in key is missing. Reset sign-in and authorize again.",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "The local sign-in key is damaged. Reset sign-in and authorize again.",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "Local sign-in information is damaged. Reset sign-in and authorize again.",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "Could not back up or reset local sign-in. Check storage permissions and available disk space, then retry.",
     'menu.edit': 'Edit',
     'menu.view': 'View',
     'menu.reload': 'Reload',
@@ -3858,6 +4079,8 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'quit.terminating': 'Terminating unresponsive processes…',
     'quit.failed': 'Quit failed: the local Gateway has not stopped safely',
     'quit.failedDetail': 'OpenSquilla has stopped accepting desktop operations. Try Quit again to retry stopping its local processes.',
+    'quit.accountFailed': 'Quit paused: account data is still being saved',
+    'quit.accountFailedDetail': 'OpenSquilla kept running to preserve your sign-in. Wait a moment, then try Quit again.',
     'quit.manualRecovery': 'Quit failed: process cleanup needs manual recovery',
     'quit.manualRecoveryDetail': 'The Gateway has exited, but OpenSquilla could not confirm that all task processes stopped. Retrying cannot safely identify those processes. Save your work in other apps, then sign out of Windows or restart Windows before reopening OpenSquilla.',
     'tray.backgroundTitle': 'OpenSquilla is still running',
@@ -3892,6 +4115,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': 'OpenSquilla is still saving changes. Let it finish, then try installing again.',
     'update.moveToApplications': 'Move OpenSquilla to your Applications folder to enable automatic updates, then try again.',
     'update.gatewayShutdownTimeout': 'OpenSquilla could not stop the local runtime. Try relaunching to update again.',
+    'update.accountSaveFailed': 'Account data is still being saved. Wait a moment, then try installing the update again.',
     'update.mockInstallTitle': 'Mock update restart',
     'update.mockInstallDetail': 'Mock mode: OpenSquilla would restart now to install {version}. No files were changed.',
     'uninstall.confirmTitle': 'Delete local OpenSquilla desktop data?',
@@ -3956,6 +4180,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': 'Required',
     'onboarding.step2.heading': 'Model service setup',
     'onboarding.step2.subtitle': "Connect a model service, or finish later in Settings.",
+    "onboarding.account.login": "Sign in to TokenRhythm",
+    "onboarding.account.reopen": "Reopen browser",
+    "onboarding.account.continueAccount": "Continue with this account",
+    "onboarding.account.retry": "Retry",
+    "onboarding.account.signed_out": "Signed out",
+    "onboarding.account.authorizing": "Waiting for browser authorization…",
+    "onboarding.account.verifying": "Verifying account…",
+    "onboarding.account.signed_in": "Signed in to TokenRhythm",
+    "onboarding.account.unverified": "Unable to verify; new account calls are paused",
+    "onboarding.account.reauth_required": "Session expired. Sign in again.",
+    "onboarding.account.storage_unavailable": "Local account storage is unavailable. Check folder permissions and available disk space.",
     'onboarding.step2.tokenrhythmTitle': 'TokenRhythm limited-time offer',
     'onboarding.step2.tokenrhythmValue': 'TokenRhythm API calls are free for a limited time.',
     'onboarding.step2.tokenrhythmCta': 'Limited-time offer',
@@ -3988,6 +4223,19 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step5.finish': "Save and enter",
   },
   'zh-Hans': {
+    'common.cancel': '取消',
+    'credentialRecovery.title': '已保存的凭据需要恢复',
+    'credentialRecovery.message': '已保存的模型或搜索 API Key 无法解密。原凭据、对话和工作区已保留。可以解锁系统凭据存储后重启，或打开设置重新录入密钥、登录账号。导入的配置请在设置中修改。',
+    'credentialRecovery.open': '打开凭据设置',
+    "account.recoveryTitle": "重置本机登录？",
+    "account.recoveryMessage": "本地登录信息无法恢复。",
+    "account.recoveryDetail": "将先备份当前凭据，再重置本机登录并打开浏览器重新授权。你的对话、模型配置和网站账号余额都会保留。",
+    "account.recoveryConfirm": "备份并重新授权",
+    "onboarding.account.recoveryLogin": "重置本机登录并重新授权",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "本地登录密钥丢失，请重置本机登录并重新授权。",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "本地登录密钥损坏，请重置本机登录并重新授权。",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "本地登录信息损坏，请重置本机登录并重新授权。",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "无法备份或重置本机登录，请检查存储权限和磁盘空间后重试。",
     'menu.edit': '编辑',
     'menu.view': '视图',
     'menu.reload': '重新加载',
@@ -4014,6 +4262,8 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'quit.terminating': '正在终止未响应的进程…',
     'quit.failed': '退出失败：本地 Gateway 尚未安全停止',
     'quit.failedDetail': 'OpenSquilla 已停止接收桌面操作。请再次点击退出，重试停止它的本地进程。',
+    'quit.accountFailed': '退出已暂停：账号数据尚未保存完成',
+    'quit.accountFailedDetail': 'OpenSquilla 已保持运行以保留登录状态。请稍候，再次点击退出。',
     'quit.manualRecovery': '退出失败：需要手动完成进程清理',
     'quit.manualRecoveryDetail': 'Gateway 已退出，但无法确认所有任务进程均已停止。再次退出也无法安全识别这些进程。请先保存其他应用中的工作，然后注销 Windows 或重启 Windows，再打开 OpenSquilla。',
     'tray.backgroundTitle': 'OpenSquilla 仍在运行',
@@ -4048,6 +4298,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': 'OpenSquilla 仍在保存更改，请等待完成后再次安装。',
     'update.moveToApplications': '请先将 OpenSquilla 移动到"应用程序"文件夹以启用自动更新，然后重试。',
     'update.gatewayShutdownTimeout': 'OpenSquilla 无法停止本地运行时。请再次尝试重启以更新。',
+    'update.accountSaveFailed': '账号数据尚未保存完成。请稍候，再尝试安装更新。',
     'update.mockInstallTitle': '模拟重启更新',
     'update.mockInstallDetail': '模拟模式：OpenSquilla 现在会重启并安装 {version}。没有修改任何文件。',
     'uninstall.confirmTitle': '删除本地 OpenSquilla 桌面数据？',
@@ -4112,6 +4363,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': '必填',
     'onboarding.step2.heading': '模型服务配置',
     'onboarding.step2.subtitle': "连接模型服务，或稍后在设置中完成。",
+    "onboarding.account.login": "登录 TokenRhythm",
+    "onboarding.account.reopen": "重新打开浏览器",
+    "onboarding.account.continueAccount": "使用登录账号进入应用",
+    "onboarding.account.retry": "重试",
+    "onboarding.account.signed_out": "未登录",
+    "onboarding.account.authorizing": "等待浏览器授权…",
+    "onboarding.account.verifying": "正在验证账号…",
+    "onboarding.account.signed_in": "已登录 TokenRhythm",
+    "onboarding.account.unverified": "暂时无法验证，新的账号调用已暂停",
+    "onboarding.account.reauth_required": "会话已失效，请重新登录",
+    "onboarding.account.storage_unavailable": "本地账号存储不可用，请检查目录权限和磁盘空间。",
     'onboarding.step2.tokenrhythmTitle': 'TokenRhythm 限时福利',
     'onboarding.step2.tokenrhythmValue': 'TokenRhythm API 调用限时免费。',
     'onboarding.step2.tokenrhythmCta': '限时福利',
@@ -4144,6 +4406,19 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step5.finish': "保存并进入",
   },
   ja: {
+    'common.cancel': 'キャンセル',
+    'credentialRecovery.title': '保存済み認証情報の復旧が必要です',
+    'credentialRecovery.message': 'モデルまたは検索 API キーを復号できません。元の認証情報、会話、ワークスペースは保持されています。OS の認証ストレージを解除して再起動するか、設定でキーを再入力またはサインインしてください。インポート済みプロファイルは設定画面を使用します。',
+    'credentialRecovery.open': '認証設定を開く',
+    "account.recoveryTitle": "ローカルのログインをリセットしますか？",
+    "account.recoveryMessage": "ローカルのログイン情報を復元できません。",
+    "account.recoveryDetail": "現在の認証情報をバックアップしてからログインをリセットし、ブラウザーで再認証します。会話、モデル設定、ウェブサイトのアカウント残高は保持されます。",
+    "account.recoveryConfirm": "バックアップして再認証",
+    "onboarding.account.recoveryLogin": "ログインをリセットして再認証",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "ローカルのログインキーがありません。ログインをリセットして再認証してください。",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "ローカルのログインキーが破損しています。ログインをリセットして再認証してください。",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "ローカルのログイン情報が破損しています。ログインをリセットして再認証してください。",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "ログイン情報をバックアップまたはリセットできません。保存先の権限と空き容量を確認して再試行してください。",
     'menu.edit': '編集',
     'menu.view': '表示',
     'menu.reload': '再読み込み',
@@ -4193,6 +4468,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': '変更を保存中です。完了後にインストールを再試行してください。',
     'update.moveToApplications': '自動アップデートを有効にするには、OpenSquilla を「アプリケーション」フォルダに移動してから再試行してください。',
     'update.gatewayShutdownTimeout': 'ローカルランタイムを停止できませんでした。もう一度、再起動してアップデートをお試しください。',
+    'update.accountSaveFailed': 'アカウントデータを保存中です。しばらく待ってから、アップデートのインストールを再試行してください。',
     'uninstall.confirmTitle': 'ローカルの OpenSquilla デスクトップデータを削除しますか？',
     'uninstall.confirmMessage': 'このマシン上のローカルデスクトッププロファイルを完全に削除します。',
     'uninstall.confirmDetail': 'セッション、設定、シークレットが削除されます。インストール済みのアプリ自体は残ります。アプリを閉じた後、OS から削除してください。',
@@ -4252,6 +4528,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': '必須',
     'onboarding.step2.heading': 'モデルサービス設定',
     'onboarding.step2.subtitle': "モデルサービスに接続するか、後で設定できます。",
+    "onboarding.account.login": "TokenRhythm にログイン",
+    "onboarding.account.reopen": "ブラウザーを再度開く",
+    "onboarding.account.continueAccount": "このアカウントで続ける",
+    "onboarding.account.retry": "再試行",
+    "onboarding.account.signed_out": "未ログイン",
+    "onboarding.account.authorizing": "ブラウザーでの認証を待っています…",
+    "onboarding.account.verifying": "アカウントを確認中…",
+    "onboarding.account.signed_in": "TokenRhythm にログイン済み",
+    "onboarding.account.unverified": "確認できないため、新しい呼び出しを停止しています",
+    "onboarding.account.reauth_required": "セッションが無効です。再度ログインしてください。",
+    "onboarding.account.storage_unavailable": "ローカルのアカウント保存先を利用できません。フォルダーの権限と空き容量を確認してください。",
     'onboarding.step2.tokenrhythmTitle': 'TokenRhythm 期間限定特典',
     'onboarding.step2.tokenrhythmValue': 'TokenRhythm API は期間限定で無料です。',
     'onboarding.step2.tokenrhythmCta': '期間限定特典',
@@ -4286,6 +4573,19 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step5.finish': "保存して続ける",
   },
   fr: {
+    'common.cancel': 'Annuler',
+    'credentialRecovery.title': 'Identifiants enregistrés à restaurer',
+    'credentialRecovery.message': 'Une clé API de modèle ou de recherche ne peut pas être déchiffrée. Les identifiants originaux, conversations et espaces de travail sont conservés. Déverrouillez le stockage du système et redémarrez, ou ouvrez les réglages pour saisir les clés ou vous connecter. Les profils importés utilisent les réglages.',
+    'credentialRecovery.open': 'Ouvrir les réglages des identifiants',
+    "account.recoveryTitle": "Réinitialiser la connexion locale ?",
+    "account.recoveryMessage": "Impossible de restaurer la connexion locale.",
+    "account.recoveryDetail": "Les identifiants actuels seront sauvegardés avant la réinitialisation et l’ouverture du navigateur pour autorisation. Vos conversations, paramètres de modèles et solde du compte sur le site seront conservés.",
+    "account.recoveryConfirm": "Sauvegarder et autoriser à nouveau",
+    "onboarding.account.recoveryLogin": "Réinitialiser la connexion et autoriser à nouveau",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "La clé de connexion locale est manquante. Réinitialisez la connexion et autorisez à nouveau.",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "La clé de connexion locale est endommagée. Réinitialisez la connexion et autorisez à nouveau.",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "Les informations de connexion locales sont endommagées. Réinitialisez la connexion et autorisez à nouveau.",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "Impossible de sauvegarder ou de réinitialiser la connexion. Vérifiez les autorisations et l’espace disque, puis réessayez.",
     'menu.edit': 'Édition',
     'menu.view': 'Affichage',
     'menu.reload': 'Recharger',
@@ -4335,6 +4635,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': 'OpenSquilla enregistre encore les modifications. Réessayez après leur enregistrement.',
     'update.moveToApplications': 'Déplacez OpenSquilla dans votre dossier Applications pour activer les mises à jour automatiques, puis réessayez.',
     'update.gatewayShutdownTimeout': 'OpenSquilla n\'a pas pu arrêter le runtime local. Réessayez de relancer la mise à jour.',
+    'update.accountSaveFailed': 'Les données du compte sont en cours de sauvegarde. Patientez un instant, puis réessayez d’installer la mise à jour.',
     'uninstall.confirmTitle': 'Supprimer les données locales du bureau OpenSquilla ?',
     'uninstall.confirmMessage': 'Cela supprime définitivement le profil de bureau local sur cette machine.',
     'uninstall.confirmDetail': 'Les sessions, la configuration et les secrets seront supprimés. L’application installée elle-même sera conservée ; supprimez-la via votre système d’exploitation après la fermeture de l’application.',
@@ -4394,6 +4695,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': 'Requis',
     'onboarding.step2.heading': 'Configuration du service de modèles',
     'onboarding.step2.subtitle': "Connectez un service de modèles ou configurez-le plus tard.",
+    "onboarding.account.login": "Se connecter à TokenRhythm",
+    "onboarding.account.reopen": "Rouvrir le navigateur",
+    "onboarding.account.continueAccount": "Continuer avec ce compte",
+    "onboarding.account.retry": "Réessayer",
+    "onboarding.account.signed_out": "Déconnecté",
+    "onboarding.account.authorizing": "En attente d’autorisation dans le navigateur…",
+    "onboarding.account.verifying": "Vérification du compte…",
+    "onboarding.account.signed_in": "Connecté à TokenRhythm",
+    "onboarding.account.unverified": "Vérification impossible ; nouveaux appels suspendus",
+    "onboarding.account.reauth_required": "Session expirée. Reconnectez-vous.",
+    "onboarding.account.storage_unavailable": "Le stockage local du compte est indisponible. Vérifiez les autorisations du dossier et l’espace disque.",
     'onboarding.step2.tokenrhythmTitle': 'Offre limitée TokenRhythm',
     'onboarding.step2.tokenrhythmValue': 'Les appels à l’API TokenRhythm sont gratuits pendant une durée limitée.',
     'onboarding.step2.tokenrhythmCta': 'Offre limitée',
@@ -4428,6 +4740,19 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step5.finish': "Enregistrer et continuer",
   },
   de: {
+    'common.cancel': 'Abbrechen',
+    'credentialRecovery.title': 'Gespeicherte Zugangsdaten wiederherstellen',
+    'credentialRecovery.message': 'Ein Modell- oder Such-API-Schlüssel kann nicht entschlüsselt werden. Originale Zugangsdaten, Gespräche und Arbeitsbereich bleiben erhalten. Entsperren Sie den Systemspeicher und starten Sie neu, oder öffnen Sie die Einstellungen zur erneuten Eingabe oder Anmeldung. Importierte Profile verwenden die Einstellungen.',
+    'credentialRecovery.open': 'Zugangsdaten-Einstellungen öffnen',
+    "account.recoveryTitle": "Lokale Anmeldung zurücksetzen?",
+    "account.recoveryMessage": "Die lokalen Anmeldedaten können nicht wiederhergestellt werden.",
+    "account.recoveryDetail": "Die aktuellen Zugangsdaten werden gesichert, bevor die Anmeldung zurückgesetzt und der Browser zur Autorisierung geöffnet wird. Gespräche, Modelleinstellungen und das Kontoguthaben auf der Website bleiben erhalten.",
+    "account.recoveryConfirm": "Sichern und erneut autorisieren",
+    "onboarding.account.recoveryLogin": "Anmeldung zurücksetzen und erneut autorisieren",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "Der lokale Anmeldeschlüssel fehlt. Setzen Sie die Anmeldung zurück und autorisieren Sie erneut.",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "Der lokale Anmeldeschlüssel ist beschädigt. Setzen Sie die Anmeldung zurück und autorisieren Sie erneut.",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "Die lokalen Anmeldedaten sind beschädigt. Setzen Sie die Anmeldung zurück und autorisieren Sie erneut.",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "Anmeldedaten konnten nicht gesichert oder zurückgesetzt werden. Prüfen Sie Berechtigungen und freien Speicherplatz und versuchen Sie es erneut.",
     'menu.edit': 'Bearbeiten',
     'menu.view': 'Ansicht',
     'menu.reload': 'Neu laden',
@@ -4477,6 +4802,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': 'OpenSquilla speichert noch Änderungen. Versuchen Sie die Installation danach erneut.',
     'update.moveToApplications': 'Verschieben Sie OpenSquilla in Ihren Programme-Ordner, um automatische Updates zu aktivieren, und versuchen Sie es erneut.',
     'update.gatewayShutdownTimeout': 'OpenSquilla konnte die lokale Laufzeitumgebung nicht stoppen. Versuchen Sie erneut, zum Aktualisieren neu zu starten.',
+    'update.accountSaveFailed': 'Die Kontodaten werden noch gespeichert. Warten Sie einen Moment und versuchen Sie dann erneut, das Update zu installieren.',
     'uninstall.confirmTitle': 'Lokale OpenSquilla-Desktop-Daten löschen?',
     'uninstall.confirmMessage': 'Dies löscht das lokale Desktop-Profil auf diesem Gerät dauerhaft.',
     'uninstall.confirmDetail': 'Sitzungen, Konfiguration und Secrets werden entfernt. Die installierte App selbst bleibt erhalten; entfernen Sie sie nach dem Schließen der App über Ihr Betriebssystem.',
@@ -4536,6 +4862,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': 'Erforderlich',
     'onboarding.step2.heading': 'Modellservice konfigurieren',
     'onboarding.step2.subtitle': "Verbinde einen Modelldienst oder richte ihn später ein.",
+    "onboarding.account.login": "Bei TokenRhythm anmelden",
+    "onboarding.account.reopen": "Browser erneut öffnen",
+    "onboarding.account.continueAccount": "Mit diesem Konto fortfahren",
+    "onboarding.account.retry": "Erneut versuchen",
+    "onboarding.account.signed_out": "Abgemeldet",
+    "onboarding.account.authorizing": "Warten auf Browser-Autorisierung…",
+    "onboarding.account.verifying": "Konto wird überprüft…",
+    "onboarding.account.signed_in": "Bei TokenRhythm angemeldet",
+    "onboarding.account.unverified": "Überprüfung nicht möglich; neue Kontoaufrufe pausiert",
+    "onboarding.account.reauth_required": "Sitzung abgelaufen. Erneut anmelden.",
+    "onboarding.account.storage_unavailable": "Der lokale Kontospeicher ist nicht verfügbar. Prüfen Sie Ordnerberechtigungen und freien Speicherplatz.",
     'onboarding.step2.tokenrhythmTitle': 'TokenRhythm-Aktion',
     'onboarding.step2.tokenrhythmValue': 'TokenRhythm-API-Aufrufe sind für kurze Zeit kostenlos.',
     'onboarding.step2.tokenrhythmCta': 'Zeitlich begrenztes Angebot',
@@ -4570,6 +4907,19 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step5.finish': "Speichern und öffnen",
   },
   es: {
+    'common.cancel': 'Cancelar',
+    'credentialRecovery.title': 'Las credenciales guardadas necesitan atención',
+    'credentialRecovery.message': 'No se puede descifrar una clave API de modelo o búsqueda. Se conservan las credenciales originales, conversaciones y espacio de trabajo. Desbloquea el almacén del sistema y reinicia, o abre la configuración para volver a introducir las claves o iniciar sesión. Los perfiles importados usan Ajustes.',
+    'credentialRecovery.open': 'Abrir ajustes de credenciales',
+    "account.recoveryTitle": "¿Restablecer el inicio de sesión local?",
+    "account.recoveryMessage": "No se puede restaurar el inicio de sesión local.",
+    "account.recoveryDetail": "Se respaldarán las credenciales actuales antes de restablecer el inicio de sesión y abrir el navegador para autorizar. Se conservarán las conversaciones, la configuración de modelos y el saldo de la cuenta en el sitio web.",
+    "account.recoveryConfirm": "Respaldar y volver a autorizar",
+    "onboarding.account.recoveryLogin": "Restablecer el inicio de sesión y volver a autorizar",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_MISSING": "Falta la clave de inicio de sesión local. Restablece el inicio de sesión y vuelve a autorizar.",
+    "onboarding.account.ACCOUNT_LOCAL_KEY_INVALID": "La clave de inicio de sesión local está dañada. Restablece el inicio de sesión y vuelve a autorizar.",
+    "onboarding.account.ACCOUNT_LOCAL_DATA_INVALID": "Los datos de inicio de sesión locales están dañados. Restablece el inicio de sesión y vuelve a autorizar.",
+    "onboarding.account.ACCOUNT_RECOVERY_FAILED": "No se pudo respaldar o restablecer el inicio de sesión. Comprueba los permisos y el espacio en disco e inténtalo de nuevo.",
     'menu.edit': 'Edición',
     'menu.view': 'Ver',
     'menu.reload': 'Recargar',
@@ -4619,6 +4969,7 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'update.writersBusy': 'OpenSquilla sigue guardando los cambios. Espera a que termine e intenta instalar de nuevo.',
     'update.moveToApplications': 'Mueve OpenSquilla a tu carpeta de Aplicaciones para habilitar las actualizaciones automáticas e inténtalo de nuevo.',
     'update.gatewayShutdownTimeout': 'OpenSquilla no pudo detener el runtime local. Intenta reiniciar para actualizar de nuevo.',
+    'update.accountSaveFailed': 'Los datos de la cuenta aún se están guardando. Espera un momento y vuelve a intentar instalar la actualización.',
     'uninstall.confirmTitle': '¿Eliminar los datos locales de escritorio de OpenSquilla?',
     'uninstall.confirmMessage': 'Esto elimina permanentemente el perfil de escritorio local en esta máquina.',
     'uninstall.confirmDetail': 'Se eliminarán las sesiones, la configuración y los secretos. La aplicación instalada en sí permanecerá; elimínala a través de tu sistema operativo después de cerrar la aplicación.',
@@ -4678,6 +5029,17 @@ const DESKTOP_MESSAGES: Record<DesktopLocale, Record<string, string>> = {
     'onboarding.step2.badge': 'Obligatorio',
     'onboarding.step2.heading': 'Configuración del servicio de modelos',
     'onboarding.step2.subtitle': "Conecta un servicio de modelos o configúralo más tarde.",
+    "onboarding.account.login": "Iniciar sesión en TokenRhythm",
+    "onboarding.account.reopen": "Volver a abrir el navegador",
+    "onboarding.account.continueAccount": "Continuar con esta cuenta",
+    "onboarding.account.retry": "Reintentar",
+    "onboarding.account.signed_out": "Sin sesión",
+    "onboarding.account.authorizing": "Esperando autorización en el navegador…",
+    "onboarding.account.verifying": "Verificando cuenta…",
+    "onboarding.account.signed_in": "Sesión iniciada en TokenRhythm",
+    "onboarding.account.unverified": "No se puede verificar; nuevas llamadas pausadas",
+    "onboarding.account.reauth_required": "Sesión caducada. Inicia sesión otra vez.",
+    "onboarding.account.storage_unavailable": "El almacenamiento local de la cuenta no está disponible. Comprueba los permisos de la carpeta y el espacio en disco.",
     'onboarding.step2.tokenrhythmTitle': 'Oferta limitada de TokenRhythm',
     'onboarding.step2.tokenrhythmValue': 'Las llamadas a la API de TokenRhythm son gratis por tiempo limitado.',
     'onboarding.step2.tokenrhythmCta': 'Oferta limitada',
@@ -5164,6 +5526,9 @@ function trackDesktopReliabilityWindow(window: BrowserWindow): void {
   window.on('show', refreshDesktopReliabilityForegroundState)
   window.on('hide', refreshDesktopReliabilityForegroundState)
   window.on('focus', refreshDesktopReliabilityForegroundState)
+  window.on('focus', () => {
+    if (!updateApplying && !isQuitting) void desktopAccount().account.verify(true).catch(() => {})
+  })
   window.on('blur', refreshDesktopReliabilityForegroundState)
   window.on('minimize', refreshDesktopReliabilityForegroundState)
   window.on('restore', refreshDesktopReliabilityForegroundState)
@@ -6715,6 +7080,12 @@ function onboardingHtml(
             </div>
           </div>
         </div>
+        <div class="probe-row" id="accountOnboarding">
+          <button class="secondary" type="button" id="accountLogin" data-i18n="onboarding.account.login">${ot('onboarding.account.login')}</button>
+          <button class="secondary" type="button" id="accountCancel" hidden data-i18n="common.cancel">${ot('common.cancel')}</button>
+          <button class="primary" type="button" id="accountContinue" hidden data-i18n="onboarding.account.continueAccount">${ot('onboarding.account.continueAccount')}</button>
+          <span class="probe-status" id="accountStatus" role="status"></span>
+        </div>
         <div class="api-key-field">
           <div class="api-key-head">
             <label class="api-key-label" for="apiKey">
@@ -6820,6 +7191,49 @@ function onboardingHtml(
     const modelRoutingMode = document.getElementById('modelRoutingMode');
     const routerMode = document.getElementById('routerMode');
     const errorBox = document.getElementById('error');
+    let accountSnapshot = null;
+    const accountLogin = document.getElementById('accountLogin');
+    const accountCancel = document.getElementById('accountCancel');
+    const accountContinue = document.getElementById('accountContinue');
+    const accountStatus = document.getElementById('accountStatus');
+    const accountMessages = ${inlineScriptJson(Object.fromEntries(DESKTOP_LOCALES.map(locale => [locale, Object.fromEntries(['signed_out','authorizing','verifying','signed_in','unverified','reauth_required','storage_unavailable'].map(status => [status, DESKTOP_MESSAGES[locale]['onboarding.account.' + status]]))])))};
+    function renderAccount(state) {
+      accountSnapshot = state;
+      const recoverable = state.status === 'storage_unavailable' && ['ACCOUNT_LOCAL_KEY_MISSING', 'ACCOUNT_LOCAL_KEY_INVALID', 'ACCOUNT_LOCAL_DATA_INVALID'].includes(state.errorCode);
+      accountLogin.textContent = desktopMessage(document.documentElement.lang, recoverable ? 'onboarding.account.recoveryLogin' : 'onboarding.account.login');
+      const waiting = state.status === 'authorizing' || state.status === 'verifying';
+      accountCancel.hidden = !waiting;
+      accountLogin.disabled = state.status === 'verifying';
+      accountContinue.hidden = state.status !== 'signed_in' || state.keyStatus !== 'ready';
+      accountStatus.textContent = (accountMessages[document.documentElement.lang] || accountMessages.en)[state.status] || '';
+      if (recoverable) accountStatus.textContent = desktopMessage(document.documentElement.lang, 'onboarding.account.' + state.errorCode);
+      if (state.profile && state.profile.displayName) accountStatus.textContent += ' · ' + state.profile.displayName;
+    }
+    window.opensquillaDesktop.onAccountState(renderAccount);
+    window.opensquillaDesktop.getAccountState().then(renderAccount).catch(() => {});
+    accountLogin.addEventListener('click', async () => {
+      try { renderAccount(await window.opensquillaDesktop.accountAction(accountSnapshot && accountSnapshot.status === 'authorizing' ? 'reopen' : accountSnapshot && accountSnapshot.profile ? 'retry-key' : 'login')); }
+      catch (error) {
+        const storageFailure = accountSnapshot && accountSnapshot.status === 'storage_unavailable';
+        accountStatus.textContent = String(error && error.message).includes('ACCOUNT_RECOVERY_FAILED')
+          ? desktopMessage(document.documentElement.lang, 'onboarding.account.ACCOUNT_RECOVERY_FAILED')
+          : storageFailure ? desktopMessage(document.documentElement.lang, 'onboarding.account.' + (['ACCOUNT_LOCAL_KEY_MISSING', 'ACCOUNT_LOCAL_KEY_INVALID', 'ACCOUNT_LOCAL_DATA_INVALID'].includes(accountSnapshot.errorCode) ? accountSnapshot.errorCode : 'storage_unavailable'))
+          : (accountMessages[document.documentElement.lang] || accountMessages.en).unverified;
+      }
+    });
+    accountCancel.addEventListener('click', () => window.opensquillaDesktop.accountAction('cancel').then(renderAccount));
+    accountContinue.addEventListener('click', async () => {
+      if (submitting || leaving) return;
+      accountContinue.disabled = true;
+      try {
+        const result = await window.opensquillaDesktop.completeAccountOnboarding();
+        if (!result || !result.ok) throw new Error('Account setup could not be saved.');
+      } catch {
+        accountContinue.disabled = false;
+        errorBox.textContent = t.localSaveFailed;
+        errorBox.focus({ preventScroll: false });
+      }
+    });
     const apiKey = document.getElementById('apiKey');
     const apiKeyError = document.getElementById('apiKeyError');
     const apiKeyRequiredMarker = document.getElementById('apiKeyRequiredMarker');
@@ -7017,6 +7431,7 @@ function onboardingHtml(
       syncProviderDefaults(false);
       renderModelField();
       render();
+      if (accountSnapshot) renderAccount(accountSnapshot);
       invalidateProbe();
     }
     function currentSearchProvider() {
@@ -7327,28 +7742,28 @@ function abandonOnboardingFlow(
 }
 
 async function prepareDesktopStartupConnection(): Promise<DesktopConnection | null> {
+  if (desktopStartupConnectionPromise) return desktopStartupConnectionPromise
+  const promise = prepareDesktopStartupConnectionOnce()
+  desktopStartupConnectionPromise = promise
+  try { return await promise } finally {
+    if (desktopStartupConnectionPromise === promise) desktopStartupConnectionPromise = null
+  }
+}
+
+async function prepareDesktopStartupConnectionOnce(): Promise<DesktopConnection | null> {
   const pendingProviderSetup = await loadPendingMigrationProviderSetup()
   const existing = await loadDesktopCredential()
-  // A saved credential encrypted with the OS keychain that this session cannot
-  // read (keychain locked or unavailable) must not be treated as "no credential":
-  // silently re-onboarding would re-save the key as plaintext. Surface an
-  // actionable error so the user can unlock and retry, or Reset setup.
-  if (
-    desktopSecretStoragePolicyBackend() === 'safeStorage'
-    && desktopSecretStorageBackend() !== 'safeStorage'
-    && (
-      pendingProviderSetup !== null
-      || Boolean(existing?.encryptedApiKey && existing.encryption === 'safeStorage')
-    )
-  ) {
-    throw new DesktopStartupError(
-      'keychain_unavailable',
-      'OpenSquilla needs the OS keychain to read or safely adopt this credential, '
-      + 'but the keychain is currently unavailable. Unlock it and reopen '
-      + 'OpenSquilla, or use "Reset setup" to start over.'
-    )
+  // Existing config belongs to the profile. OS credential availability must
+  // not gate opening the local client; each injection is checked at spawn.
+  const configExists = await pathExists(desktopConfigPath())
+  if (configExists) {
+    if (pendingProviderSetup || forceOnboardingOnNextStartup) {
+      onboardingPromptProfileKey = desktopProfileKey()
+    }
+    return pendingProviderSetup ? null : existing
   }
-  if (!pendingProviderSetup && existing && isConnectionReady(existing)) {
+  if (!pendingProviderSetup && existing && existing.configAuthority !== 'profile'
+    && (!providerDefaults(existing.provider).requiresApiKey || Boolean(existing.encryptedApiKey))) {
     // Seed the gateway config from the saved credential only when it does not
     // exist yet. Once it exists the Control UI owns it via RPC, so regenerating
     // it from the credential template here would clobber provider/router/channel
@@ -7369,7 +7784,6 @@ async function prepareDesktopStartupConnection(): Promise<DesktopConnection | nu
   // An explicit empty primary prevents provider defaults or inherited API keys
   // from silently configuring a fresh profile. The config also records that the
   // first-run invitation has been offered; later launches use Settings instead.
-  const configExists = await pathExists(desktopConfigPath())
   if (!configExists) {
     const finishWriter = beginDesktopWriterOperation('initialize unconfigured desktop profile')
     const profile = activeDesktopProfile()
@@ -9068,7 +9482,11 @@ function hasGatewayProcessExited(process: ChildProcessWithoutNullStreams | null)
   return Boolean(process && (process.exitCode !== null || process.signalCode !== null))
 }
 
-function trackStoppingGatewayProcess(child: ChildProcessWithoutNullStreams): void {
+function trackStoppingGatewayProcess(
+  child: ChildProcessWithoutNullStreams,
+  reason: GatewayStopReason = 'desktop_stop',
+): void {
+  gatewayProcessDiagnostics.get(child)?.requestStop(reason)
   if (child === gatewayProcess) gatewayLateReadyObservation = null
   if (hasGatewayProcessExited(child) || gatewayStoppingProcesses.has(child)) return
   gatewayStoppingProcesses.add(child)
@@ -9102,7 +9520,7 @@ function installGatewayShutdownRequestInterceptor(window: BrowserWindow): void {
       if (isCurrentGatewayShutdownRequest(details.url, details.method)) {
         const child = gatewayProcess
         if (child && gatewayState.owned) {
-          trackStoppingGatewayProcess(child)
+          trackStoppingGatewayProcess(child, 'shutdown_endpoint')
           cancelGatewayUnexpectedExitRestart('Gateway shutdown endpoint requested')
         }
       }
@@ -9196,7 +9614,7 @@ async function discardUnverifiedOwnedGatewayChild(
   child: ChildProcessWithoutNullStreams,
 ): Promise<boolean> {
   if (gatewayProcess !== child) return false
-  trackStoppingGatewayProcess(child)
+  trackStoppingGatewayProcess(child, 'ownership_verification_failed')
   gatewayProcess = null
   gatewayState.status = 'stopped'
   gatewayState.error = undefined
@@ -9601,14 +10019,8 @@ async function startGateway(): Promise<GatewayState> {
     }
   }
   forceOnboardingOnNextStartup = false
-  const apiKey = startupConnection ? decryptApiKey(startupConnection) : ''
-  // Keyless providers (e.g. Ollama) ship requiresApiKey=false and are accepted
-  // by onboarding without a key, so only treat a missing key as fatal when the
-  // provider actually needs one — otherwise every keyless credential wedges boot.
-  if (startupConnection && providerDefaults(startupConnection.provider).requiresApiKey && !apiKey) {
-    throw new Error('Saved desktop API key could not be read.')
-  }
-  const searchApiKey = startupConnection ? decryptSearchApiKey(startupConnection) : ''
+  const apiKey = startupConnection ? readDesktopStartupSecret(startupConnection, 'encryptedApiKey') : ''
+  const searchApiKey = startupConnection ? readDesktopStartupSecret(startupConnection, 'encryptedSearchApiKey') : ''
   // Config is seeded (when missing) inside runOnboarding / the onboarding save,
   // and is otherwise the RPC-owned source of truth — so it is intentionally NOT
   // regenerated here on every boot.
@@ -9644,6 +10056,9 @@ async function startGateway(): Promise<GatewayState> {
     // capability disabled instead of weakening the transport boundary.
     desktopLog('desktop_browser_transport_unavailable')
   }
+  // The private bridge supplies only process-local credentials to the owned
+  // Gateway; account tokens and shared model keys never enter child env.
+  const accountEnvironment = await desktopAccount().proxy.start()
   const controlUiBasePath = desktopControlUiBasePath(
     await readOptionalDesktopText(join(activeProfile.home, 'config.toml')),
     process.env,
@@ -9713,6 +10128,7 @@ async function startGateway(): Promise<GatewayState> {
     OPENSQUILLA_DESKTOP_GATEWAY_INSTANCE_ID: gatewayConnectionInstanceId,
     OPENSQUILLA_DESKTOP_GATEWAY_OWNERSHIP_DIR: gatewayOwnershipDir,
     ...browserEnvironment,
+    ...accountEnvironment,
     OPENSQUILLA_CONTROL_UI_DIST: desktopRendererDistPath(),
     // desktopChildEnvironment pins OPENSQUILLA_STATE_DIR to H. RC4's Python
     // recovery engine has already validated/reconciled the historical nested
@@ -9737,6 +10153,13 @@ async function startGateway(): Promise<GatewayState> {
       windowsHide: true,
     }
   )
+  gatewayProcessDiagnostics.set(child, observeGatewayProcessLifecycle(child, {
+    instanceId: gatewayConnectionInstanceId,
+    supervisorPid: process.pid,
+    platform: process.platform,
+    restartAttempt: gatewayUnexpectedExitRestartAttempt,
+    report: desktopLog,
+  }))
   // Keep the Windows packaged startup tail observable at the process boundary.
   // `ChildProcess.spawn` only proves that CreateProcess returned; the bundled
   // PyInstaller executable and Python imports may still take seconds before
@@ -9859,13 +10282,16 @@ async function startGateway(): Promise<GatewayState> {
     // Release the append fd; without this every (re)start leaks one open handle
     // to gateway.log for the lifetime of the main process.
     closeLogStream()
+    // A settings save can stop a still-starting child and clear its ownership.
+    // Settle that child's private readiness wait after draining its output even
+    // when a newer operation owns the global Gateway state.
+    childExitMessage = classifiedMessage
     if (!isCurrentGateway) return
     if (isQuitting) {
       gatewayState.status = 'stopped'
       publishGatewayConnection()
       return
     }
-    childExitMessage = classifiedMessage
     advanceGatewayStartTelemetry('spawn', 'spawn_failed')
     if (!childWasReady && portConflictExit && !hasExplicitGatewayPort()) {
       gatewayState.status = 'stopped'
@@ -10039,6 +10465,9 @@ async function createMainWindow(): Promise<BrowserWindow> {
     },
   })
   mainWindow = window
+  bindAccountPrimaryActivationLifecycle(window.webContents, () => {
+    for (const { account } of desktopAccounts.values()) account.invalidatePrimaryActivation()
+  })
   // Observe fullscreen before a background task opens the first sidebar page.
   nativeWorkbenchSurfaces.observeWindow(window)
   desktopStartupLog('window_created')
@@ -10791,6 +11220,9 @@ async function openOrResumeDesktopApp(): Promise<void> {
               sendBootStatus('ready')
               finishAppStartSuccess()
               finishDesktopStartupStageAttempt(startupStageAttempt, 'success')
+              void offerDesktopCredentialRecovery().catch(() => {
+                desktopLog('credential_recovery_notice_unavailable')
+              })
               if (onboardingPromptProfileKey === desktopProfileKey() && !onboardingFlows.active) {
                 onboardingPromptProfileKey = null
                 // The client and Gateway are already ready. This optional,
@@ -10991,13 +11423,16 @@ function terminateGatewayProcess(
   child: ChildProcessWithoutNullStreams,
   signal: NodeJS.Signals,
 ): void {
+  gatewayProcessDiagnostics.get(child)?.requestTermination(signal)
   const pid = child.pid
   if (pid && gatewayProcessTreeChildren.has(child)) {
     if (process.platform === 'win32') {
       if (gatewayProcessTreeTerminations.has(child)) return
-      const termination = terminateWindowsProcessTree({
+      const controller = new AbortController()
+      const promise = terminateWindowsProcessTree({
         pid,
         timeoutMs: WINDOWS_PROCESS_TREE_KILL_TIMEOUT_MS,
+        signal: controller.signal,
         fallback: () => {
           if (!hasGatewayProcessExited(child)) child.kill(signal)
         },
@@ -11006,8 +11441,9 @@ function terminateGatewayProcess(
           requestedSignal: signal,
         }),
       })
+      const termination = { promise, controller }
       gatewayProcessTreeTerminations.set(child, termination)
-      void termination.finally(() => {
+      void promise.finally(() => {
         if (gatewayProcessTreeTerminations.get(child) === termination) {
           gatewayProcessTreeTerminations.delete(child)
         }
@@ -11031,7 +11467,8 @@ function stopGateway(): void {
   if (!gatewayProcess || !gatewayState.owned) return
   const child = gatewayProcess
   const url = gatewayState.url
-  trackStoppingGatewayProcess(child)
+  trackStoppingGatewayProcess(child, updateApplying ? 'desktop_update'
+    : isQuitting ? 'desktop_quit' : 'desktop_stop')
   gatewayProcess = null
   gatewayState.status = 'stopped'
   gatewayState.error = undefined
@@ -12875,6 +13312,7 @@ function restoreDownloadedUpdateRetryState(
 
 async function stopOwnedGatewaysForUpdate(): Promise<boolean> {
   return await stopAndJoinAllLifecycleOwnedGateways((child) => {
+    gatewayProcessDiagnostics.get(child)?.requestStop('desktop_update')
     updateGatewayShutdownProcess = child
     allowGracefulShutdownWhileQuitting = true
     try {
@@ -12890,6 +13328,7 @@ async function applyWindowsInstaller(): Promise<void> {
   const candidate = desktopUpdateCandidate
   if (!candidate || desktopUpdateStatus !== 'downloaded' || !verifiedManualInstallerPath) return
   let writerAdmissionToken: symbol | null = null
+  let accountPause: AccountMaintenancePause | null = null
   let installerPath = ''
   const previouslyOwned = liveLifecycleOwnedGatewayProcesses().length > 0
   const profileKey = desktopProfileKey()
@@ -12940,8 +13379,11 @@ async function applyWindowsInstaller(): Promise<void> {
         throw new Error('Another desktop operation superseded the Windows update.')
       }
       writerAdmissionToken = desktopWriters.close('apply signed Windows installer')
+      accountPause = pauseAccountsForMaintenance([...desktopAccounts.values()].map(entry => entry.account))
     },
-    waitForWriters: async (signal) => desktopWriters.waitForAtMost(0, signal),
+    waitForWriters: async (signal) => {
+      await Promise.all([desktopWriters.waitForAtMost(0, signal), accountPause!.wait(signal)])
+    },
     stopGateways: async () => {
       isQuitting = true
       setAppExitPhase('draining', 'stopping Gateway for Windows installer')
@@ -12967,6 +13409,7 @@ async function applyWindowsInstaller(): Promise<void> {
       app.quit()
     },
     recover: async (error, gatewayStopStarted) => {
+      accountPause?.resume()
       const errorCode = error instanceof WindowsUpdatePreparationError
         ? 'install_failed'
         : error instanceof WindowsUpdateSecurityError || error instanceof UpdateChannelError
@@ -13090,11 +13533,29 @@ async function applyDownloadedUpdate(): Promise<void> {
   // been admitted. Close new writers and wait for existing operations to
   // finish naturally before the installer handoff.
   const updateWriterAdmission = desktopWriters.close('apply downloaded update')
+  const accountPause = pauseAccountsForMaintenance([...desktopAccounts.values()].map(entry => entry.account))
   desktopStartupLog('writers_admission_closed', {
     operation: 'auto-updater',
     operationElapsedMs: Math.max(0, Date.now() - telemetryStartedAt),
   })
-  await waitForDesktopWriterOperations()
+  try {
+    await Promise.all([
+      waitForDesktopWriterOperations(),
+      accountPause.wait(AbortSignal.timeout(30_000)),
+    ])
+  } catch (error) {
+    accountPause.resume()
+    const quitResumed = restoreDownloadedUpdateRetryState(pendingVersion, updateWriterAdmission)
+    setDesktopUpdateState({ errorCode: 'install_failed', error: desktopT('update.accountSaveFailed') })
+    if (!quitResumed) {
+      void showUpdateDialog({
+        type: 'error', buttons: ['OK'], title: desktopT('update.errorTitle'),
+        message: desktopT('update.accountSaveFailed'),
+      })
+    }
+    desktopLog('update_account_drain_failed', { error: error instanceof AccountError ? error.code : 'ACCOUNT_STORAGE_UNAVAILABLE' })
+    return
+  }
   desktopStartupLog('writers_drained', {
     operation: 'auto-updater',
     operationElapsedMs: Math.max(0, Date.now() - telemetryStartedAt),
@@ -13109,11 +13570,12 @@ async function applyDownloadedUpdate(): Promise<void> {
   })
   isQuitting = true
   setAppExitPhase('draining', 'stopping Gateway for downloaded update')
-  const exited = await stopOwnedGatewaysForUpdate()
+  const exited = await stopOwnedGatewaysForUpdate().catch(() => false)
   // Re-read the shared ownership set immediately before handoff. There is no
   // await between this check and quitAndInstall, so a child already stopping
   // for Retry/recovery cannot be skipped by the installer lifecycle.
   if (!exited || liveLifecycleOwnedGatewayProcesses().length > 0) {
+    accountPause.resume()
     desktopReliabilityTelemetry.recordUpdateResult({
       outcome: 'timeout',
       durationMs: Math.max(0, Date.now() - telemetryStartedAt),
@@ -13151,6 +13613,7 @@ async function applyDownloadedUpdate(): Promise<void> {
       operationElapsedMs: Math.max(0, Date.now() - telemetryStartedAt),
     })
   } catch (err) {
+    accountPause.resume()
     desktopReliabilityTelemetry.clearUpdateHandoff()
     desktopReliabilityTelemetry.recordUpdateResult({
       outcome: 'fail',
@@ -13211,7 +13674,8 @@ ipcMain.handle('desktop:deep-link-session:get', (event) => {
   return sessionKey
 })
 ipcMain.handle('desktop:theme:set', (_event, payload: unknown) => (
-  applyDesktopNativeTheme(normalizeDesktopNativeThemeSource(payload))
+  applyDesktopNativeTheme(normalizeDesktopNativeThemeSource(payload),
+    payload && typeof payload === 'object' && 'palette' in payload ? payload.palette : undefined)
 ))
 ipcMain.handle('gateway:status', () => {
   if (gatewayState.status === 'ready') {
@@ -13910,8 +14374,13 @@ async function applyApprovedDesktopCleanup(
   desktopCleanupBusy = true
   if (onboardingFlows.active) dismissOnboardingFlow(onboardingFlows.active)
   let shouldQuit = false
+  let accountPause: AccountMaintenancePause | null = null
   try {
-    await waitForDesktopWriterOperations(1)
+    accountPause = pauseAccountsForMaintenance([...desktopAccounts.values()].map(entry => entry.account))
+    await Promise.all([
+      waitForDesktopWriterOperations(1),
+      accountPause.wait(AbortSignal.timeout(30_000)),
+    ])
     if (desktopProfileKey(active) !== desktopProfileKey()) {
       return { ok: false, detail: 'The active profile changed. Review the cleanup inventory again.' }
     }
@@ -13951,6 +14420,14 @@ async function applyApprovedDesktopCleanup(
         profile: { kind: 'primary', recoveryId: null },
         detail: 'The cleanup locations changed while the local runtime stopped. Review them again.',
       }
+    }
+
+    if (report.mode !== 'reset-current-settings') {
+      // A failed/partial deletion must not resume an in-memory account whose
+      // credential file may already be gone. Recovery reloads the disk state.
+      const entries = [...desktopAccounts.values()]
+      desktopAccounts.clear()
+      await Promise.all(entries.flatMap(entry => [entry.account.close(), entry.proxy.close()]))
     }
 
     if (report.mode === 'delete-all-user-data') {
@@ -14014,6 +14491,7 @@ async function applyApprovedDesktopCleanup(
     } else {
       desktopWriters.reopen(exclusive.admissionToken)
       desktopCleanupBusy = false
+      accountPause?.resume()
     }
   }
 }
@@ -15117,6 +15595,7 @@ ipcMain.handle('desktop:migration:run', async (
   }
   // A non-modal invitation may still contain a draft for the old profile.
   // Once import owns admission, discard that UI before adopting new credentials.
+  desktopMigrationBusy = true
   if (onboardingFlows.active) dismissOnboardingFlow(onboardingFlows.active)
   let report: Record<string, unknown> | null = null
   let migrationVerified = false
@@ -15130,8 +15609,13 @@ ipcMain.handle('desktop:migration:run', async (
   let restartAllowed = true
   let shouldRestart = true
   let lifecycleOwnsAdmission = false
+  let accountPause: AccountMaintenancePause | null = null
   try {
-    await waitForDesktopWriterOperations(1)
+    accountPause = pauseAccountsForMaintenance([...desktopAccounts.values()].map(entry => entry.account))
+    await Promise.all([
+      waitForDesktopWriterOperations(1),
+      accountPause.wait(AbortSignal.timeout(30_000)),
+    ])
   trustedDesktopMigrationPreview = null
 
   // A live gateway not owned by this process must remain attached and untouched.
@@ -15213,6 +15697,11 @@ ipcMain.handle('desktop:migration:run', async (
     // adoption even if Electron dies after the Python commit but before this IPC
     // handler receives stdout.
     intent = await beginMigrationReconciliationIntent(candidate)
+    // The CLI can replace the target even if its result is lost. Retire every
+    // cached account before publication; success and recovery both reload disk.
+    const accounts = [...desktopAccounts.values()]
+    await Promise.all(accounts.flatMap(entry => [entry.account.close(), entry.proxy.close()]))
+    desktopAccounts.clear()
     const result = await runMigrateCli([
       '--source', candidate.path, '--kind', candidate.kind, '--apply',
       ...(overwrite ? [
@@ -15290,6 +15779,13 @@ ipcMain.handle('desktop:migration:run', async (
     publishDesktopMigrationProgress(migrationVerified ? 'done' : 'error', detail || undefined)
     isQuitting = false
   }
+  } catch (error) {
+    // No gateway has been stopped when the account/writer drain fails.
+    shouldRestart = false
+    failureCode = 'migration_apply_failed'
+    failureStage = 'preflight'
+    detail = error instanceof Error ? error.message : String(error)
+    publishDesktopMigrationProgress('error', detail)
   } finally {
     // Receipt verification, credential adoption (or a durable needs-setup
     // marker), and reconciliation are complete. Reopen writer admission before
@@ -15299,6 +15795,8 @@ ipcMain.handle('desktop:migration:run', async (
     exclusive.finish()
     lifecycleOwnsAdmission = desktopWriters.hasOtherOwner(exclusive.admissionToken)
     desktopWriters.reopen(exclusive.admissionToken)
+    desktopMigrationBusy = false
+    accountPause?.resume()
   }
 
   // Restart via the boot splash on every path unless update/quit closed writer
@@ -15438,6 +15936,7 @@ function completeOnboardingFlow(flow: OnboardingFlow, credential: DesktopConnect
 async function performOnboardingSave(
   flow: OnboardingFlow,
   payload: OnboardingPayload,
+  accountPrimary = false,
 ): Promise<OnboardingSaveResult> {
   const telemetry = new OnboardingSaveTelemetry(
     ++onboardingSaveTelemetryAttempt,
@@ -15505,6 +16004,12 @@ async function performOnboardingSave(
         // remained open. Re-check it on every save attempt instead of carrying
         // a transient locked-keychain result across a user unlock.
         invalidateSecretStorageBackendCache()
+        if (accountPrimary) {
+          if (pendingMigration) throw new Error('Complete imported profile setup before changing providers.')
+          // This flag is host-owned, never read from an IPC payload. Verification
+          // and binding must succeed before account-only settings can be saved.
+          await desktopAccount().account.selectSource('account')
+        }
         if (pendingMigration?.phase === 'needs-setup' && pendingMigration.provider) {
           return await saveImportedDesktopCredential(
             pendingMigration,
@@ -15514,7 +16019,7 @@ async function performOnboardingSave(
             payload,
           )
         }
-        return await saveDesktopCredential(payload, true, true)
+        return await saveDesktopCredential(payload, true, true, accountPrimary)
       })
       telemetry.markSettingsPersistedConfirmed()
       await telemetry.stage('local_finalize', async () => {
@@ -15571,7 +16076,11 @@ async function performOnboardingSave(
       && !isQuitting && !desktopWriters.closed && appExitPhase === 'running') {
       clearReusableGatewayState()
       bootError = null
-      void openOrResumeDesktopApp()
+      const restart = openOrResumeDesktopApp()
+      // A failed save leaves the wizard open. Finish restoring the stopped
+      // runtime before releasing this save request for another attempt, or an
+      // immediate correction can stop the replacement while it is starting.
+      if (flow.state === 'editing') await restart
     }
   }
 }
@@ -16048,6 +16557,19 @@ ipcMain.handle('desktop:onboarding:save', async (event, payload: OnboardingPaylo
   }
   return await request.promise
 })
+ipcMain.handle('desktop:onboarding:account', async (event) => {
+  const flow = onboardingFlows.active
+  if (!flow || !trustedOnboardingIpc(event, flow)) throw new AccountError('ACCOUNT_IPC_FORBIDDEN')
+  const payload = { provider: 'tokenrhythm', credentialSource: 'account' }
+  const request = onboardingFlows.requestSave(flow, payload, () => performOnboardingSave(flow, payload, true))
+  if (request.kind === 'conflict') {
+    return onboardingSaveFailure('save_in_progress', 'OpenSquilla is already saving a different setup request.')
+  }
+  if (request.kind === 'inactive') {
+    return onboardingSaveFailure('onboarding_inactive', 'OpenSquilla setup is no longer active.')
+  }
+  return await request.promise
+})
 ipcMain.handle('desktop:onboarding:skip', (event) => {
   const flow = onboardingFlows.active
   if (!flow || !trustedOnboardingIpc(event, flow)) {
@@ -16191,7 +16713,7 @@ async function showDesktopQuitConfirmation(options: {
       confirm: options.confirm,
       background: options.background,
       remember: options.remember,
-    })
+    }, desktopQuitDialogPalette)
     await confirmationWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
   } catch (error) {
     desktopLog('quit_confirmation_window_failed', { error: String(error) })
@@ -16428,43 +16950,64 @@ async function confirmStoppedGatewayProcessScopes(): Promise<boolean> {
   }
 }
 
+function forceOwnedGatewayForQuit(child: ChildProcessWithoutNullStreams): void {
+  if (hasGatewayProcessExited(child)) return
+  gatewayHardTerminatedProcesses.add(child)
+  if (process.platform === 'win32') {
+    // A failed/in-flight taskkill must not suppress the exact child fallback.
+    gatewayProcessDiagnostics.get(child)?.requestTermination('SIGKILL')
+    child.kill('SIGKILL')
+  } else {
+    // Dev launches own a detached launcher group; bundled launches own the
+    // direct child. Never reuse either PID after its child handle has exited.
+    terminateGatewayProcess(child, 'SIGKILL')
+  }
+}
+
 async function terminateOwnedGatewayForQuit(
   child: ChildProcessWithoutNullStreams,
   budget: DesktopQuitBudget,
 ): Promise<boolean> {
   if (hasGatewayProcessExited(child)) return await confirmOwnedGatewayProcessCleanup(child, budget)
-  if (budget.remainingTotalMs <= 0) return false
-  gatewayHardTerminatedProcesses.add(child)
+  if (budget.remainingTotalMs <= 0) {
+    forceOwnedGatewayForQuit(child)
+    return false
+  }
+  gatewayProcessDiagnostics.get(child)?.requestStop(updateApplying ? 'desktop_update' : 'desktop_quit')
   let treeStopped = true
   if (process.platform === 'win32' && child.pid) {
     quitUnconfirmedProcessTrees.add(child)
     let termination = gatewayProcessTreeTerminations.get(child)
     if (!termination) {
-      termination = terminateWindowsProcessTree({
+      gatewayHardTerminatedProcesses.add(child)
+      gatewayProcessDiagnostics.get(child)?.requestTermination('SIGKILL')
+      const controller = new AbortController()
+      const promise = terminateWindowsProcessTree({
         pid: child.pid,
         timeoutMs: budget.remainingTotalMs,
-        // Keep the root available for a retry if the tree helper fails. Killing
-        // only that root would discard our ability to identify its descendants.
+        signal: controller.signal,
+        // Give the tree helper its bounded opportunity before the exact child
+        // fallback below. Root exit does not turn failed tree cleanup into proof.
         fallback: () => {},
         onFailure: failure => desktopLog('gateway_process_tree_termination_failed', { ...failure }),
       })
+      termination = { promise, controller }
       gatewayProcessTreeTerminations.set(child, termination)
-      void termination.finally(() => {
+      void promise.finally(() => {
         if (gatewayProcessTreeTerminations.get(child) === termination) {
           gatewayProcessTreeTerminations.delete(child)
         }
       })
     }
-    treeStopped = await termination
+    treeStopped = await termination.promise
     if (treeStopped) quitUnconfirmedProcessTrees.delete(child)
     else quitUnconfirmedProcessTrees.add(child)
   } else {
     // Fence new launches and stop the exact retained task owners before the
     // root disappears; a blocked Gateway event loop cannot perform this step.
     treeStopped = await confirmOwnedGatewayProcessCleanup(child, budget)
-    if (!treeStopped || budget.remainingTotalMs <= 0) return false
-    if (!hasGatewayProcessExited(child)) terminateGatewayProcess(child, 'SIGKILL')
   }
+  if (!hasGatewayProcessExited(child)) forceOwnedGatewayForQuit(child)
   const exited = await waitForGatewayProcessExit(child, budget.remainingTotalMs)
   desktopLog('quit_gateway_termination', { pid: child.pid, exited, treeStopped })
   return exited && treeStopped
@@ -16474,8 +17017,10 @@ async function quitOwnedGateway(
   child: ChildProcessWithoutNullStreams,
   budget: DesktopQuitBudget,
 ): Promise<boolean> {
+  gatewayProcessDiagnostics.get(child)?.requestStop(updateApplying ? 'desktop_update' : 'desktop_quit')
   let legacyDrain = false
-  const result = await quitGatewayWithinBudget({
+  let cleanupAttempted = false
+  let result = await quitGatewayWithinBudget({
     budget,
     hasExited: () => hasGatewayProcessExited(child),
     requestQuit: async remainingMs => {
@@ -16491,24 +17036,60 @@ async function quitOwnedGateway(
       })
       return result
     },
-    legacyDrain: () => drainOwnedGatewayForLegacyQuit(child, '', true, true),
+    legacyDrain: async () => {
+      if (process.platform !== 'win32') return drainOwnedGatewayForLegacyQuit(child, '', true, true)
+      if (hasGatewayProcessExited(child)) return true
+      // A Windows dev child is the uv launcher, not the Python Gateway. Keep
+      // the legacy handshake, but reserve time for taskkill before the outer
+      // Quit deadline falls back to terminating only that direct child.
+      const request = await budget.cleanup(requestOwnedGatewayShutdown(child, '').catch(() => false))
+      const accepted = request.completed && request.value
+      desktopLog('quit_gateway_shutdown_requested', { accepted, alreadyStopping: false })
+      if (accepted && !hasGatewayProcessExited(child)) {
+        await budget.cleanup(waitForGatewayProcessExit(child, budget.remainingCleanupMs))
+      }
+      if (hasGatewayProcessExited(child)) return true
+      cleanupAttempted = true
+      setAppExitPhase('terminating', 'legacy Windows quit cleanup deadline reached')
+      const terminated = await budget.termination(terminateOwnedGatewayForQuit(child, budget))
+      return terminated.completed && terminated.value
+    },
     waitForExit: timeoutMs => waitForGatewayProcessExit(child, timeoutMs),
-    terminate: () => terminateOwnedGatewayForQuit(child, budget),
-    confirmExit: () => confirmOwnedGatewayProcessCleanup(child, budget),
+    terminate: () => {
+      cleanupAttempted = true
+      return terminateOwnedGatewayForQuit(child, budget)
+    },
+    confirmExit: () => {
+      cleanupAttempted = true
+      return confirmOwnedGatewayProcessCleanup(child, budget)
+    },
     onLegacyDrain: () => {
       legacyDrain = true
       setQuitStatus('quit.legacy')
     },
     onTerminating: () => setAppExitPhase('terminating', 'quit cleanup deadline reached'),
+  }).catch(error => {
+    desktopLog('quit_gateway_drain_failed', {
+      pid: child.pid, error: error instanceof Error ? error.message : String(error),
+    })
+    return false
   })
+  if (!result && !legacyDrain && !cleanupAttempted && budget.remainingTotalMs > 0) {
+    // An unreachable/rejected listener grants no authority over that endpoint.
+    // Our retained launch scope and child handle can still clean our own work.
+    const fallback = await budget.termination(terminateOwnedGatewayForQuit(child, budget))
+    result = fallback.completed && fallback.value
+  }
   if (legacyDrain && result) {
     // Older runtimes have neither the scoped helper nor its spawn fence. Keep
-    // their existing full drain instead of sending a new internal protocol.
+    // their shutdown protocol; the outer ordinary Quit budget bounds its wait.
     gatewayProcessCleanupContexts.delete(child)
   }
   desktopLog('quit_gateway_exit', {
     pid: child.pid,
     exited: result,
+    rootExited: hasGatewayProcessExited(child),
+    cleanupConfirmed: result,
     elapsedMs: Math.round(budget.elapsedMs),
     hardTerminated: gatewayHardTerminatedProcesses.has(child),
   })
@@ -16528,6 +17109,7 @@ async function drainOwnedGatewayForLegacyQuit(
     })
     return true
   }
+  gatewayProcessDiagnostics.get(child)?.requestStop(updateApplying ? 'desktop_update' : 'desktop_quit')
   const accepted = requestShutdown ? await requestOwnedGatewayShutdown(child, url) : null
   if (requireAccepted && accepted !== true) return false
   desktopLog('quit_gateway_shutdown_requested', { accepted, alreadyStopping: !requestShutdown })
@@ -16577,27 +17159,27 @@ async function drainOwnedGatewayForLegacyQuit(
   return exited || hasGatewayProcessExited(child)
 }
 
-function showDesktopQuitFailure(): void {
+function showDesktopQuitFailure(accountShutdownFailed = false): void {
   // A retained launch scope is retryable after root exit. Without that scope,
   // a dead root PID cannot safely identify descendants for another tree kill.
   const needsManualRecovery = [...quitUnconfirmedProcessTrees].some(child =>
     hasGatewayProcessExited(child) && !gatewayProcessCleanupContexts.has(child))
-  const titleKey = needsManualRecovery ? 'quit.manualRecovery' : 'quit.failed'
+  const titleKey = needsManualRecovery ? 'quit.manualRecovery' : accountShutdownFailed ? 'quit.accountFailed' : 'quit.failed'
   isQuitting = true
   setAppExitPhase('failed', needsManualRecovery
     ? 'Gateway exited without confirmed process-tree cleanup'
-    : 'Gateway quit did not complete safely')
-  if (needsManualRecovery) setQuitStatus(titleKey)
+    : accountShutdownFailed ? 'account shutdown has not settled' : 'Gateway quit did not complete safely')
+  if (needsManualRecovery || accountShutdownFailed) setQuitStatus(titleKey)
   gatewayState.status = 'error'
   gatewayState.error = desktopT(titleKey)
   publishGatewayConnection()
-  desktopLog('quit_gateway_still_running', {
+  desktopLog(accountShutdownFailed ? 'quit_account_shutdown_pending' : 'quit_gateway_still_running', {
     pids: liveLifecycleOwnedGatewayProcesses().map((child) => child.pid),
     needsManualRecovery,
   })
   dialog.showErrorBox(
     desktopT(titleKey),
-    desktopT(needsManualRecovery ? 'quit.manualRecoveryDetail' : 'quit.failedDetail'),
+    desktopT(needsManualRecovery ? 'quit.manualRecoveryDetail' : accountShutdownFailed ? 'quit.accountFailedDetail' : 'quit.failedDetail'),
   )
 }
 
@@ -16679,28 +17261,60 @@ app.on('before-quit', (event) => {
     ...liveLifecycleOwnedGatewayProcesses(),
     ...(!quitFromSignal ? gatewayProcessCleanupContexts.keys() : []),
   ])]
-  if (children.length > 0 || !quitFromSignal || quitUnconfirmedProcessTrees.size > 0) {
+  if (children.length > 0 || !quitFromSignal || quitUnconfirmedProcessTrees.size > 0 || desktopAccounts.size > 0) {
     event.preventDefault()
     setAppExitPhase('draining', 'stopping lifecycle-owned Gateway')
     const budget = new DesktopQuitBudget()
-    const previewCleanup = artifactPreviewLeaseBroker.shutdown({ signal: budget.signal })
-    const surfaceCleanup = nativeWorkbenchSurfaces.destroyAll()
-    // Cancellation starts alongside local cleanup. No preview or network wait
-    // receives a fresh timeout before the Gateway learns about the user's quit.
-    const childCleanup = Promise.all(children.map(child => quitFromSignal
-      ? drainOwnedGatewayForLegacyQuit(
-        child,
-        currentChild === child ? gatewayState.url || '' : '',
-        currentChild === child,
-      )
-      : quitOwnedGateway(child, budget)))
-    const drain = Promise.all([
-      childCleanup,
-      budget.cleanup(Promise.allSettled([previewCleanup, surfaceCleanup])),
-    ])
-      .then(([results]) => results.every(Boolean)
+    const signalQuit = quitFromSignal
+    // Account persistence remains protected even when ordinary process cleanup
+    // exhausts its budget. Start fail-closed so a deadline race cannot discard
+    // a refresh token that has rotated upstream but has not reached disk.
+    const accountEntries = [...desktopAccounts.values()]
+    let accountShutdownFailed = accountEntries.length > 0
+    // Include synchronous cleanup failures in the same completion path. The
+    // ordinary Quit envelope also bounds legacy peers and stuck cleanup work.
+    const cleanup = Promise.resolve().then(() => {
+      const previewCleanup = Promise.resolve().then(() =>
+        artifactPreviewLeaseBroker.shutdown({ signal: budget.signal }))
+      const surfaceCleanup = Promise.resolve().then(() => nativeWorkbenchSurfaces.destroyAll())
+      // Cancellation starts alongside local cleanup, without a fresh timeout.
+      const childCleanup = Promise.allSettled(children.map(child => Promise.resolve().then(() => signalQuit
+        ? drainOwnedGatewayForLegacyQuit(
+          child,
+          currentChild === child ? gatewayState.url || '' : '',
+          currentChild === child,
+        )
+        : quitOwnedGateway(child, budget))))
+      const accountCleanup = accountEntries.length === 0
+        ? Promise.resolve(true)
+        : budget.termination(Promise.allSettled(
+          accountEntries.flatMap(entry => [
+            Promise.resolve().then(() => entry.account.close()),
+            Promise.resolve().then(async () => {
+              // Gateway status reads still use the loopback bridge while it
+              // drains. Closing the listener first can stall Windows connects
+              // and prevent the Gateway from releasing its profile ownership.
+              // Account admission/persistence closes immediately above; only
+              // the bridge listener survives within the existing quit budget.
+              await budget.cleanup(childCleanup)
+              await entry.proxy.close()
+            }),
+          ]),
+        )).then(result => {
+          const accountsStopped = result.completed && result.value.every(item => item.status === 'fulfilled')
+          accountShutdownFailed = !accountsStopped
+          return accountsStopped
+        })
+      return Promise.all([
+        childCleanup,
+        budget.cleanup(Promise.allSettled([previewCleanup, surfaceCleanup])),
+        accountCleanup,
+      ])
+    })
+      .then(([results, , accountsClosed]) => accountsClosed
+        && results.every(result => result.status === 'fulfilled' && result.value)
         && liveLifecycleOwnedGatewayProcesses().length === 0
-        && (quitFromSignal || gatewayProcessCleanupContexts.size === 0)
+        && (signalQuit || gatewayProcessCleanupContexts.size === 0)
         && quitUnconfirmedProcessTrees.size === 0)
       .catch((error) => {
         desktopLog('quit_gateway_drain_failed', {
@@ -16708,21 +17322,54 @@ app.on('before-quit', (event) => {
         })
         return false
       })
+    const drain = (signalQuit ? cleanup : budget.termination(cleanup)
+      .then(result => result.completed && result.value))
       .finally(() => budget.dispose())
     quitGatewayDrainPromise = drain
+    let finalized = false
     void drain.then((exited) => {
-      if (exited) {
-        setAppExitPhase('committed', 'all lifecycle-owned Gateways exited')
-        desktopReliabilityTelemetry.finishSession()
-        destroyWindowsTray()
-        void desktopBrowser.close()
-        app.exit(0)
+      if (finalized) return
+      finalized = true
+      if ((exited || !signalQuit) && !accountShutdownFailed) {
+        // The user already confirmed Quit and protected writers have settled.
+        // Uncertain process-tree proof stays on disk; it cannot make this
+        // partially stopped UI permanent or authorize update/import handoff.
+        try {
+          if (!signalQuit && process.platform === 'win32') {
+            // Also stop helpers reused from an earlier lifecycle operation,
+            // even when their target root has already exited.
+            for (const operation of gatewayProcessTreeTerminations.values()) {
+              operation.controller.abort()
+            }
+          }
+          for (const child of liveLifecycleOwnedGatewayProcesses()) {
+            try { forceOwnedGatewayForQuit(child) } catch (error) {
+              desktopLog('quit_gateway_final_signal_failed', {
+                pid: child.pid, error: error instanceof Error ? error.message : String(error),
+              })
+            }
+          }
+          desktopLog('quit_cleanup_finished', {
+            rootExited: liveLifecycleOwnedGatewayProcesses().length === 0,
+            cleanupConfirmed: exited,
+          })
+          setAppExitPhase('committed', exited
+            ? 'all lifecycle-owned Gateways exited' : 'quit completed with unconfirmed process cleanup')
+          desktopReliabilityTelemetry.finishSession()
+          destroyWindowsTray()
+          void desktopBrowser.close()
+        } catch (error) {
+          desktopLog('quit_finalize_failed', {
+            error: error instanceof Error ? error.message : String(error),
+          })
+        } finally {
+          app.exit(0)
+        }
         return
       }
-      // Fail closed while owned processes remain live or their tree cleanup
-      // cannot be confirmed. Never guess ownership from a PID, port, or health.
+      // Signals and unfinished account writes retain their retryable failure policy.
       quitGatewayDrainPromise = null
-      showDesktopQuitFailure()
+      showDesktopQuitFailure(accountShutdownFailed)
     })
     return
   }
