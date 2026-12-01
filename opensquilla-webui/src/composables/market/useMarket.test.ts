@@ -89,7 +89,7 @@ describe('localizedListingField', () => {
   })
 })
 
-describe('localizedListingTitle (profession-first expert title)', () => {
+describe('localizedListingTitle (profession-first expert/team title)', () => {
   const expert: MarketListingPayload = {
     id: 'expert.demo.ui-designer',
     kind: 'expert',
@@ -107,13 +107,28 @@ describe('localizedListingTitle (profession-first expert title)', () => {
     expect(localizedListingTitle(expert, 'en')).toBe('UI Designer')
   })
 
+  it('prefers the curated profession for team rows', () => {
+    const team: MarketListingPayload = {
+      ...expert,
+      id: 'team.demo-squad',
+      kind: 'team',
+      name: 'Believe in Light',
+      i18n: {
+        en: { name: 'Believe in Light', profession: 'Optical Module Chain Signal Monitoring Team' },
+        zh: { name: '相信光么', profession: '光模块产业链信号监控专家团' },
+      },
+    }
+    expect(localizedListingTitle(team, 'zh-Hans')).toBe('光模块产业链信号监控专家团')
+    expect(localizedListingTitle(team, 'en')).toBe('Optical Module Chain Signal Monitoring Team')
+  })
+
   it('falls back to the persona name when the profession is missing', () => {
     const noProf: MarketListingPayload = { ...expert, i18n: { zh: { name: '像素君' } } }
     expect(localizedListingTitle(noProf, 'zh-Hans')).toBe('像素君')
     expect(localizedListingTitle(noProf, 'en')).toBe('Pixel Kid')
   })
 
-  it('keeps name titles for skill/team kinds', () => {
+  it('keeps name titles for skill/plugin kinds', () => {
     const skill: MarketListingPayload = {
       ...expert,
       id: 'skill.demo-tool',
@@ -122,13 +137,14 @@ describe('localizedListingTitle (profession-first expert title)', () => {
       i18n: { zh: { profession: '浏览器操作' } },
     }
     expect(localizedListingTitle(skill, 'zh-Hans')).toBe('demo-tool')
-    const team: MarketListingPayload = {
+    const plugin: MarketListingPayload = {
       ...expert,
-      id: 'team.demo-squad',
-      kind: 'team',
-      i18n: { zh: { name: '演示小队', profession: 'Delivery' } },
+      id: 'plugin.demo-tool',
+      kind: 'plugin',
+      name: 'demo-plugin',
+      i18n: { zh: { profession: '插件职能' } },
     }
-    expect(localizedListingTitle(team, 'zh-Hans')).toBe('演示小队')
+    expect(localizedListingTitle(plugin, 'zh-Hans')).toBe('demo-plugin')
   })
 
   it('tolerates a missing payload', () => {

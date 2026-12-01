@@ -62,19 +62,26 @@ def test_curated_table_is_well_formed():
         assert len(en) <= base.MAX_TEAM_TITLE_LENGTH_EN, f"{listing_id}: en title too long"
 
 
-def test_believeinlight_gets_its_profession_title():
-    listing = _map(_team_payload("BelieveInLight"))
-    assert listing["id"] == "team.believeinlight"
+def test_curated_team_gets_its_profession_title():
+    # game development studio: the corpus title is the vendor name, the card
+    # should name the function.  (Flagship teams such as believeinlight also
+    # carry a clean replica that rewrites name/summary on top of this layer.)
+    listing = _map(
+        _team_payload(
+            "GameDevelopmentStudio",
+            displayName_zh="鹏城信息AI专家",
+            displayName_en="PCL AI Expert",
+            profession_zh="游戏开发工作室",
+            profession_en="Game Studio",
+        )
+    )
+    assert listing["id"] == "team.gamedevelopmentstudio"
     assert listing["kind"] == "team"
     # The persona stays the name; the title is curated over the corpus value.
-    assert listing["i18n"]["zh"]["name"] == "相信光么"
-    assert listing["i18n"]["en"]["name"] == "Believe in Light"
-    assert listing["i18n"]["zh"]["profession"] == "光模块产业链信号监控专家团"
-    assert listing["i18n"]["en"]["profession"] == (
-        "Optical Module Industry Chain Signal Monitoring Team"
-    )
-    # summary keeps travelling verbatim too
-    assert listing["i18n"]["zh"]["summary"].startswith("光模块产业链信号监控专家团。")
+    assert listing["i18n"]["zh"]["name"] == "鹏城信息AI专家"
+    assert listing["i18n"]["en"]["name"] == "PCL AI Expert"
+    assert listing["i18n"]["zh"]["profession"] == "游戏研发专家团"
+    assert listing["i18n"]["en"]["profession"] == "Game Development Expert Team"
 
 
 def test_uncurated_team_keeps_the_corpus_profession():
@@ -91,11 +98,19 @@ def test_uncurated_team_keeps_the_corpus_profession():
 
 
 def test_curated_title_survives_the_contract_parser():
-    listing = _map(_team_payload("BelieveInLight"))
+    listing = _map(
+        _team_payload(
+            "GameDevelopmentStudio",
+            displayName_zh="鹏城信息AI专家",
+            displayName_en="PCL AI Expert",
+            profession_zh="游戏开发工作室",
+            profession_en="Game Studio",
+        )
+    )
     parsed, _ = base._parse_listing_payload(dict(listing))
     assert parsed is not None
-    assert parsed.localized("profession", "zh") == "光模块产业链信号监控专家团"
-    assert parsed.localized("name", "zh") == "相信光么"
+    assert parsed.localized("profession", "zh") == "游戏研发专家团"
+    assert parsed.localized("name", "zh") == "鹏城信息AI专家"
 
 
 # ---------------------------------------------------------------------------

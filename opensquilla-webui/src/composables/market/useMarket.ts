@@ -117,15 +117,18 @@ export function localizedListingField(
 }
 
 /**
- * Expert titles render the profession (direction/role) when present, falling
- * back to the persona name; every other kind keeps the localized name.
+ * Expert and team titles render the curated profession (职能标题: direction /
+ * role / team function) when present, falling back to the persona name; other
+ * kinds keep the localized name. The team profession is the market-side
+ * curation override (SPEC-002) rather than a persona, so the board reads
+ * "光模块产业链信号监控专家团" instead of the lead's display name.
  */
 export function localizedListingTitle(
   listing: MarketListingPayload | MarketSearchRow | null | undefined,
   uiLocale: string,
 ): string {
   if (!listing) return ''
-  if (listing.kind === 'expert') {
+  if (listing.kind === 'expert' || listing.kind === 'team') {
     return (
       localizedListingField(listing, 'profession', uiLocale) ||
       localizedListingField(listing, 'name', uiLocale)

@@ -604,6 +604,14 @@ def _source_roots(market_dir: Path) -> list[Path]:
         root = getattr(source, "_root", None)
         if isinstance(root, Path) and root.is_dir():
             roots.append(root)
+    # Clean replicas live inside this package; a swapped row points its prompt
+    # ref there, so the directory must resolve at install time as well.  It is
+    # appended last: corpus roots keep winning for their own rows.
+    from opensquilla.market.sources import base as _sources_base
+
+    package_root = Path(_sources_base.__file__).parent
+    if package_root.is_dir() and package_root not in roots:
+        roots.append(package_root)
     return roots
 
 

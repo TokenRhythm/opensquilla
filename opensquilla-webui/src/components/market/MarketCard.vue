@@ -34,7 +34,7 @@
         v-if="installed && canChat"
         type="button"
         class="btn btn--primary mk-card__chat"
-        :disabled="chatBusy || busy !== null"
+        :disabled="chatBusy || Boolean(busy)"
         :aria-busy="chatBusy"
         :title="t('market.list.chatTip')"
         @click="emit('chat', row.id)"
@@ -42,22 +42,25 @@
         <Icon name="chat-plus" :size="14" />
         <span>{{ chatBusy ? t('market.list.busyChat') : t('market.list.chat') }}</span>
       </button>
+      <!-- Action state machine: an uninstalled row installs; an installed row
+           only offers uninstall (and "update" while its pin moved upstream);
+           a bundled skill is already present, so it offers neither. -->
       <button
-        v-if="row.installable && canInstall"
+        v-if="showInstall"
         type="button"
         class="btn btn--primary mk-card__install"
-        :disabled="busy !== null"
+        :disabled="Boolean(busy)"
         :aria-busy="busy === 'install'"
         @click="emit('install', row.id)"
       >
-        <Icon name="download" :size="14" />
-        <span>{{ busy === 'install' ? t('market.list.busyInstall') : t('market.list.install') }}</span>
+        <Icon :name="outdated ? 'refresh' : 'download'" :size="14" />
+        <span>{{ installLabel }}</span>
       </button>
       <button
-        v-if="canInstall"
+        v-if="showUninstall"
         type="button"
         class="btn btn--ghost mk-card__uninstall"
-        :disabled="busy !== null"
+        :disabled="Boolean(busy)"
         :aria-busy="busy === 'uninstall'"
         :title="t('market.list.uninstallTip')"
         @click="emit('uninstall', row.id)"
@@ -65,7 +68,12 @@
         <Icon name="trash" :size="14" />
         <span>{{ busy === 'uninstall' ? t('market.list.busyUninstall') : t('market.list.uninstall') }}</span>
       </button>
-      <span v-if="!row.installable" class="mk-card__note">{{ t('market.list.notInstallable') }}</span>
+      <span
+        v-if="showBuiltinNote"
+        class="mk-card__note"
+        data-testid="market-card-builtin"
+      >{{ t('market.list.builtinNote') }}</span>
+      <span v-else-if="showInstallNote" class="mk-card__note">{{ t('market.list.notInstallable') }}</span>
       <button type="button" class="btn btn--ghost mk-card__details" @click="emit('open', row.id)">
         <Icon name="info" :size="14" />
         <span>{{ t('market.list.details') }}</span>
@@ -105,7 +113,8 @@ const { t, te, locale } = useI18n()
 
 // ADR 0005: localize the card with the same helper as the info drawer so the
 // zh name/summary render here, falling back to the base fields otherwise.
-// Experts title by profession (direction/role); persona name is the fallback.
+// Expert and team titles use the curated profession (function/role); the
+// persona name is the fallback.
 const displayName = computed(() => localizedListingTitle(props.row, String(locale.value)))
 const displaySummary = computed(() => localizedListingField(props.row, 'summary', String(locale.value)))
 
@@ -115,6 +124,31 @@ const kindLabel = computed(() => {
 })
 
 const version = computed(() => props.row.version || '')
+
+// A bundled skill ships inside this installation, so it is neither installed
+// nor uninstalled from the market: the card states that once and offers only
+// the details entry. Detection matches the wire (`adapter` on search rows,
+// `source.adapter` on info payloads): the bundled source id is "bundled".
+const isBundledSkill = computed(
+  () => props.row.kind === 'skill' && props.row.adapter === 'bundled',
+)
+const showInstall = computed(() => (
+  !isBundledSkill.value
+  && Boolean(props.row.installable)
+  && Boolean(props.canInstall)
+  && (!props.installed || Boolean(props.outdated))
+))
+const showUninstall = computed(() => (
+  !isBundledSkill.value && Boolean(props.canInstall) && Boolean(props.installed)
+))
+const showBuiltinNote = computed(() => isBundledSkill.value)
+const showInstallNote = computed(
+  () => !isBundledSkill.value && !props.row.installable,
+)
+const installLabel = computed(() => {
+  if (props.busy === 'install') return t('market.list.busyInstall')
+  return props.outdated ? t('market.list.update') : t('market.list.install')
+})
 
 const outdatedTip = computed(() => {
   const row = props.outdated

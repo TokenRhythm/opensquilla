@@ -8,9 +8,10 @@ import en from '@/locales/en.json'
 import zhHans from '@/locales/zh-Hans.json'
 import type { MarketListingPayload } from '@/types/market'
 
-// The drawer title shares localizedListingTitle with the card: experts show
-// their profession (direction/role) with the persona name as fallback, every
-// other kind keeps the localized name. Neutral fixtures only (demo.*).
+// The drawer title shares localizedListingTitle with the card: experts and
+// teams show their profession (function/role) with the persona name as
+// fallback, skills/plugins keep the localized name. The footer mirrors the
+// card action state machine. Neutral fixtures only (demo.*).
 
 const expertListing: MarketListingPayload = {
   id: 'expert.demo.ui-designer',
@@ -26,7 +27,11 @@ const expertListing: MarketListingPayload = {
 let host: HTMLDivElement | null = null
 let app: ReturnType<typeof createApp> | null = null
 
-function mountDrawer(listing: MarketListingPayload, locale: string): HTMLDivElement {
+function mountDrawer(
+  listing: MarketListingPayload,
+  locale: string,
+  props: Record<string, unknown> = {},
+): HTMLDivElement {
   const i18n = createI18n({
     legacy: false,
     locale,
@@ -41,6 +46,7 @@ function mountDrawer(listing: MarketListingPayload, locale: string): HTMLDivElem
     meta: null,
     loading: false,
     error: null,
+    ...props,
   })
   app.use(i18n)
   app.mount(host)
@@ -79,12 +85,24 @@ describe('MarketInfoDrawer expert title (profession-first)', () => {
     expect(root.querySelector('.mk-drawer__title')?.textContent).toBe('像素君')
   })
 
-  it('keeps the localized name for team listings', async () => {
+  it('renders the curated team profession as the drawer title', async () => {
     const listing: MarketListingPayload = {
       ...expertListing,
       id: 'team.demo-squad',
       kind: 'team',
-      i18n: { zh: { name: '演示小队', profession: 'Delivery' } },
+      i18n: { zh: { name: '演示小队', profession: '光模块产业链信号监控专家团' } },
+    }
+    const root = mountDrawer(listing, 'zh-Hans')
+    await nextTick()
+    expect(root.querySelector('.mk-drawer__title')?.textContent).toBe('光模块产业链信号监控专家团')
+  })
+
+  it('falls back to the team name when the curated profession is empty', async () => {
+    const listing: MarketListingPayload = {
+      ...expertListing,
+      id: 'team.demo-squad',
+      kind: 'team',
+      i18n: { zh: { name: '演示小队' } },
     }
     const root = mountDrawer(listing, 'zh-Hans')
     await nextTick()
@@ -102,5 +120,86 @@ describe('MarketInfoDrawer expert title (profession-first)', () => {
     const root = mountDrawer(listing, 'zh-Hans')
     await nextTick()
     expect(root.querySelector('.mk-drawer__title')?.textContent).toBe('browser-use')
+  })
+})
+
+// The drawer footer is the same state machine as the card: an uninstalled row
+// installs, an installed row offers uninstall, an outdated install offers
+// update, and a bundled skill is built in.
+describe('MarketInfoDrawer action state machine', () => {
+  const installable: MarketListingPayload = { ...expertListing, installable: true } as MarketListingPayload
+  const bundledSkill: MarketListingPayload = {
+    id: 'skill.browser-use',
+    kind: 'skill',
+    name: 'browser-use',
+    summary: 'Operate and verify webpages in the sidebar.',
+    source: { adapter: 'bundled', identifier: 'builtin/browser-use' },
+    installable: true,
+  } as MarketListingPayload
+  const outdated = {
+    listingId: 'expert.demo.ui-designer',
+    kind: 'expert' as const,
+    name: 'Pixel Kid',
+    installId: 'install-demo',
+    reason: 'pin-moved',
+    installedVersion: '1.0.0',
+    indexVersion: '1.1.0',
+  }
+
+  function actionClasses(root: HTMLElement): string[] {
+    return [...root.querySelectorAll('.mk-drawer__actions button')]
+      .map(el => (el as HTMLElement).className)
+  }
+
+  it('offers install only for an uninstalled listing', async () => {
+    const root = mountDrawer(installable, 'en', { canInstall: true, installed: false })
+    await nextTick()
+    expect(actionClasses(root).join(' ')).toContain('mk-drawer__install')
+    expect(root.querySelector('.mk-drawer__uninstall')).toBeNull()
+  })
+
+  it('offers uninstall only for an installed listing', async () => {
+    const root = mountDrawer(installable, 'en', { canInstall: true, installed: true })
+    await nextTick()
+    expect(root.querySelector('.mk-drawer__uninstall')).not.toBeNull()
+    expect(root.querySelector('.mk-drawer__install')).toBeNull()
+  })
+
+  it('offers update plus uninstall for an installed listing whose pin moved', async () => {
+    const root = mountDrawer(installable, 'en', {
+      canInstall: true,
+      installed: true,
+      outdated,
+    })
+    await nextTick()
+    const install = root.querySelector('.mk-drawer__install')
+    expect(install?.textContent).toContain('Update')
+    expect(install?.textContent).not.toContain('Install')
+    expect(root.querySelector('.mk-drawer__uninstall')).not.toBeNull()
+  })
+
+  it('renders a bundled skill as built in with details as the only action', async () => {
+    const root = mountDrawer(bundledSkill, 'en', { canInstall: true, installed: false })
+    await nextTick()
+    expect(root.querySelector('.mk-drawer__install')).toBeNull()
+    expect(root.querySelector('.mk-drawer__uninstall')).toBeNull()
+    expect(root.querySelector('[data-testid="drawer-builtin"]')?.textContent)
+      .toContain('Built in')
+  })
+
+  it('keeps a non-installable plugin at the not-installable note', async () => {
+    const plugin = {
+      ...expertListing,
+      id: 'plugin.demo.remote',
+      kind: 'plugin',
+      name: 'Remote Plugin',
+      installable: false,
+      source: { adapter: 'tap', identifier: 'demo/remote' },
+    } as MarketListingPayload
+    const root = mountDrawer(plugin, 'en', { canInstall: true })
+    await nextTick()
+    expect(root.querySelector('.mk-drawer__install')).toBeNull()
+    expect(root.querySelector('.mk-drawer__uninstall')).toBeNull()
+    expect(root.querySelector('.mk-drawer__note')?.textContent).toContain('Not installable')
   })
 })

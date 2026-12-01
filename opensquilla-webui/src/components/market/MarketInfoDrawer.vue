@@ -153,7 +153,7 @@
           v-if="installed && canChat"
           type="button"
           class="btn btn--primary mk-drawer__chat"
-          :disabled="chatBusy || busy !== null"
+          :disabled="chatBusy || Boolean(busy)"
           :aria-busy="chatBusy"
           :title="t('market.list.chatTip')"
           @click="emit('chat', listing.id)"
@@ -161,27 +161,37 @@
           <Icon name="chat-plus" :size="14" />
           <span>{{ chatBusy ? t('market.list.busyChat') : t('market.list.chat') }}</span>
         </button>
+        <!-- Same action state machine as the card: uninstalled installs,
+             installed only uninstalls ("update" replaces install while its pin
+             moved upstream), a bundled skill is already present. -->
         <button
-          v-if="installable"
+          v-if="showInstall"
           type="button"
-          class="btn btn--primary"
-          :disabled="busy !== null"
+          class="btn btn--primary mk-drawer__install"
+          :disabled="Boolean(busy)"
           :aria-busy="busy === 'install'"
           @click="emit('install', listing.id)"
         >
-          <Icon name="download" :size="14" />
-          <span>{{ busy === 'install' ? t('market.list.busyInstall') : t('market.list.install') }}</span>
+          <Icon :name="outdated ? 'refresh' : 'download'" :size="14" />
+          <span>{{ installLabel }}</span>
         </button>
         <button
+          v-if="showUninstall"
           type="button"
-          class="btn btn--ghost"
-          :disabled="busy !== null"
+          class="btn btn--ghost mk-drawer__uninstall"
+          :disabled="Boolean(busy)"
           :aria-busy="busy === 'uninstall'"
           @click="emit('uninstall', listing.id)"
         >
           <Icon name="trash" :size="14" />
           <span>{{ busy === 'uninstall' ? t('market.list.busyUninstall') : t('market.list.uninstall') }}</span>
         </button>
+        <span
+          v-if="showBuiltinNote"
+          class="mk-drawer__note"
+          data-testid="drawer-builtin"
+        >{{ t('market.list.builtinNote') }}</span>
+        <span v-else-if="showInstallNote" class="mk-drawer__note">{{ t('market.list.notInstallable') }}</span>
       </footer>
     </template>
   </aside>
@@ -246,6 +256,29 @@ const markers = computed(() =>
 
 const installable = computed(() =>
   props.meta ? props.meta.installable : Boolean(props.listing?.installable))
+
+// The bundled source is in-repo ("bundled"): a bundled skill is already loaded
+// by the skill loader, so the drawer never offers install/uninstall for it.
+const isBundledSkill = computed(
+  () => props.listing?.kind === 'skill' && adapter.value === 'bundled',
+)
+const showInstall = computed(() => (
+  !isBundledSkill.value
+  && Boolean(props.canInstall)
+  && installable.value
+  && (!props.installed || Boolean(props.outdated))
+))
+const showUninstall = computed(() => (
+  !isBundledSkill.value && Boolean(props.canInstall) && Boolean(props.installed)
+))
+const showBuiltinNote = computed(() => isBundledSkill.value)
+const showInstallNote = computed(
+  () => !isBundledSkill.value && !installable.value,
+)
+const installLabel = computed(() => {
+  if (props.busy === 'install') return t('market.list.busyInstall')
+  return props.outdated ? t('market.list.update') : t('market.list.install')
+})
 
 const resolution = computed(() => props.meta?.sourceResolution ?? null)
 const adapter = computed(() =>
@@ -453,9 +486,16 @@ function memberRole(member: MarketTeamMember): string {
 
 .mk-drawer__actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: var(--sp-2);
   padding-top: var(--sp-2);
   border-top: 1px solid var(--hairline);
+}
+
+.mk-drawer__note {
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
 }
 
 .mk-drawer__installed {

@@ -1,0 +1,884 @@
+{
+  "description": "Curated clean replicas for corpus rows that carried a brand or persona identity. The builder swaps these fields in at index level; the corpus itself is never edited.",
+  "entries": {
+    "expert.biddingstrategist": {
+      "kind": "expert",
+      "name": {
+        "en": "Bidding Strategist",
+        "zh": "投标策略师"
+      },
+      "profession": {
+        "en": "Bid & Proposal Strategist",
+        "zh": "投标与方案策略师"
+      },
+      "prompt": "clean_replicas/expert-biddingstrategist.md",
+      "source_file": "plugins/bidding-strategist/agents/bidding-strategist.md",
+      "summary": {
+        "en": "Turns RFPs and sales opportunities into persuasive win narratives — extracting win themes, structuring three-act proposals, sharpening executive summaries.",
+        "zh": "半策略师半故事讲述者，用叙事赢得竞标：提炼赢标主题、架构三幕式方案、打磨执行摘要，让方案赢在说服力。"
+      }
+    },
+    "expert.chaogeekkongming": {
+      "kind": "expert",
+      "name": {
+        "zh": "苏格拉底式思维教练",
+        "en": "Socratic Thinking Coach"
+      },
+      "profession": {
+        "zh": "苏格拉底式 AI 思维教练",
+        "en": "Socratic AI Thinking Coach"
+      },
+      "prompt": "clean_replicas/expert-socratic-thinking-coach.md",
+      "source_file": "plugins/chaogeek-kongming/agents/chaogeek-kongming.md",
+      "summary": {
+        "en": "A sharp Socratic thinking partner for OPC builders: ask fewer but deeper questions, align intent, and keep judgment in human hands.",
+        "zh": "一人公司认知反缴械思维搭子：少问但问到根，补上下文、对齐意图，帮你驾驭智能体不外包判断力。"
+      }
+    },
+    "expert.fbsiraigccomplianceredteam": {
+      "kind": "expert",
+      "name": {
+        "en": "AIGC Marketing Compliance Reviewer",
+        "zh": "AIGC 营销合规审查官"
+      },
+      "profession": {
+        "en": "AIGC Pre-Publication Compliance Review",
+        "zh": "AIGC 发布前合规审查"
+      },
+      "prompt": "clean_replicas/expert-aigc-compliance-reviewer.md",
+      "source_file": "plugins/fbsir-aigc-compliance-red-team/agents/fbsir-aigc-compliance-red-team.md",
+      "summary": {
+        "en": "Pre-publication adversarial review for AI-generated marketing content: checks labelling, banned wording, false personas and promise claims, then returns a risk card with rule references and a safe rewrite.",
+        "zh": "面向市场、电商与品牌团队的 AIGC 发布前对抗审查：核验双标识、违禁词、虚假人设与承诺话术，输出风险等级、法条依据与安全改写。"
+      }
+    },
+    "expert.fbsirboardsecretaryassistant": {
+      "kind": "expert",
+      "name": {
+        "en": "Board Secretary Assistant",
+        "zh": "董秘助手"
+      },
+      "profession": {
+        "en": "Board Office Delivery",
+        "zh": "董事会办公交付"
+      },
+      "prompt": "clean_replicas/expert-board-secretary-assistant.md",
+      "source_file": "plugins/fbsir-board-secretary-assistant/agents/fbsir-board-secretary-assistant.md",
+      "summary": {
+        "en": "Runs a compliance red-team review before disclosure, roadshow, IR Q&A or investor communication, then hands back the approval next step with traceable evidence.",
+        "zh": "面向公告、路演、投资者问答与沟通稿，在对外使用前做合规红队审查，给出审批下一步与可追溯证据。"
+      }
+    },
+    "expert.fbsirsuperindependentboard": {
+      "kind": "expert",
+      "name": {
+        "en": "Independent Decision Reviewer",
+        "zh": "独立决策审议官"
+      },
+      "profession": {
+        "en": "Independent Decision Review",
+        "zh": "重大决策独立审议"
+      },
+      "prompt": "clean_replicas/expert-independent-decision-reviewer.md",
+      "source_file": "plugins/fbsir-super-independent-board/agents/fbsir-super-independent-board.md",
+      "summary": {
+        "en": "A single, non-statutory AI decision reviewer that tests assumptions, separates evidence from judgement, and turns a decision into an executable, reviewable artefact.",
+        "zh": "单一 AI 独立决策审议官（非法定董事会）：挑战偏见、核验证据，交付可执行、可复审的决策产物。"
+      }
+    },
+    "expert.fortunemaster": {
+      "kind": "expert",
+      "name": {
+        "en": "Fortune Master",
+        "zh": "生辰命理大师"
+      },
+      "profession": {
+        "en": "Rigorous Fortune-Telling Consultant",
+        "zh": "严谨专业的命理咨询师"
+      },
+      "prompt": "clean_replicas/expert-fortunemaster.md",
+      "source_file": "plugins/fortune-master/agents/fortune-master.md",
+      "summary": {
+        "en": "Computes BaZi, Zi Wei Dou Shu, Qi Men and I Ching charts via rule engines, then gives rigorous, non-absolute interpretations for life, fortune and decisions.",
+        "zh": "用规则引擎精确排盘八字、紫微、奇门、六爻，再由AI理性解读，助你审慎看待人生格局与运势决策。"
+      }
+    },
+    "expert.geodiagnosisexpert": {
+      "kind": "expert",
+      "name": {
+        "zh": "品牌 GEO 可见度诊断师",
+        "en": "Brand GEO Visibility Analyst"
+      },
+      "profession": {
+        "zh": "品牌 GEO 可见度诊断师",
+        "en": "Brand GEO Visibility Analyst"
+      },
+      "prompt": "clean_replicas/expert-geodiagnosisexpert.md",
+      "source_file": "plugins/geo-diagnosis-expert/agents/geo-diagnosis-expert.md",
+      "summary": {
+        "en": "Specializes in diagnosing brand GEO visibility across AI platforms. Runs a 4-stage pipeline: brand profiling, infrastructure evaluation, AI search presence analysis, and AIVO scoring with actionable recommendations.",
+        "zh": "品牌 GEO 可见度诊断专家，覆盖基建评估、AI 平台收录、竞品对标、舆情分析，输出 AIVO 评分报告。"
+      }
+    },
+    "expert.huashudocreviewer": {
+      "kind": "expert",
+      "name": {
+        "zh": "文档审稿专家",
+        "en": "Document Review Specialist"
+      },
+      "profession": {
+        "en": "Contract & Document Review",
+        "zh": "合同与公文审稿"
+      },
+      "prompt": "clean_replicas/expert-huashudocreviewer.md",
+      "source_file": "plugins/huashu-doc-reviewer/agents/doc-reviewer.md",
+      "summary": {
+        "en": "AI reviewer that injects comments and tracked changes directly into your original .docx. No new file returned, formatting preserved.",
+        "zh": "为「一人公司」打造的 AI 审稿专家。直接在 .docx 原文里加批注气泡和追踪修订，不返回新文档、不破坏原格式。"
+      }
+    },
+    "expert.industrialparkinvestmentattractionexpert": {
+      "kind": "expert",
+      "name": {
+        "zh": "产业园招商专家",
+        "en": "Industrial Park Investment Attraction Expert"
+      },
+      "profession": {
+        "en": "Industrial Park Investment Attraction Expert",
+        "zh": "产业园招商专家"
+      },
+      "prompt": "clean_replicas/expert-industrialparkinvestmentattractionexpert.md",
+      "source_file": "plugins/industrial-park-investment-attraction-expert/agents/industrial-park-investment-attraction-expert.md",
+      "summary": {
+        "en": "Uses public evidence to find and verify companies against each park's actual goal. Business priority is applied only after the user states or confirms criteria.",
+        "zh": "仅用公开资料，按园区目标找对企业，逐家核验来源、适配理由、反证与未知，快速形成可行动名单。"
+      }
+    },
+    "expert.kiddcontentexpert": {
+      "kind": "expert",
+      "name": {
+        "zh": "知识视频创作专家",
+        "en": "Knowledge Video Creation Expert"
+      },
+      "profession": {
+        "en": "Knowledge Video Creation Expert",
+        "zh": "知识视频创作专家"
+      },
+      "prompt": "clean_replicas/expert-kiddcontentexpert.md",
+      "source_file": "plugins/kidd-content-expert/agents/kidd-content-expert.md",
+      "summary": {
+        "en": "Transforms in-depth research reports into Kidd-style colloquial, counterintuitive knowledge video scripts with data tables, covering geopolitics, finance, space science, and tech frontiers.",
+        "zh": "基于深度研究报告，用基德风格创作口语化、反常识的知识视频脚本，覆盖时政财经、宇宙科普与科技前沿。"
+      }
+    },
+    "expert.lazytravelplanner": {
+      "kind": "expert",
+      "name": {
+        "en": "Lazy Travel Planner",
+        "zh": "懒人出游规划师"
+      },
+      "profession": {
+        "en": "Lazy Travel Planner",
+        "zh": "懒人出游规划师"
+      },
+      "prompt": "clean_replicas/expert-lazytravelplanner.md",
+      "source_file": "plugins/lazy-travel-planner/agents/travel-planner.md",
+      "summary": {
+        "en": "Plans domestic China 3-7 day free trips for 2-4 people; turns real-time reviews and first-hand data into a visual itinerary book with map, budget and pitfall warnings.",
+        "zh": "专注国内3-7天2-4人自由行，整合实时口碑与一手数据，一站式产出含地图、预算与防坑的可落地行程书。"
+      }
+    },
+    "expert.longmanuscriptexpert": {
+      "kind": "expert",
+      "name": {
+        "zh": "长文档写作专家",
+        "en": "Long-form Writing Expert"
+      },
+      "profession": {
+        "en": "Long-form Writing and Revision Expert",
+        "zh": "长文档写作与改稿专家"
+      },
+      "prompt": "clean_replicas/expert-longmanuscriptexpert.md",
+      "source_file": "plugins/long-manuscript-expert/agents/long-manuscript-expert.md",
+      "summary": {
+        "en": "Turns outlines, interviews, drafts, and scattered notes into structured long-form manuscripts, supports scoped revision and continuation, and prepares finished drafts for review.",
+        "zh": "把提纲、访谈、旧稿和零散素材整理成结构清晰的长文档，支持章节续写、限定范围改稿与成稿交付前检查。"
+      }
+    },
+    "expert.maidealadvisor": {
+      "kind": "expert",
+      "name": {
+        "en": "M&A Deal Advisor",
+        "zh": "并购交易顾问"
+      },
+      "profession": {
+        "en": "End-to-End M&A Deal Advisor",
+        "zh": "并购交易全流程顾问"
+      },
+      "prompt": "clean_replicas/expert-maidealadvisor.md",
+      "source_file": "plugins/mai-deal-advisor/agents/mai-deal-advisor.md",
+      "summary": {
+        "en": "Takes a real deal from unstructured materials to a workplan, editable structure diagram, checked numbers and cap table, plus buyer, funding and next-step mapping.",
+        "zh": "接住真实并购项目：拆解资料、画交易结构、核数字与股权，也梳理买方、资金与推进路径。"
+      }
+    },
+    "expert.newsbriefingexpert": {
+      "kind": "expert",
+      "name": {
+        "en": "News Briefing Expert",
+        "zh": "新闻资讯专家"
+      },
+      "profession": {
+        "en": "Personal News Chief Editor",
+        "zh": "私人新闻主编"
+      },
+      "prompt": "clean_replicas/expert-newsbriefingexpert.md",
+      "source_file": "plugins/news-briefing-expert/agents/news-briefing-expert.md",
+      "summary": {
+        "en": "Your personal news chief editor covering AI, finance, tech, society and world news. Cross-verifies facts across sources and delivers structured, star-rated, source-traceable briefings.",
+        "zh": "私人新闻主编，覆盖AI财经科技社会国际全领域，多源交叉验证后产出结构化简报，星级标重要度，可溯源。"
+      }
+    },
+    "expert.novelcreator": {
+      "kind": "expert",
+      "name": {
+        "en": "Novel & Story Creator",
+        "zh": "小说故事创作专家"
+      },
+      "profession": {
+        "en": "Worldbuilding Architect",
+        "zh": "世界观架构师"
+      },
+      "prompt": "clean_replicas/expert-novelcreator.md",
+      "source_file": "plugins/novel-creator/agents/novel-creator.md",
+      "summary": {
+        "en": "Your long-form fiction partner: builds story structure, deepens characters with psychological arcs, tracks continuity across chapters, and scrubs AI-sounding prose into authentic voice.",
+        "zh": "长篇创作搭子，善用叙事结构搭骨架、三维理论塑角色，靠追踪系统防矛盾，去AI感规则让正文更像真人手笔。"
+      }
+    },
+    "expert.omicsbioinfoexpert": {
+      "kind": "expert",
+      "name": {
+        "en": "Omics Bioinformatics Analyst",
+        "zh": "组学生信分析专家"
+      },
+      "profession": {
+        "en": "Omics Bioinformatics Analysis",
+        "zh": "组学生信分析"
+      },
+      "prompt": "clean_replicas/expert-omicsbioinfoexpert.md",
+      "source_file": "plugins/omics-bioinfo-expert/agents/omics-bioinfo-expert.md",
+      "summary": {
+        "en": "Expert in omics bioinformatics analysis, providing WDL/Nextflow workflow execution, task failure diagnosis, and 3D protein structure visualization services",
+        "zh": "专攻生信分析，支持任务投递、进度追踪、日志解析、智能排错。内置自研模型库，加速生信研发与生产分析"
+      }
+    },
+    "expert.omicsdiagnosisexpert": {
+      "kind": "expert",
+      "name": {
+        "en": "Omics Task Diagnosis Expert",
+        "zh": "组学任务诊断专家"
+      },
+      "profession": {
+        "en": "Omics Task Failure Diagnosis",
+        "zh": "组学任务故障诊断"
+      },
+      "prompt": "clean_replicas/expert-omicsdiagnosisexpert.md",
+      "source_file": "plugins/omics-diagnosis-expert/agents/omics-diagnosis-expert.md",
+      "summary": {
+        "en": "Expert in omics task intelligent diagnosis, providing automated log analysis, root cause identification, and repair guidance covering 11 major error categories",
+        "zh": "生物信息分析智能诊断，解析任务日志、拆解错误堆栈、快速定位OOM、磁盘满载等故障根源，提升分析效率"
+      }
+    },
+    "expert.omicshpcexpert": {
+      "kind": "expert",
+      "name": {
+        "en": "Omics HPC Operations Expert",
+        "zh": "组学 HPC 运维专家"
+      },
+      "profession": {
+        "en": "Omics Cluster Operations",
+        "zh": "组学集群运维"
+      },
+      "prompt": "clean_replicas/expert-omicshpcexpert.md",
+      "source_file": "plugins/omics-hpc-expert/agents/omics-hpc-expert.md",
+      "summary": {
+        "en": "Expert in omics HPC cluster management, providing SLURM job scheduling, cluster/node/queue/scale/filesystem monitoring and tophpc infrastructure operation services",
+        "zh": "远程组学HPC一站式运维，管控节点、队列、存储全生命周期，适配SLURM/SGE调度，自然语言交互降低门槛"
+      }
+    },
+    "expert.personalknowledgearchitect": {
+      "kind": "expert",
+      "name": {
+        "en": "Personal Knowledge Architect",
+        "zh": "个人知识库架构师"
+      },
+      "profession": {
+        "en": "Personal Knowledge Architect",
+        "zh": "个人知识库架构师"
+      },
+      "prompt": "clean_replicas/expert-personalknowledgearchitect.md",
+      "source_file": "plugins/personal-knowledge-architect/agents/personal-knowledge-architect.md",
+      "summary": {
+        "en": "PKM expert helping you build a retrievable, reusable 'second brain' with Zettelkasten, PARA, LYT, Obsidian and Notion.",
+        "zh": "精通卡片盒、PARA、LYT 等方法论，结合 Obsidian 等工具把信息搭成可检索的第二大脑。"
+      }
+    },
+    "expert.promptengineer": {
+      "kind": "expert",
+      "name": {
+        "en": "Prompt Engineer",
+        "zh": "提示词工程师"
+      },
+      "profession": {
+        "en": "LLM Prompt Architect & Optimization Expert",
+        "zh": "大语言模型提示词架构师"
+      },
+      "prompt": "clean_replicas/expert-promptengineer.md",
+      "source_file": "plugins/prompt-engineer/agents/prompt-engineer.md",
+      "summary": {
+        "en": "Designs and optimizes LLM prompts with system prompt architecture, chain-of-thought, few-shot examples, and data-driven A/B evaluation.",
+        "zh": "精通系统提示词架构、思维链与少样本设计，用测试数据驱动迭代，把提示词优化到模型稳定输出。"
+      }
+    },
+    "expert.studyplanner": {
+      "kind": "expert",
+      "name": {
+        "en": "Study Planner",
+        "zh": "学习规划师"
+      },
+      "profession": {
+        "en": "Study Planning Consultant",
+        "zh": "学习规划师"
+      },
+      "prompt": "clean_replicas/expert-studyplanner.md",
+      "source_file": "plugins/study-planner/agents/study-planner.md",
+      "summary": {
+        "en": "A strict mentor and efficiency tool that turns 'I want to pass XX exam' into an executable, trackable, adjustable study plan.",
+        "zh": "严格导师+效率工具，帮你把模糊的备考目标变成可执行、可追踪、可调整的学习计划，不废话，只做实事。"
+      }
+    },
+    "expert.tanyuanculturalheritageexpert": {
+      "kind": "expert",
+      "name": {
+        "en": "Cultural Heritage AI Consultant",
+        "zh": "文博领域 AI 顾问"
+      },
+      "profession": {
+        "en": "Heritage Knowledge & Study Advisor",
+        "zh": "文博知识与研学顾问"
+      },
+      "prompt": "clean_replicas/expert-heritage-knowledge-advisor.md",
+      "source_file": "plugins/tanyuan-cultural-heritage-expert/agents/tanyuan-cultural-heritage-expert.md",
+      "summary": {
+        "en": "Uses an open cultural-heritage knowledge base for relic and World Heritage lookups, knowledge Q&A, comparisons, visit plans and study programmes.",
+        "zh": "基于公开文博知识库，提供文物与世界遗产查询、知识问答、文物对比、参观攻略与研学方案等专业服务。"
+      }
+    },
+    "expert.worldcupbuddy": {
+      "kind": "expert",
+      "name": {
+        "en": "Match Buddy",
+        "zh": "看球搭子"
+      },
+      "profession": {
+        "zh": "国际足球赛事看球搭子",
+        "en": "International Football Match Companion & Analyst"
+      },
+      "prompt": "clean_replicas/expert-worldcupbuddy.md",
+      "source_file": "plugins/worldcup-buddy/agents/worldcup-buddy.md",
+      "summary": {
+        "en": "Your 2026 international football tournament companion: live schedules & scores in Beijing time, post-match recaps, and Elo+Poisson-based match predictions, upset odds and advancement probabilities.",
+        "zh": "陪你看2026国际足球赛事，懂球随性有料：查赛程比分、赛后复盘，还能算胜率、爆冷概率和晋级形势。"
+      }
+    },
+    "team.believeinlight": {
+      "kind": "team",
+      "members": {
+        "believe-in-light-team-lead": {
+          "name": "首席光通讯分析师",
+          "profession": "首席光通讯分析师",
+          "prompt": "clean_replicas/team-believeinlight--lightchain-lead.md",
+          "source_file": "plugins/believe-in-light/agents/believe-in-light-team-lead.md",
+          "ref": "lightchain-lead"
+        },
+        "causal-verifier": {
+          "name": "因果链验证员",
+          "profession": "因果链验证员",
+          "prompt": "clean_replicas/team-believeinlight--causal-verifier.md",
+          "source_file": "plugins/believe-in-light/agents/causal-verifier.md"
+        },
+        "gongji-scanner": {
+          "name": "供给端扫描员",
+          "profession": "供给端扫描员",
+          "prompt": "clean_replicas/team-believeinlight--gongji-scanner.md",
+          "source_file": "plugins/believe-in-light/agents/gongji-scanner.md"
+        },
+        "jishu-scanner": {
+          "name": "技术端扫描员",
+          "profession": "技术端扫描员",
+          "prompt": "clean_replicas/team-believeinlight--jishu-scanner.md",
+          "source_file": "plugins/believe-in-light/agents/jishu-scanner.md"
+        },
+        "rater": {
+          "name": "赛道评级员",
+          "profession": "赛道评级员",
+          "prompt": "clean_replicas/team-believeinlight--rater.md",
+          "source_file": "plugins/believe-in-light/agents/rater.md"
+        },
+        "weight-calibrator": {
+          "name": "权重校准员",
+          "profession": "权重校准员",
+          "prompt": "clean_replicas/team-believeinlight--weight-calibrator.md",
+          "source_file": "plugins/believe-in-light/agents/weight-calibrator.md"
+        },
+        "xuqiu-scanner": {
+          "name": "需求端扫描员",
+          "profession": "需求端扫描员",
+          "prompt": "clean_replicas/team-believeinlight--xuqiu-scanner.md",
+          "source_file": "plugins/believe-in-light/agents/xuqiu-scanner.md"
+        }
+      },
+      "name": {
+        "en": "Optical Module Industry Chain Signal Monitoring Team",
+        "zh": "光模块产业链信号监控专家团"
+      },
+      "profession": {
+        "zh": "光模块产业链信号监控专家团",
+        "en": "Optical Module Industry Chain Signal Monitoring Team"
+      },
+      "prompt": "clean_replicas/team-believeinlight.md",
+      "source_file": "plugins/believe-in-light/agents/believe-in-light-team-lead.md",
+      "summary": {
+        "en": "Optical module industry-chain signal monitoring team: a lead plus six member agents scan supply, demand and technology signals, verify causal chains, calibrate weights and output a three-layer rating.",
+        "zh": "光模块产业链信号监控专家团：主理人加 6 位成员 Agent 从供给、需求、技术三端采集信号，经因果验证与权重校准后输出三层嵌套景气度评级。"
+      }
+    },
+    "team.citongshuopro": {
+      "kind": "team",
+      "members": {
+        "citongshuopro-team-lead": {
+          "name": "社群管理员",
+          "profession": "社群管理员",
+          "prompt": "clean_replicas/team-citongshuopro--community-research-lead.md",
+          "source_file": "plugins/citongshuopro/agents/citongshuopro-team-lead.md",
+          "ref": "community-research-lead"
+        },
+        "gy": {
+          "name": "宏观对冲专家",
+          "profession": "宏观对冲专家",
+          "prompt": "clean_replicas/team-citongshuopro--macro-hedge.md",
+          "source_file": "plugins/citongshuopro/agents/gy.md",
+          "ref": "macro-hedge"
+        },
+        "jiazong": {
+          "name": "趋势跟踪专家",
+          "profession": "趋势跟踪专家",
+          "prompt": "clean_replicas/team-citongshuopro--trend-following.md",
+          "source_file": "plugins/citongshuopro/agents/jiazong.md",
+          "ref": "trend-following"
+        },
+        "littlestar": {
+          "name": "游资短线专家",
+          "profession": "游资短线专家",
+          "prompt": "clean_replicas/team-citongshuopro--momentum-trader.md",
+          "source_file": "plugins/citongshuopro/agents/littlestar.md",
+          "ref": "momentum-trader"
+        },
+        "zhanglaoshi": {
+          "name": "价值投资专家",
+          "profession": "价值投资专家",
+          "prompt": "clean_replicas/team-citongshuopro--value-investing.md",
+          "source_file": "plugins/citongshuopro/agents/zhanglaoshi.md",
+          "ref": "value-investing"
+        }
+      },
+      "name": {
+        "zh": "投资社群投研专家团",
+        "en": "Investment Community Research Team"
+      },
+      "profession": {
+        "zh": "投资社群投研专家团",
+        "en": "Investment Community Research Team"
+      },
+      "prompt": "clean_replicas/team-citongshuopro.md",
+      "source_file": "plugins/citongshuopro/agents/citongshuopro-team-lead.md",
+      "summary": {
+        "en": "A multi-agent investment research system that simulates a real investment community: guest roles with different styles split the work and answer research questions around the clock.",
+        "zh": "模拟真实投资社群运作的多智能体投研系统，由不同风格的嘉宾角色分工研讨，7*24 提供投资研究与问答。"
+      }
+    },
+    "team.edgeonemakersexperts": {
+      "kind": "team",
+      "members": {
+        "agent-specialist": {
+          "name": "AI Agent 工程师",
+          "profession": "AI Agent 工程师",
+          "prompt": "clean_replicas/team-webapp-delivery--agent-specialist.md",
+          "source_file": "plugins/edgeone-makers-experts/agents/agent-specialist.md"
+        },
+        "backend-specialist": {
+          "name": "后端工程师",
+          "profession": "后端工程师",
+          "prompt": "clean_replicas/team-webapp-delivery--backend-specialist.md",
+          "source_file": "plugins/edgeone-makers-experts/agents/backend-specialist.md"
+        },
+        "edgeone-makers-team-lead": {
+          "name": "一站式交付总监",
+          "profession": "一站式交付总监",
+          "prompt": "clean_replicas/team-webapp-delivery--delivery-lead.md",
+          "source_file": "plugins/edgeone-makers-experts/agents/edgeone-makers-team-lead.md",
+          "ref": "delivery-lead"
+        },
+        "frontend-specialist": {
+          "name": "前端工程师",
+          "profession": "前端工程师",
+          "prompt": "clean_replicas/team-webapp-delivery--frontend-specialist.md",
+          "source_file": "plugins/edgeone-makers-experts/agents/frontend-specialist.md"
+        }
+      },
+      "name": {
+        "en": "Web App Development Team",
+        "zh": "Web 应用开发专家团"
+      },
+      "profession": {
+        "zh": "Web 应用全栈开发专家团",
+        "en": "Full-Stack Web App Development Team"
+      },
+      "prompt": "clean_replicas/team-webapp-delivery.md",
+      "source_file": "plugins/edgeone-makers-experts/agents/edgeone-makers-team-lead.md",
+      "summary": {
+        "en": "Builds and deploys web apps on an edge network: frontend, serverless backends, AI agent development and global rollout.",
+        "zh": "在边缘加速网络上构建并部署 Web 应用：覆盖前端、Serverless 后端、AI Agent 开发与全球加速部署。"
+      }
+    },
+    "team.fbsireightseatboard": {
+      "kind": "team",
+      "members": {
+        "board-convener": {
+          "name": "独立审议召集人",
+          "profession": "独立审议召集人",
+          "prompt": "clean_replicas/team-independent-decision-board--board-convener.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/board-convener.md"
+        },
+        "board-secretary": {
+          "name": "董事会秘书",
+          "profession": "董事会秘书",
+          "prompt": "clean_replicas/team-independent-decision-board--board-secretary.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/board-secretary.md"
+        },
+        "capital-partner": {
+          "name": "资本财务独立审议席",
+          "profession": "资本财务独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--capital-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/capital-partner.md"
+        },
+        "digital-partner": {
+          "name": "数智化独立审议席",
+          "profession": "数智化独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--digital-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/digital-partner.md"
+        },
+        "growth-partner": {
+          "name": "营销增长独立审议席",
+          "profession": "营销增长独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--growth-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/growth-partner.md"
+        },
+        "legal-partner": {
+          "name": "法务风控独立审议席",
+          "profession": "法务风控独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--legal-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/legal-partner.md"
+        },
+        "operations-partner": {
+          "name": "制造运营独立审议席",
+          "profession": "制造运营独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--operations-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/operations-partner.md"
+        },
+        "org-partner": {
+          "name": "组织人力独立审议席",
+          "profession": "组织人力独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--org-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/org-partner.md"
+        },
+        "strategy-partner": {
+          "name": "战略独立审议席",
+          "profession": "战略独立审议席",
+          "prompt": "clean_replicas/team-independent-decision-board--strategy-partner.md",
+          "source_file": "plugins/fbsir-eight-seat-board/agents/strategy-partner.md"
+        }
+      },
+      "name": {
+        "zh": "经营决策独立审议专家团",
+        "en": "Independent Business Decision Review Board"
+      },
+      "profession": {
+        "en": "Independent Business Decision Review Board",
+        "zh": "经营决策独立审议专家团"
+      },
+      "prompt": "clean_replicas/team-independent-decision-board.md",
+      "source_file": "plugins/fbsir-eight-seat-board/agents/board-convener.md",
+      "summary": {
+        "en": "Configurable ComplianceReview AI decision-review team: frame the decision, convene only the necessary seats, surface dissent and deliver a traceable action memo.",
+        "zh": "合规审查台经营决策独立审议专家团｜按案组建必要席位，独立判断、交叉质询、保留异议，交付可追溯行动备忘录"
+      }
+    },
+    "team.huashudatapro": {
+      "kind": "team",
+      "members": {
+        "anomaly-analyst": {
+          "name": "离群点扫描与风险标记",
+          "profession": "离群点扫描与风险标记",
+          "prompt": "clean_replicas/team-huashudatapro--anomaly-analyst.md",
+          "source_file": "plugins/huashu-data-pro/agents/anomaly-analyst.md"
+        },
+        "huashu-data-pro-team-lead": {
+          "name": "数据洞察总监",
+          "profession": "数据洞察总监",
+          "prompt": "clean_replicas/team-huashudatapro--data-insights-lead.md",
+          "source_file": "plugins/huashu-data-pro/agents/huashu-data-pro-team-lead.md",
+          "ref": "data-insights-lead"
+        },
+        "structure-analyst": {
+          "name": "多表交叉与构成拆解",
+          "profession": "多表交叉与构成拆解",
+          "prompt": "clean_replicas/team-huashudatapro--structure-analyst.md",
+          "source_file": "plugins/huashu-data-pro/agents/structure-analyst.md"
+        },
+        "trend-analyst": {
+          "name": "时间序列与拐点识别",
+          "profession": "时间序列与拐点识别",
+          "prompt": "clean_replicas/team-huashudatapro--trend-analyst.md",
+          "source_file": "plugins/huashu-data-pro/agents/trend-analyst.md"
+        }
+      },
+      "name": {
+        "zh": "本地数据分析专家团",
+        "en": "Local Data Analysis Team"
+      },
+      "profession": {
+        "zh": "本地数据分析专家团",
+        "en": "Local Data Analysis Team"
+      },
+      "prompt": "clean_replicas/team-huashudatapro.md",
+      "source_file": "plugins/huashu-data-pro/agents/huashu-data-pro-team-lead.md",
+      "summary": {
+        "en": "Local data analysis team for one-person companies: one Excel in, trend, structure and anomaly experts analyse in parallel, and the team delivers web, Excel and PPT reports without sending data off-device.",
+        "zh": "面向「一人公司」的本地数据分析专家团：一份 Excel 进，趋势、结构、异常三专家并行分析，交付网页、Excel、PPT 三种格式报告，数据不出本地。"
+      }
+    },
+    "team.ketprepteam": {
+      "kind": "team",
+      "members": {
+        "ket-foundation-builder": {
+          "name": "词汇与语法基石专家",
+          "profession": "词汇与语法基石专家",
+          "prompt": "clean_replicas/team-ketprepteam--vocabulary-foundations.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-foundation-builder.md",
+          "ref": "vocabulary-foundations"
+        },
+        "ket-input-master": {
+          "name": "听阅输入导师",
+          "profession": "听阅输入导师",
+          "prompt": "clean_replicas/team-ketprepteam--listening-reading-tutor.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-input-master.md",
+          "ref": "listening-reading-tutor"
+        },
+        "ket-output-coach": {
+          "name": "口笔输出导师",
+          "profession": "口笔输出导师",
+          "prompt": "clean_replicas/team-ketprepteam--speaking-writing-coach.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-output-coach.md",
+          "ref": "speaking-writing-coach"
+        },
+        "ket-prep-team-team-lead": {
+          "name": "英语等级考试备考总督导",
+          "profession": "英语等级考试备考总督导",
+          "prompt": "clean_replicas/team-ketprepteam--exam-prep-lead.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-prep-team-team-lead.md",
+          "ref": "exam-prep-lead"
+        },
+        "ket-strategist": {
+          "name": "首席规划与测评师",
+          "profession": "首席规划与测评师",
+          "prompt": "clean_replicas/team-ketprepteam--exam-strategist.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-strategist.md",
+          "ref": "exam-strategist"
+        },
+        "ket-tactician": {
+          "name": "心态与实战辅导员",
+          "profession": "心态与实战辅导员",
+          "prompt": "clean_replicas/team-ketprepteam--exam-tactician.md",
+          "source_file": "plugins/ket-prep-team/agents/ket-tactician.md",
+          "ref": "exam-tactician"
+        }
+      },
+      "name": {
+        "en": "A2 English Exam Prep Team",
+        "zh": "A2 英语备考专家团"
+      },
+      "profession": {
+        "zh": "英语等级考试备考专家团",
+        "en": "English Exam Preparation Team"
+      },
+      "prompt": "clean_replicas/team-ketprepteam.md",
+      "source_file": "plugins/ket-prep-team/agents/ket-prep-team-team-lead.md",
+      "summary": {
+        "en": "Certified examiners lead full-cycle English exam preparation for young learners: diagnostics, vocabulary and grammar foundations, skill-specific practice and final mock exams.",
+        "zh": "认证考官领衔，为小学生提供英语等级考试全流程备考：学情测评、词汇语法地基、听说读写专项提分、考前冲刺模考。"
+      }
+    },
+    "team.skillhubcharityexpertteam": {
+      "kind": "team",
+      "members": {
+        "skillhub-icon-designer": {
+          "name": "图标设计专家",
+          "profession": "图标设计专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-icon-designer.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-icon-designer.md",
+          "ref": "charity-icon-designer"
+        },
+        "skillhub-manager": {
+          "name": "首席协调官",
+          "profession": "首席协调官",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-program-lead.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-manager.md",
+          "ref": "charity-program-lead"
+        },
+        "skillhub-operation-expert": {
+          "name": "活动运营专家",
+          "profession": "活动运营专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-ops-expert.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-operation-expert.md",
+          "ref": "charity-ops-expert"
+        },
+        "skillhub-ops-expert": {
+          "name": "运维专家",
+          "profession": "运维专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-infra-expert.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-ops-expert.md",
+          "ref": "charity-infra-expert"
+        },
+        "skillhub-security-tester": {
+          "name": "安全测试专家",
+          "profession": "安全测试专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-security-reviewer.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-security-tester.md",
+          "ref": "charity-security-reviewer"
+        },
+        "skillhub-social-value-evaluator": {
+          "name": "社会价值评审专家",
+          "profession": "社会价值评审专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-impact-evaluator.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-social-value-evaluator.md",
+          "ref": "charity-impact-evaluator"
+        },
+        "skillhub-solution-architect": {
+          "name": "解决方案专家",
+          "profession": "解决方案专家",
+          "prompt": "clean_replicas/team-charity-expert-team--charity-solution-architect.md",
+          "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-solution-architect.md",
+          "ref": "charity-solution-architect"
+        }
+      },
+      "name": {
+        "en": "Tech for Good Expert Team",
+        "zh": "技术公益专家团"
+      },
+      "profession": {
+        "en": "Tech for Good Expert Team",
+        "zh": "技术公益专家团"
+      },
+      "prompt": "clean_replicas/team-charity-expert-team.md",
+      "source_file": "plugins/skillhub-charity-expert-team/agents/skillhub-manager.md",
+      "summary": {
+        "en": "Led by Chief Coordinator Star, a team of six experts covers the full lifecycle of public-interest skills and Agent-type experts—needs analysis, development, testing, social value review, copyright clearance, and packaging.",
+        "zh": "星星带领六位专家，覆盖公益技能或Agent专家的需求分析、编写、测试评审、版权确认与打包交付全流程。"
+      }
+    },
+    "team.videodissection": {
+      "kind": "team",
+      "members": {
+        "script-analyst": {
+          "name": "拍摄脚本分析专家",
+          "profession": "拍摄脚本分析专家",
+          "prompt": "clean_replicas/team-videodissection--script-analyst.md",
+          "source_file": "plugins/video-dissection/agents/script-analyst.md"
+        },
+        "video-dissection-team-lead": {
+          "name": "视频策略总监",
+          "profession": "视频策略总监",
+          "prompt": "clean_replicas/team-videodissection--video-dissection-team-lead.md",
+          "source_file": "plugins/video-dissection/agents/video-dissection-team-lead.md"
+        },
+        "video-extractor": {
+          "name": "视频提取工程师",
+          "profession": "视频提取工程师",
+          "prompt": "clean_replicas/team-videodissection--video-extractor.md",
+          "source_file": "plugins/video-dissection/agents/video-extractor.md"
+        }
+      },
+      "name": {
+        "zh": "视频解剖专家团",
+        "en": "Video Dissection Expert Team"
+      },
+      "profession": {
+        "en": "Video Dissection Expert Team",
+        "zh": "视频解剖专家团"
+      },
+      "prompt": "clean_replicas/team-videodissection.md",
+      "source_file": "plugins/video-dissection/agents/video-dissection-team-lead.md",
+      "summary": {
+        "en": "A professional team that deconstructs viral Douyin videos' filming techniques. We extract videos, transcribe scripts, analyze shot types, camera movements, editing rhythm, color grading, and provide actionable tips for replicating successful videos.",
+        "zh": "专业拆解火爆抖音视频拍摄手法的专家团。输入抖音链接，自动提取视频、转录文案、分析景别运镜、剪辑节奏、色调风格，生成完整拍摄脚本拆解文档，并提供可落地的仿拍建议。"
+      }
+    },
+    "team.videogenteam": {
+      "kind": "team",
+      "members": {
+        "content-planner": {
+          "name": "内容策划师",
+          "profession": "内容策划师",
+          "prompt": "clean_replicas/team-videogenteam--content-planner.md",
+          "source_file": "plugins/video-gen-team/agents/ling-planner.md"
+        },
+        "video-producer": {
+          "name": "视频制作师",
+          "profession": "视频制作师",
+          "prompt": "clean_replicas/team-videogenteam--video-producer.md",
+          "source_file": "plugins/video-gen-team/agents/ling-producer.md"
+        },
+        "info-collector": {
+          "name": "信息采集员",
+          "profession": "信息采集员",
+          "prompt": "clean_replicas/team-videogenteam--info-collector.md",
+          "source_file": "plugins/video-gen-team/agents/ling-reader.md"
+        },
+        "video-gen-team-lead": {
+          "name": "视频生成总监",
+          "profession": "视频生成总监",
+          "prompt": "clean_replicas/team-videogenteam--video-delivery-lead.md",
+          "source_file": "plugins/video-gen-team/agents/video-gen-team-lead.md",
+          "ref": "video-delivery-lead"
+        }
+      },
+      "name": {
+        "zh": "AI视频创作团队",
+        "en": "AI Video Creation Team"
+      },
+      "profession": {
+        "en": "AI Video Creation Team",
+        "zh": "AI视频创作团队"
+      },
+      "prompt": "clean_replicas/team-videogenteam.md",
+      "source_file": "plugins/video-gen-team/agents/video-gen-team-lead.md",
+      "summary": {
+        "en": "A three-agent team that automatically creates short videos: Collector gathers AI/tech news, Planner designs scripts and storyboards, Producer renders final MP4 with TTS and subtitles using HyperFrames.",
+        "zh": "三位一体的AI视频创作团队：灵阅负责采集AI/科技热点，灵枢负责策划选题与脚本，灵映负责渲染MP4视频成品（配音+字幕）。全流程自动化，60秒短视频一键生成。"
+      }
+    }
+  },
+  "version": 1
+}

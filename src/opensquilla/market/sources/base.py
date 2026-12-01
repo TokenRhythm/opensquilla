@@ -49,6 +49,8 @@ from opensquilla.market.sources.bundled_i18n import bundled_skill_i18n
 
 __all__ = [
     "BundledSource",
+    "CLEAN_REPLICAS_FILENAME",
+    "CLEAN_REPLICA_DIR",
     "DiscoveryResult",
     "DraftRecord",
     "ListingDraft",
@@ -60,6 +62,7 @@ __all__ = [
     "TEAM_TITLES_FILENAME",
     "build_catalog",
     "build_catalog_payload",
+    "clean_replica_overrides",
     "count_line",
     "discover_all",
     "filter_report_document",
@@ -92,6 +95,16 @@ MAX_TEAM_TITLE_LENGTH = 20
 MAX_TEAM_TITLE_LENGTH_EN = 80
 _TEAM_TITLE_LENGTHS = {"zh": MAX_TEAM_TITLE_LENGTH, "en": MAX_TEAM_TITLE_LENGTH_EN}
 _team_title_cache: dict[str, dict[str, str]] | None = None
+
+#: Repo-authored clean replica for a corpus row whose identity was a brand or a
+#: persona name.  ``{id: {name, summary, profession, prompt, members}}``: the
+#: builder swaps these onto the same id at index level and points the prompt
+#: ref at the de-branded markdown beside this module.  The corpus is never
+#: edited, so a refresh stays a straight copy and the audit keeps one row per
+#: id; ``extra.provenance.replica`` records where the row came from.
+CLEAN_REPLICAS_FILENAME = "clean_replicas.json"
+CLEAN_REPLICA_DIR = "clean_replicas"
+_clean_replica_cache: dict[str, dict[str, Any]] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -226,6 +239,153 @@ def _apply_team_title(
         return
     for locale, title in curated.items():
         i18n.setdefault(locale, {})["profession"] = title
+
+
+def clean_replica_root() -> Path:
+    """Directory holding the authored de-branded prompt files."""
+
+    return Path(__file__).with_name(CLEAN_REPLICA_DIR)
+
+
+def _clean_replica_text(value: object) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _clean_replica_pair(value: object) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        return {}
+    pairs = {
+        locale: _clean_replica_text(value.get(locale))
+        for locale in ("zh", "en")
+        if _clean_replica_text(value.get(locale))
+    }
+    return pairs
+
+
+def _clean_replica_prompt(value: object) -> str:
+    """A replica ref must stay inside the package directory (SPEC-002 §3)."""
+
+    prompt = _clean_replica_text(value)
+    if not prompt or not prompt.startswith(f"{CLEAN_REPLICA_DIR}/"):
+        return ""
+    if ".." in PurePosixPath(prompt).parts:
+        return ""
+    return prompt
+
+
+def _normalize_clean_replica_table(raw: object) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, Mapping):
+        return {}
+    entries = raw.get("entries")
+    if not isinstance(entries, Mapping):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for key, value in entries.items():
+        if not isinstance(key, str) or not isinstance(value, Mapping):
+            continue
+        prompt = _clean_replica_prompt(value.get("prompt"))
+        if not prompt:
+            continue
+        entry: dict[str, Any] = {"prompt": prompt}
+        kind = _clean_replica_text(value.get("kind"))
+        if kind:
+            entry["kind"] = kind
+        for field in ("name", "summary", "profession"):
+            pairs = _clean_replica_pair(value.get(field))
+            if pairs:
+                entry[field] = pairs
+        members_raw = value.get("members")
+        roster: dict[str, dict[str, str]] = {}
+        if isinstance(members_raw, Mapping):
+            for ref, member in members_raw.items():
+                if not isinstance(ref, str) or not isinstance(member, Mapping):
+                    continue
+                clean = {
+                    "name": _clean_replica_text(member.get("name")),
+                    "profession": _clean_replica_text(member.get("profession")),
+                    "prompt": _clean_replica_prompt(member.get("prompt")),
+                    "ref": _clean_replica_text(member.get("ref")),
+                }
+                clean = {name: text for name, text in clean.items() if text}
+                if clean.get("prompt"):
+                    roster[_clean_replica_text(ref)] = clean
+        if roster:
+            entry["members"] = roster
+        out[key.strip().lower()] = entry
+    return out
+
+
+def clean_replica_overrides() -> dict[str, dict[str, Any]]:
+    """Curated replicas, loaded once.  A broken table degrades to ``{}``."""
+
+    global _clean_replica_cache
+    if _clean_replica_cache is None:
+        try:
+            raw = json.loads(
+                Path(__file__).with_name(CLEAN_REPLICAS_FILENAME).read_text(
+                    encoding="utf-8"
+                )
+            )
+        except (OSError, ValueError):
+            raw = {}
+        _clean_replica_cache = _normalize_clean_replica_table(raw)
+    return _clean_replica_cache
+
+
+def _apply_clean_replica(listing_id: str, payload: dict[str, Any]) -> None:
+    """Overlay a curated replica onto a flagged row, in place.
+
+    Same id and kind: only the display identity, the prompt ref and the
+    roster's member labels move.  Fields a card cannot help showing but that
+    the replica does not own (avatar file name, plugin id, quick prompts,
+    author credit) are dropped rather than half-replaced.
+    """
+
+    entry = clean_replica_overrides().get(listing_id.strip().lower())
+    if not entry:
+        return
+    prompt = str(entry["prompt"])
+    names = entry.get("name") or {}
+    payload["name"] = names.get("en") or names.get("zh") or payload.get("name", listing_id)
+    summaries = entry.get("summary") or {}
+    summary = summaries.get("en") or summaries.get("zh")
+    if summary:
+        payload["summary"] = summary
+    i18n = payload.setdefault("i18n", {})
+    for field in ("name", "summary", "profession"):
+        for locale, text in (entry.get(field) or {}).items():
+            i18n.setdefault(locale, {})[field] = text
+    payload["description_file"] = prompt
+    payload["prompt_ref"] = prompt
+    payload.pop("artifact", None)
+    payload.pop("avatars", None)
+    payload.pop("tags", None)
+    payload.setdefault("provenance", {})["maintained_by"] = "community replica"
+    extra = payload.setdefault("extra", {})
+    for stale in ("plugin", "quick_prompts", "default_init_prompt"):
+        extra.pop(stale, None)
+    roster = entry.get("members") or {}
+    members = extra.get("members")
+    if roster and isinstance(members, list):
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            clean = roster.get(_clean_replica_text(member.get("ref")))
+            if not clean:
+                continue
+            if clean.get("name"):
+                member["name"] = clean["name"]
+            if clean.get("profession"):
+                member["profession"] = clean["profession"]
+            if clean.get("ref"):
+                member["ref"] = clean["ref"]
+            member["prompt_file"] = clean["prompt"]
+            member.pop("avatar", None)
+    previous = extra.get("provenance")
+    extra["provenance"] = {
+        **(previous if isinstance(previous, Mapping) else {}),
+        "replica": {"of": listing_id, "curated": CLEAN_REPLICAS_FILENAME},
+    }
 
 
 def normalize_id(kind: str, raw_id: str) -> str:
@@ -1264,6 +1424,7 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
         }
         if not listing_payload["artifact"]["sha256"]:
             del listing_payload["artifact"]  # digest lands at index-build time
+    _apply_clean_replica(listing_id, listing_payload)
     listing_payload["_record"] = record
     if payload.get("alias_of"):
         listing_payload["alias_of"] = str(payload["alias_of"]).strip()
@@ -2160,6 +2321,11 @@ def _digest_for(draft: ListingDraft, sources: Sequence[Any]) -> str:
     record = draft.record
     if record is None:
         return ""
+    replica = clean_replica_overrides().get(str(draft.listing.id).strip().lower())
+    if replica:
+        target = _resolve_under(clean_replica_root().parent, str(replica["prompt"]))
+        if target is not None and target.is_file():
+            return _file_sha256(target)
     for source in sources:
         if not isinstance(source, LocalSource) or source._root is None:
             continue

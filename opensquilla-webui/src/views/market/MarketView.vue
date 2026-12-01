@@ -56,6 +56,11 @@
             {{ t(opt.labelKey) }}
           </button>
         </div>
+        <!-- The board is the primary axis, so the query's scope is stated in
+             words next to it: searching never silently spans the other kinds. -->
+        <span class="mk-scope-hint" data-testid="market-search-scope">
+          {{ t('market.view.searchScopeHint', { scope: activeKindLabel }) }}
+        </span>
       </div>
       <div
         v-if="showCategories"
@@ -133,7 +138,7 @@
               :outdated="market.outdatedByListing.value[row.id] ?? null"
               :busy="market.busyByListing.value[row.id] ?? null"
               :can-install="canManage"
-              :installed="market.isListingInstalled(row)"
+              :installed="isRowInstalled(row)"
               :can-chat="canManage && market.conversationAgentId(row) !== ''"
               :chat-busy="market.chatBusyByListing.value[row.id] ?? false"
               :missing-skill-count="market.missingSkillsFor(row).length"
@@ -170,7 +175,7 @@
         :error="market.infoError.value"
         :busy="market.busyByListing.value[selectedId] ?? null"
         :can-install="canManage"
-        :installed="selectedRow ? market.isListingInstalled(selectedRow) : false"
+        :installed="selectedRow ? isRowInstalled(selectedRow) : false"
         :can-chat="canManage && (selectedRow ? market.conversationAgentId(selectedRow) !== '' : false)"
         :chat-busy="market.chatBusyByListing.value[selectedId] ?? false"
         @close="selectedId = ''"
@@ -210,6 +215,7 @@ import {
 } from '@/composables/market/useMarketCategories'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
+import type { MarketListingKind } from '@/types/market'
 
 // Market panel: browse / search / detail / install / risk-confirm over the
 // existing gateway `market.*` RPC surface — no new HTTP endpoints.
@@ -223,19 +229,28 @@ const { pushToast } = useToasts()
 const router = useRouter()
 
 const query = ref('')
-const kind = ref('')
+// Board-first information architecture: the market has exactly four boards,
+// one per kind, and a workspace always starts on the expert board. There is no
+// mixed "all kinds" page — that page is what made skills and experts look like
+// the same catalogue.
+const kind = ref<MarketListingKind>('expert')
 const selectedId = ref('')
 
-// Segmented kind filter: mirrors the route-hub tab visuals but stays an
-// in-view filter bound to the same `kind` ref — no route switching. "All" ('')
-// remains the default so converting the old <select> loses no option.
+// The four kind boards, in product order (专家 / 专家团 / 技能 / 插件). Each
+// value is also the `kind` parameter of market.search, so a board is a real
+// server-side scope, never a client-side re-slice of another page.
 const kindOptions = [
-  { value: '', labelKey: 'market.view.kindAll' },
-  { value: 'skill', labelKey: 'market.kind.skill' },
-  { value: 'plugin', labelKey: 'market.kind.plugin' },
   { value: 'expert', labelKey: 'market.kind.expert' },
   { value: 'team', labelKey: 'market.kind.team' },
-] as const
+  { value: 'skill', labelKey: 'market.kind.skill' },
+  { value: 'plugin', labelKey: 'market.kind.plugin' },
+] as const satisfies ReadonlyArray<{ value: MarketListingKind, labelKey: string }>
+
+/** Localized board name for the search-scope hint and screen readers. */
+const activeKindLabel = computed(() => {
+  const key = `market.kind.${kind.value}`
+  return te(key) ? t(key) : kind.value
+})
 
 // Category axis: driven entirely by the `categories` facet of the search
 // response, i.e. the index-time `extra.category` counts the server computed
@@ -316,12 +331,13 @@ async function runSearch(): Promise<void> {
 }
 
 /**
- * Select a kind tab and re-run the search. Faithful to the old <select>'s
- * @change: only fires when the value actually changes (no redundant search on
- * re-clicking the active tab). A category from the previous tab never leaks
- * into the new result set.
+ * Select a board and re-run the search inside it. Only fires when the board
+ * actually changes (no redundant search on re-clicking the active tab). A
+ * category from the previous board never leaks into the new result set; the
+ * typed query is deliberately kept, because the scope hint now says which
+ * board it will be applied to.
  */
-function selectKind(value: string): void {
+function selectKind(value: MarketListingKind): void {
   if (kind.value === value) return
   kind.value = value
   activeCategory.value = MARKET_CATEGORY_ALL
@@ -358,6 +374,18 @@ function riskLines(listingId: string): string[] {
     const key = `market.risk.${marker}`
     return te(key) ? t(key) : marker
   })
+}
+
+/** Installed state of a card/drawer row.
+
+Expert/team activations are proven by the live roster; a row listed by
+market.outdated is installed by definition (that is what "outdated" means),
+even when its kind registers no agent (skill/plugin). An uninstalled row never
+shows uninstall — the state machine the panel offers is derived here.
+*/
+function isRowInstalled(row: { id: string, kind: string }): boolean {
+  if (market.isListingInstalled(row)) return true
+  return Boolean(market.outdatedByListing.value[row.id])
 }
 
 function displayName(listingId: string, fallback: string): string {
@@ -517,9 +545,28 @@ async function chatListing(listingId: string): Promise<void> {
 
 .mk-header__kind-row {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
   justify-content: flex-start;
   min-width: 0;
   width: 100%;
+}
+
+/* Scope line for the search: names the board the query runs in. It sits beside
+   the board tabs (not inside the search row) so the tab row stays a pure
+   control cluster, and wraps under them at narrow widths. */
+.mk-scope-hint {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .mk-scope-hint {
+    margin-left: 0;
+  }
 }
 
 .mk-search-wrap {

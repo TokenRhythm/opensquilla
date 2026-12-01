@@ -5476,7 +5476,7 @@
       "subtitle": "浏览、安装并更新来自你已登记来源的技能与插件",
       "searchPlaceholder": "搜索条目…",
       "kindLabel": "类型",
-      "kindAll": "全部类型",
+      "searchScopeHint": "搜索范围：{scope}",
       "search": "搜索",
       "resultCount": "{count} 个条目",
       "partial": "部分结果",
@@ -5491,7 +5491,7 @@
       "skill": "技能",
       "plugin": "插件",
       "expert": "专家",
-      "team": "团队"
+      "team": "专家团"
     },
     "categories": {
       "label": "分类",
@@ -5526,6 +5526,7 @@
     },
     "list": {
       "install": "安装",
+      "update": "更新",
       "uninstall": "卸载",
       "busyInstall": "安装中…",
       "busyUninstall": "移除中…",
@@ -5533,6 +5534,7 @@
       "outdated": "有更新",
       "outdatedTip": "已安装 {from}；索引现为 {to}",
       "notInstallable": "不可安装",
+      "builtinNote": "已内置，可直接使用",
       "uninstallTip": "若该条目已安装则将其移除",
       "kind": "类型",
       "installed": "已安装",

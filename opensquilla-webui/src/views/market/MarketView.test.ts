@@ -79,7 +79,7 @@ const alpha: MarketSearchRow = {
   summary: 'A first listing',
   tags: ['demo'],
   version: '1.0.0',
-  adapter: 'bundled',
+  adapter: 'tap',
   installable: true,
 }
 
@@ -102,11 +102,11 @@ const INFO_ENVELOPE = {
   ok: true,
   data: {
     success: true,
-    item: { ...alpha, source: { adapter: 'bundled', identifier: 'demo.alpha' } },
+    item: { ...alpha, source: { adapter: 'tap', identifier: 'demo.alpha' } },
     data: [{
       riskMarkers: ['T3:download-install'],
       installable: true,
-      sourceResolution: { source: 'bundled', identifier: 'demo.alpha' },
+      sourceResolution: { source: 'tap', identifier: 'demo.alpha' },
     }],
   },
 }
@@ -232,18 +232,58 @@ describe('MarketView', () => {
     expect(search?.params).toMatchObject({ query: '', kind: 'plugin' })
   })
 
-  it('renders five kind tabs with "All kinds" active by default', async () => {
+  it('renders four kind boards with Expert active by default and no mixed tab', async () => {
     const root = mountView()
     await settle()
 
     const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
-    expect(tabs.map(el => el.textContent?.trim()))
-      .toEqual(['All kinds', 'Skill', 'Plugin', 'Expert', 'Team'])
+    // Information architecture: market is four boards (expert/team/skill/plugin).
+    // A mixed "all kinds" page is gone because it made skills and experts
+    // indistinguishable in one list.
+    expect(tabs.map(el => el.textContent?.trim())).toEqual(['Expert', 'Team', 'Skill', 'Plugin'])
+    expect(root.textContent).not.toContain('All kinds')
     expect(root.querySelector('.mk-kind-tabs')?.getAttribute('role')).toBe('tablist')
     expect(tabs.every(el => el.getAttribute('role') === 'tab')).toBe(true)
     expect(tabs[0].classList.contains('is-active')).toBe(true)
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
     expect(tabs.slice(1).every(el => el.getAttribute('aria-selected') === 'false')).toBe(true)
+    // The default board is what the initial search asks the gateway for.
+    const first = mocks.calls.find(entry => entry.method === 'market.search')
+    expect(first?.params).toMatchObject({ query: '', kind: 'expert' })
+  })
+
+  it('names the current board next to the tabs as the search scope', async () => {
+    const root = mountView()
+    await settle()
+
+    expect(root.querySelector('[data-testid="market-search-scope"]')?.textContent)
+      .toContain('Searching in Expert')
+
+    click([...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Skill'))
+    await settle()
+    expect(root.querySelector('[data-testid="market-search-scope"]')?.textContent)
+      .toContain('Searching in Skill')
+  })
+
+  it('keeps the query when switching boards and re-searches inside the new one', async () => {
+    const root = mountView()
+    await settle()
+    const input = root.querySelector('.mk-search-input') as HTMLInputElement
+    input.value = 'light'
+    input.dispatchEvent(new Event('input'))
+    await settle()
+    click(root.querySelector('.mk-header__refresh') ?? root.querySelector('.mk-search-submit'))
+    await settle()
+    mocks.calls = []
+
+    click([...root.querySelectorAll('.mk-kind-tabs__tab')]
+      .find(el => el.textContent?.trim() === 'Team'))
+    await settle()
+
+    expect((root.querySelector('.mk-search-input') as HTMLInputElement).value).toBe('light')
+    const search = mocks.calls.find(entry => entry.method === 'market.search')
+    expect(search?.params).toMatchObject({ query: 'light', kind: 'team' })
   })
 
   it('moves the active highlight to the clicked kind tab', async () => {
@@ -251,13 +291,13 @@ describe('MarketView', () => {
     await settle()
 
     click([...root.querySelectorAll('.mk-kind-tabs__tab')]
-      .find(el => el.textContent?.trim() === 'Expert'))
+      .find(el => el.textContent?.trim() === 'Team'))
     await settle()
 
     const after = [...root.querySelectorAll('.mk-kind-tabs__tab')]
-    const expert = after.find(el => el.textContent?.trim() === 'Expert')
-    expect(expert?.classList.contains('is-active')).toBe(true)
-    expect(expert?.getAttribute('aria-selected')).toBe('true')
+    const team = after.find(el => el.textContent?.trim() === 'Team')
+    expect(team?.classList.contains('is-active')).toBe(true)
+    expect(team?.getAttribute('aria-selected')).toBe('true')
     expect(after[0].classList.contains('is-active')).toBe(false)
     expect(after.filter(el => el.classList.contains('is-active'))).toHaveLength(1)
   })
@@ -267,8 +307,7 @@ describe('MarketView', () => {
     await settle()
 
     const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
-    expect(tabs.map(el => el.textContent?.trim()))
-      .toEqual(['全部类型', '技能', '插件', '专家', '团队'])
+    expect(tabs.map(el => el.textContent?.trim())).toEqual(['专家', '专家团', '技能', '插件'])
   })
 
   it('does not re-search when the active kind tab is clicked again', async () => {
@@ -288,7 +327,7 @@ describe('MarketView', () => {
     await settle()
 
     const tabs = [...root.querySelectorAll('.mk-kind-tabs__tab')]
-    expect(tabs).toHaveLength(5)
+    expect(tabs).toHaveLength(4)
     expect(tabs.every(el => (el as HTMLButtonElement).disabled)).toBe(true)
   })
 
@@ -342,6 +381,11 @@ describe('MarketView', () => {
 
   it('double-confirms uninstall and skips the RPC when declined', async () => {
     mocks.confirm.mockImplementation(async () => false)
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      return defaultHandler(method, params)
+    }
     const root = mountView()
     await settle()
 
@@ -356,7 +400,7 @@ describe('MarketView', () => {
     await settle()
 
     const call = mocks.calls.find(entry => entry.method === 'market.uninstall')
-    expect(call?.params).toMatchObject({ listingId: 'demo.alpha' })
+    expect(call?.params).toMatchObject({ listingId: 'expert.demo.code-reviewer' })
   })
 
   it('shows the blocking failure message when the search is refused', async () => {
@@ -823,6 +867,7 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
   })
 
   it('adds the agent-removal note to the expert uninstall confirmation', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
     mocks.handler = (method, params) => {
       if (method === 'market.search') return rowsEnvelope([expertRow])
       return defaultHandler(method, params)
@@ -839,15 +884,72 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
     expect(uninstall?.params).toMatchObject({ listingId: 'expert.demo.code-reviewer' })
   })
 
-  it('keeps the skill uninstall confirmation free of the agent note', async () => {
+  it('never offers uninstall for a skill that was not installed in this session', async () => {
+    // Regression guard for the round-5 complaint: uninstall used to be gated
+    // only by ownership, so a never-installed skill showed a remove button.
     const root = mountView()
     await settle()
 
-    click(root.querySelector('.mk-card__uninstall'))
+    expect(root.querySelector('.mk-card__install')).not.toBeNull()
+    expect(root.querySelector('.mk-card__uninstall')).toBeNull()
+    expect(mocks.calls.some(entry => entry.method === 'market.uninstall')).toBe(false)
+  })
+
+  it('renders a bundled skill as built in, with details as its only action', async () => {
+    const bundledSkill: MarketSearchRow = {
+      id: 'skill.browser-use',
+      kind: 'skill',
+      name: 'browser-use',
+      summary: 'Operate and verify webpages in the sidebar.',
+      tags: [],
+      version: '',
+      adapter: 'bundled',
+      installable: true,
+    }
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([bundledSkill])
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
     await settle()
 
-    const options = mocks.confirm.mock.calls[0][0] as { body: string }
-    expect(options.body).not.toContain('activated agent')
+    expect(root.querySelector('.mk-card__install')).toBeNull()
+    expect(root.querySelector('.mk-card__uninstall')).toBeNull()
+    expect(root.querySelector('[data-testid="market-card-builtin"]')?.textContent)
+      .toContain('Built in')
+    expect(root.querySelectorAll('.mk-card__actions button')).toHaveLength(1)
+  })
+
+  it('turns the installed card primary action into update when the pin moved', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      if (method === 'market.outdated') {
+        return {
+          ok: true,
+          data: {
+            success: true,
+            data: [{
+              listingId: 'expert.demo.code-reviewer',
+              kind: 'expert',
+              name: 'Code Reviewer',
+              installId: 'inst-expert',
+              reason: 'pin-moved',
+              installedVersion: '1.0.0',
+              indexVersion: '1.1.0',
+            }],
+          },
+        }
+      }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    const install = root.querySelector('.mk-card__install')
+    expect(install?.textContent).toContain('Update')
+    expect(install?.textContent).not.toContain('Install')
+    expect(root.querySelector('.mk-card__uninstall')).not.toBeNull()
   })
 
   it('hides install, uninstall and chat for non-owner sessions but keeps the installed badge', async () => {
@@ -1061,11 +1163,11 @@ describe('MarketView category axis (server-side facet)', () => {
     const root = mountView()
     await settle()
 
-    // Two categorized experts, one categorized team, one uncategorized skill:
-    // the axis is the facet of every kind, not the old 14/12-code table.
+    // Default board is Expert: two categorized experts, so the axis is the
+    // expert facet only — the team and the uncategorized skill are out of scope.
     expect(chipRows(root)).toEqual([
       { code: '', label: 'All', count: null, pressed: 'true' },
-      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '2', pressed: 'false' },
+      { code: '01-ProductDesign', label: enCategoryLabels['01-ProductDesign'], count: '1', pressed: 'false' },
       { code: '02-Engineering', label: enCategoryLabels['02-Engineering'], count: '1', pressed: 'false' },
     ])
 
@@ -1352,9 +1454,10 @@ describe('MarketView header layout (scoped vertical stack)', () => {
 
     const kindRow = root.querySelector('.mk-header__kind-row')
     expect(kindRow).not.toBeNull()
-    expect(kindRow?.querySelectorAll('.mk-kind-tabs__tab')).toHaveLength(5)
-    // Nothing else shares the tab row, so the tabs cannot be pushed right by the
-    // search input or the refresh button.
+    expect(kindRow?.querySelectorAll('.mk-kind-tabs__tab')).toHaveLength(4)
+    // The board row also carries the search-scope caption on its right; the
+    // tabs themselves stay left-aligned in their own row, away from the input.
+    expect(kindRow?.querySelector('.mk-scope-hint')?.textContent).toContain('Searching in')
     expect(kindRow?.querySelector('.mk-search-input')).toBeNull()
     expect(kindRow?.querySelector('.btn')).toBeNull()
   })
