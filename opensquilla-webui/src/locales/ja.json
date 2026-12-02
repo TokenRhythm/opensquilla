@@ -4861,9 +4861,26 @@
         "requestConflict": "この目標操作は別のリクエストですでに使用されています。もう一度お試しください。"
       }
     },
+    "expertPicker": {
+      "title": "エキスパートを選択",
+      "searchPlaceholder": "エキスパートやチームを検索…",
+      "searchAction": "検索",
+      "expertsGroup": "エキスパート",
+      "teamsGroup": "チーム",
+      "chatAction": "会話する",
+      "activateAction": "有効化して会話",
+      "busyActivate": "有効化中…",
+      "empty": "一致するエキスパートがありません",
+      "loadError": "エキスパート一覧を読み込めませんでした",
+      "retry": "再試行",
+      "unavailable": "このエキスパートはここでは有効化できません",
+      "guestNote": "有効化済みのエキスパートのみ直接利用できます"
+    },
     "composer": {
       "mountedExpert": "現在のエキスパート",
       "mountedExpertTip": "現在マウント中のエキスパート：{name}",
+      "chooseExpert": "エキスパートを選択",
+      "chooseExpertTip": "エキスパートやチームを選んで会話を始める",
       "searchCapabilities": "機能や操作を検索",
       "workStyleGroup": "作業方法",
       "contentGroup": "コンテンツ",
@@ -5543,7 +5560,10 @@
       "missingSkillsTip": "この項目が参照するスキルの一部が未インストールです",
       "chat": "チャットを開始",
       "busyChat": "開いています…",
-      "chatTip": "このエージェントで新しい会話を開きます"
+      "chatTip": "このエージェントで新しい会話を開きます",
+      "activate": "有効化して会話",
+      "busyActivate": "有効化中…",
+      "activateTip": "初回選択時に自動で有効化して会話を開きます"
     },
     "drawer": {
       "title": "リスティング詳細",

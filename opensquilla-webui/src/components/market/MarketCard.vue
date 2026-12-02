@@ -42,6 +42,20 @@
         <Icon name="chat-plus" :size="14" />
         <span>{{ chatBusy ? t('market.list.busyChat') : t('market.list.chat') }}</span>
       </button>
+      <!-- Q1: a local expert/team activates on first use ("enable & chat"); the
+           existing market.install flow runs behind this affordance. -->
+      <button
+        v-if="showActivate"
+        type="button"
+        class="btn btn--primary mk-card__activate"
+        :disabled="Boolean(busy) || chatBusy"
+        :aria-busy="busy === 'install'"
+        :title="t('market.list.activateTip')"
+        @click="emit('activate', row.id)"
+      >
+        <Icon name="sparkles" :size="14" />
+        <span>{{ activateLabel }}</span>
+      </button>
       <!-- Action state machine: an uninstalled row installs; an installed row
            only offers uninstall (and "update" while its pin moved upstream);
            a bundled skill is already present, so it offers neither. -->
@@ -107,6 +121,7 @@ const emit = defineEmits<{
   (e: 'install', listingId: string): void
   (e: 'uninstall', listingId: string): void
   (e: 'chat', listingId: string): void
+  (e: 'activate', listingId: string): void
 }>()
 
 const { t, te, locale } = useI18n()
@@ -132,8 +147,25 @@ const version = computed(() => props.row.version || '')
 const isBundledSkill = computed(
   () => props.row.kind === 'skill' && props.row.adapter === 'bundled',
 )
+// Q1 (select-to-activate): a local expert/team is activated on first use, so an
+// uninstalled, up-to-date row offers "enable & chat" rather than a bare install.
+// The activation still runs the existing market.install flow behind the scenes
+// (on-demand, zero pre-registration); only the affordance changes. Outdated rows
+// keep the explicit "update" install path, and non-local adapters keep install.
+const isLocalAgentListing = computed(() => (
+  (props.row.kind === 'expert' || props.row.kind === 'team')
+  && props.row.adapter === 'local'
+))
+const showActivate = computed(() => (
+  isLocalAgentListing.value
+  && Boolean(props.row.installable)
+  && Boolean(props.canInstall)
+  && !props.installed
+  && !props.outdated
+))
 const showInstall = computed(() => (
   !isBundledSkill.value
+  && !showActivate.value
   && Boolean(props.row.installable)
   && Boolean(props.canInstall)
   && (!props.installed || Boolean(props.outdated))
@@ -149,6 +181,9 @@ const installLabel = computed(() => {
   if (props.busy === 'install') return t('market.list.busyInstall')
   return props.outdated ? t('market.list.update') : t('market.list.install')
 })
+const activateLabel = computed(() => (
+  props.busy === 'install' ? t('market.list.busyActivate') : t('market.list.activate')
+))
 
 const outdatedTip = computed(() => {
   const row = props.outdated

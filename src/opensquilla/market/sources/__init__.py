@@ -12,6 +12,10 @@ new source format only needs a new mapper, not new filter code.
 
 from __future__ import annotations
 
+from opensquilla.market.sources.agency_agents import (
+    AgencyAgentsSource,
+    AgencyBlobFetcher,
+)
 from opensquilla.market.sources.base import (
     BUILDER,
     BundledSource,
@@ -31,6 +35,12 @@ from opensquilla.market.sources.base import (
     read_csv_manifest,
     source_root_from_config,
 )
+from opensquilla.market.sources.frontmatter import (
+    FrontmatterError,
+    parse_markdown_frontmatter,
+    split_markdown_frontmatter,
+)
+from opensquilla.market.sources.github_transport import GitHubTransport, HttpGetter
 from opensquilla.market.sources.local_filters import (
     EMPTY_PROMPT_REF,
     BrandLexicon,
@@ -44,9 +54,16 @@ from opensquilla.market.sources.local_filters import (
     is_broken_row,
     load_brand_lexicon,
 )
+from opensquilla.market.sources.skill_pack import SkillPackSource
 
 __all__ = [
     "BUILDER",
+    "AgencyAgentsSource",
+    "AgencyBlobFetcher",
+    "FrontmatterError",
+    "GitHubTransport",
+    "HttpGetter",
+    "SkillPackSource",
     "BrandLexicon",
     "BundledSource",
     "DiscoveryResult",
@@ -72,6 +89,8 @@ __all__ = [
     "materialize_cite_ref",
     "normalize_id",
     "parse_csv_manifest",
+    "parse_markdown_frontmatter",
+    "split_markdown_frontmatter",
     "read_csv_manifest",
     "source_root_from_config",
 ]

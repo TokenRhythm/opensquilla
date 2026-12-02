@@ -4861,9 +4861,26 @@
         "requestConflict": "Diese Zielaktion wurde bereits für eine andere Anfrage verwendet. Versuche es erneut."
       }
     },
+    "expertPicker": {
+      "title": "Experten wählen",
+      "searchPlaceholder": "Experten oder Teams suchen…",
+      "searchAction": "Suchen",
+      "expertsGroup": "Experten",
+      "teamsGroup": "Teams",
+      "chatAction": "Chatten",
+      "activateAction": "Aktivieren & chatten",
+      "busyActivate": "Wird aktiviert…",
+      "empty": "Keine passenden Experten",
+      "loadError": "Experten konnten nicht geladen werden",
+      "retry": "Erneut versuchen",
+      "unavailable": "Dieser Experte kann hier nicht aktiviert werden",
+      "guestNote": "Nur aktivierte Experten können direkt verwendet werden"
+    },
     "composer": {
       "mountedExpert": "Aktiver Experte",
       "mountedExpertTip": "Aktiver Experte: {name}",
+      "chooseExpert": "Experten wählen",
+      "chooseExpertTip": "Wählen Sie einen Experten oder ein Team, um zu chatten",
       "searchCapabilities": "Fähigkeiten oder Aktionen suchen",
       "workStyleGroup": "Arbeitsweise",
       "contentGroup": "Inhalt",
@@ -5543,7 +5560,10 @@
       "missingSkillsTip": "Einige von diesem Eintrag referenzierte Skills sind nicht installiert",
       "chat": "Chat starten",
       "busyChat": "Wird geöffnet…",
-      "chatTip": "Neue Unterhaltung mit diesem Agenten öffnen"
+      "chatTip": "Neue Unterhaltung mit diesem Agenten öffnen",
+      "activate": "Aktivieren & chatten",
+      "busyActivate": "Wird aktiviert…",
+      "activateTip": "Wird bei erster Verwendung aktiviert und öffnet dann einen Chat"
     },
     "drawer": {
       "title": "Einzelheiten zum Eintrag",

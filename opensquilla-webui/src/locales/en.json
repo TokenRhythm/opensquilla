@@ -4861,9 +4861,26 @@
         "requestConflict": "That goal action was already used for a different request. Try again."
       }
     },
+    "expertPicker": {
+      "title": "Choose expert",
+      "searchPlaceholder": "Search experts or teams…",
+      "searchAction": "Search",
+      "expertsGroup": "Experts",
+      "teamsGroup": "Teams",
+      "chatAction": "Chat",
+      "activateAction": "Enable & chat",
+      "busyActivate": "Enabling…",
+      "empty": "No matching experts",
+      "loadError": "Could not load experts",
+      "retry": "Retry",
+      "unavailable": "This expert can't be enabled here",
+      "guestNote": "Only enabled experts can be used directly"
+    },
     "composer": {
       "mountedExpert": "Mounted expert",
       "mountedExpertTip": "Mounted expert: {name}",
+      "chooseExpert": "Choose expert",
+      "chooseExpertTip": "Pick an expert or team to start chatting",
       "searchCapabilities": "Search capabilities or actions",
       "workStyleGroup": "Work style",
       "contentGroup": "Content",
@@ -5543,7 +5560,10 @@
       "missingSkillsTip": "Some skills referenced by this listing are not installed",
       "chat": "Start chat",
       "busyChat": "Opening…",
-      "chatTip": "Open a new conversation with this agent"
+      "chatTip": "Open a new conversation with this agent",
+      "activate": "Enable & chat",
+      "busyActivate": "Enabling…",
+      "activateTip": "Activates on first use, then opens a chat"
     },
     "drawer": {
       "title": "Listing details",

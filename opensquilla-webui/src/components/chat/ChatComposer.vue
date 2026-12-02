@@ -295,6 +295,19 @@
               <Icon name="sparkles" :size="14" aria-hidden="true" />
               <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
             </span>
+            <button
+              v-if="canChooseExpert && isNewLanding"
+              type="button"
+              class="chat-expert-choose"
+              :aria-label="t('chat.composer.chooseExpert')"
+              :title="t('chat.composer.chooseExpertTip')"
+              data-testid="composer-choose-expert"
+              @click="emit('chooseExpert')"
+            >
+              <Icon name="sparkles" :size="15" />
+              <span class="chat-expert-choose__label">{{ t('chat.composer.chooseExpert') }}</span>
+              <Icon class="chat-expert-choose__chevron" name="chevronDown" :size="12" />
+            </button>
             <div
               v-if="showProjectContext && projectWorkspace"
               class="chat-project-chip"
@@ -604,6 +617,8 @@ const props = withDefaults(defineProps<{
   promptAnnotations?: readonly PromptAnnotation[]
   canCloseProject?: boolean
   canChooseProject?: boolean
+  /** Show the "choose expert" entry on the new-task landing (Q1 select-to-activate). */
+  canChooseExpert?: boolean
   planModeAvailable?: boolean
   collaborationMode?: CollaborationMode
   planModeBusy?: boolean
@@ -620,6 +635,7 @@ const props = withDefaults(defineProps<{
   floating?: boolean
 }>(), {
   canChooseProject: true,
+  canChooseExpert: false,
   sessionRoutingAvailable: true,
   sessionRoutingControlBlocked: false,
   goalDraftArmed: false,
@@ -667,6 +683,7 @@ const emit = defineEmits<{
   stop: []
   chooseProject: []
   closeProject: []
+  chooseExpert: []
   updatePromptAnnotation: [annotationId: string, body: string]
   discardPromptAnnotation: [annotationId: string]
   jumpPromptAnnotation: [annotationId: string]
@@ -1197,6 +1214,41 @@ defineExpose<ChatComposerExpose>({
 }
 .chat-project-choose:hover .chat-project-choose__chevron,
 .chat-project-choose:focus-visible .chat-project-choose__chevron {
+  opacity: 0.9;
+}
+
+.chat-expert-choose {
+  flex-shrink: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast),
+    background var(--dur-fast),
+    transform var(--dur-fast);
+}
+.chat-expert-choose > .icon:first-child { color: var(--accent); }
+.chat-expert-choose__chevron {
+  opacity: 0.55;
+  transition: opacity var(--dur-fast);
+}
+.chat-expert-choose:hover,
+.chat-expert-choose:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.chat-expert-choose:hover .chat-expert-choose__chevron,
+.chat-expert-choose:focus-visible .chat-expert-choose__chevron {
   opacity: 0.9;
 }
 

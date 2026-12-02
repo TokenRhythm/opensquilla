@@ -633,6 +633,7 @@
       :has-context="Boolean(visualizeDraft.snapshot.value)"
       :can-close-project="isDraftRoute() && pendingWorkspaceId !== null"
       :can-choose-project="gatewayAccess.canChooseProject"
+      :can-choose-expert="canChooseExpert"
       :plan-mode-available="planUiAvailable"
       :collaboration-mode="collaboration.mode"
       :plan-mode-busy="planModeBusy || workbenchSessionPreparing"
@@ -681,6 +682,7 @@
       @stop="onComposerStop"
       @choose-project="openProjectPicker"
       @close-project="closeProjectDraft"
+      @choose-expert="openExpertPicker"
       @update-prompt-annotation="updatePromptAnnotation"
       @discard-prompt-annotation="discardPromptAnnotation"
       @jump-prompt-annotation="jumpPromptAnnotation"
@@ -716,6 +718,13 @@
       :initial-path="activeWorkspace?.path"
       @close="cancelDraftProjectChoice"
       @choose="chooseProjectPath"
+    />
+    <ChatExpertPickerDialog
+      v-if="canChooseExpert"
+      :open="expertPickerOpen"
+      :enabled="canChooseExpert"
+      @close="expertPickerOpen = false"
+      @choose="chooseExpertAgent"
     />
     </div>
 
@@ -812,6 +821,8 @@ import VisualizeContextChip from '@/components/chat/VisualizeContextChip.vue'
 import { acceptsVisualizeContext, useVisualizeDraft } from '@/visualize/useVisualizeDraft'
 import ChatModelSetupNotice from '@/components/chat/ChatModelSetupNotice.vue'
 import ProjectWorkspacePickerDialog from '@/components/ProjectWorkspacePickerDialog.vue'
+import ChatExpertPickerDialog from '@/components/chat/ChatExpertPickerDialog.vue'
+import { MARKET_CATALOG_KEY } from '@/modules/marketCatalog'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
 import ChatSessionRecoveryStatus from '@/components/chat/ChatSessionRecoveryStatus.vue'
 import { useChatRecoveryNotice } from '@/composables/chat/useChatRecoveryNotice'
@@ -1233,6 +1244,12 @@ const toolResultModal = ref<{
 const injectedGatewayAccess = inject(GATEWAY_ACCESS_KEY)
 if (!injectedGatewayAccess) throw new Error('GatewayAccess was not provided')
 const gatewayAccess = injectedGatewayAccess
+// Q1 select-to-activate: the composer "choose expert" entry is offered only when
+// the existing market.search RPC is available and this is a routed (non-embedded)
+// chat surface. No new RPC method or HTTP endpoint is introduced.
+const marketCatalog = inject(MARKET_CATALOG_KEY, null)
+const canChooseExpert = computed(() => Boolean(marketCatalog?.supports('market.search')) && !props.embedded)
+const expertPickerOpen = ref(false)
 const deliveryIdentity = computed(() => gatewayAccess.deliveryIdentity)
 const gatewayConnectionState = computed(() => {
   if (gatewayAccess.availability === 'available') {
@@ -7639,6 +7656,23 @@ async function chooseProjectPath(path: string) {
 function openProjectPicker() {
   if (!beginDraftProjectChoice()) return
   projectPickerOpen.value = true
+}
+
+// Q1 select-to-activate entry. The composer button only renders on the new-task
+// landing, so opening the picker is already scoped to a fresh draft surface.
+function openExpertPicker() {
+  if (!canChooseExpert.value) return
+  expertPickerOpen.value = true
+}
+
+// The picker emits the resolved agent id (already activated, or activated on
+// demand through the existing market.install). Switch the draft to it and refresh
+// the mounted-expert roster so the profession title reflects a just-activated agent.
+async function chooseExpertAgent(agentId: string) {
+  expertPickerOpen.value = false
+  if (!agentId) return
+  goToDraft({ agentId, replace: true })
+  await mountedExpert.refresh()
 }
 
 async function closeProjectDraft() {

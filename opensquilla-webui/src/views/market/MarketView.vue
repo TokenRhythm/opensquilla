@@ -144,6 +144,7 @@
               :missing-skill-count="market.missingSkillsFor(row).length"
               @open="openDetails"
               @install="installListing"
+              @activate="activateListing"
               @uninstall="uninstallListing"
               @chat="chatListing"
             />
@@ -208,6 +209,7 @@ import MarketCard from '@/components/market/MarketCard.vue'
 import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
 import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
+import { useMarketInstallGate } from '@/composables/market/useMarketInstallGate'
 import {
   MARKET_CATEGORY_ALL,
   marketCategoryOptions,
@@ -402,52 +404,29 @@ function displayName(listingId: string, fallback: string): string {
   return rowLocalized || fallback
 }
 
-async function installListing(listingId: string): Promise<void> {
-  const name = displayName(listingId, listingId)
-  let result = await market.attemptInstall(listingId, false)
-  if (!result) return
-  if (result.needsConfirmation) {
-    // CLI exit-3 semantics: the gate returns a result, not an error. Surface
-    // the markers, then retry with confirmRisk only after an explicit OK.
-    if (market.infoListing.value?.id !== listingId) await market.openInfo(listingId)
-    const markers = riskLines(listingId)
-    const bodyLines = markers.length
-      ? markers.map(line => `• ${line}`).join('\n')
-      : `• ${t('market.confirm.riskUnspecified')}`
-    const accepted = await confirm({
-      title: t('market.confirm.riskTitle', { name }),
-      body: `${t('market.confirm.riskIntro')}\n${bodyLines}`,
-      primaryLabel: t('market.confirm.riskAccept'),
-      primaryClass: 'btn--primary',
-    })
-    if (!accepted) {
-      pushToast(t('market.toast.installCancelled'), { tone: 'info' })
-      return
-    }
-    result = await market.attemptInstall(listingId, true)
-    if (!result) return
-  }
-  if (result.success) {
-    pushToast(
-      result.unchanged
-        ? t('market.toast.installUnchanged', { name })
-        : t('market.toast.installOk', { name }),
-      { tone: 'ok' },
-    )
-    // SPEC-008 §5/§2: surface the activation's missing-skill marks and persona
-    // warnings as their own toasts — the install itself still succeeded.
-    const missing = (result.activation?.missingSkills ?? []).filter(skill => typeof skill === 'string')
-    if (missing.length) {
-      pushToast(t('market.toast.missingSkills', { name, skills: missing.join(', ') }), { tone: 'warn' })
-    }
-    const warnings = (result.activation?.personaWarnings ?? []).filter(warning => typeof warning === 'string')
-    if (warnings.length) {
-      pushToast(t('market.toast.personaWarnings', { name, warnings: warnings.join('; ') }), { tone: 'info' })
-    }
-    await refreshSidebar()
-  } else {
-    pushToast(result.message || t('market.toast.installFailed', { name }), { tone: 'danger' })
-  }
+// One risk-gated install flow shared with the chat composer's expert picker
+// (useMarketInstallGate); the view supplies its own name/risk localization and
+// post-success sidebar refresh. No second transport/transaction is introduced.
+const { installWithGate } = useMarketInstallGate({
+  market,
+  nameOf: listingId => displayName(listingId, listingId),
+  riskLinesOf: riskLines,
+  onSuccess: refreshSidebar,
+})
+
+async function installListing(listingId: string): Promise<boolean> {
+  return installWithGate(listingId)
+}
+
+/**
+ * Q1 select-to-activate: a local expert/team card's primary action activates the
+ * listing through the existing market.install flow, then opens a conversation
+ * with the resulting agent. Activation failure leaves the card actionable and
+ * surfaces the gate's danger toast; it never blocks the market surface.
+ */
+async function activateListing(listingId: string): Promise<void> {
+  const activated = await installListing(listingId)
+  if (activated) await chatListing(listingId)
 }
 
 /** Kind of a listing from the search rows, falling back to the open info payload. */

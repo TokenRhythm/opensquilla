@@ -1542,3 +1542,59 @@ describe('MarketView plug-in empty state', () => {
       .toContain('插件来源')
   })
 })
+
+describe('MarketView local expert select-to-activate (Q1)', () => {
+  const localExpert: MarketSearchRow = {
+    id: 'expert.demo.code-reviewer',
+    kind: 'expert',
+    name: 'Code Reviewer',
+    summary: 'Reviews code against the team conventions',
+    tags: ['demo'],
+    version: '1.0.0',
+    adapter: 'local',
+    installable: true,
+  }
+
+  function localSearchEnvelope() {
+    return { ok: true, data: { success: true, data: [localExpert], total: 1 } }
+  }
+
+  it('offers activate (not bare install) and installs then opens a chat', async () => {
+    mocks.handler = (method: string, params?: unknown) => {
+      if (method === 'market.search') return localSearchEnvelope()
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    const activate = root.querySelector('.mk-card__activate')
+    expect(activate).toBeTruthy()
+    expect(root.querySelector('.mk-card__install')).toBeNull()
+
+    click(activate)
+    await settle()
+
+    expect(installCalls().length).toBeGreaterThanOrEqual(1)
+    expect(mocks.sessionCreate).toHaveBeenCalled()
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      path: '/chat',
+      query: { session: 'agent:demo-code-reviewer:webchat:cafe1234' },
+    })
+  })
+
+  it('does not open a chat when activation fails', async () => {
+    mocks.handler = (method: string, params?: unknown) => {
+      if (method === 'market.search') return localSearchEnvelope()
+      if (method === 'market.install') return { ok: true, data: { success: false, message: 'nope' } }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    click(root.querySelector('.mk-card__activate'))
+    await settle()
+
+    expect(mocks.sessionCreate).not.toHaveBeenCalled()
+    expect(mocks.routerPush).not.toHaveBeenCalled()
+  })
+})

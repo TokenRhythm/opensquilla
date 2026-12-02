@@ -4861,9 +4861,26 @@
         "requestConflict": "这次目标操作已用于其他请求，请重试。"
       }
     },
+    "expertPicker": {
+      "title": "选取专家",
+      "searchPlaceholder": "搜索专家或专家团…",
+      "searchAction": "搜索",
+      "expertsGroup": "专家",
+      "teamsGroup": "专家团",
+      "chatAction": "直接对话",
+      "activateAction": "启用并对话",
+      "busyActivate": "正在启用…",
+      "empty": "没有匹配的专家",
+      "loadError": "加载专家列表失败",
+      "retry": "重试",
+      "unavailable": "该专家暂不可在此启用",
+      "guestNote": "仅已启用的专家可直接对话"
+    },
     "composer": {
       "mountedExpert": "当前专家",
       "mountedExpertTip": "当前挂载的专家：{name}",
+      "chooseExpert": "选取专家",
+      "chooseExpertTip": "选取专家或专家团开始对话",
       "searchCapabilities": "搜索能力或操作",
       "workStyleGroup": "工作方式",
       "contentGroup": "内容",
@@ -5543,7 +5560,10 @@
       "missingSkillsTip": "该条目引用的部分技能尚未安装",
       "chat": "开始对话",
       "busyChat": "正在打开…",
-      "chatTip": "以该智能体开启新会话"
+      "chatTip": "以该智能体开启新会话",
+      "activate": "启用并对话",
+      "busyActivate": "正在启用…",
+      "activateTip": "首次选用时自动启用并开始对话"
     },
     "drawer": {
       "title": "条目详情",

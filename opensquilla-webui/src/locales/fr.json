@@ -4861,9 +4861,26 @@
         "requestConflict": "Cette action a déjà été utilisée pour une autre demande. Réessayez."
       }
     },
+    "expertPicker": {
+      "title": "Choisir un expert",
+      "searchPlaceholder": "Rechercher des experts ou des équipes…",
+      "searchAction": "Rechercher",
+      "expertsGroup": "Experts",
+      "teamsGroup": "Équipes",
+      "chatAction": "Discuter",
+      "activateAction": "Activer et discuter",
+      "busyActivate": "Activation…",
+      "empty": "Aucun expert correspondant",
+      "loadError": "Impossible de charger les experts",
+      "retry": "Réessayer",
+      "unavailable": "Cet expert ne peut pas être activé ici",
+      "guestNote": "Seuls les experts activés peuvent être utilisés directement"
+    },
     "composer": {
       "mountedExpert": "Expert actif",
       "mountedExpertTip": "Expert actif : {name}",
+      "chooseExpert": "Choisir un expert",
+      "chooseExpertTip": "Choisissez un expert ou une équipe pour commencer à discuter",
       "searchCapabilities": "Rechercher une capacité ou une action",
       "workStyleGroup": "Méthode de travail",
       "contentGroup": "Contenu",
@@ -5543,7 +5560,10 @@
       "missingSkillsTip": "Certaines compétences référencées par cette fiche ne sont pas installées",
       "chat": "Démarrer un chat",
       "busyChat": "Ouverture…",
-      "chatTip": "Ouvrir une nouvelle conversation avec cet agent"
+      "chatTip": "Ouvrir une nouvelle conversation avec cet agent",
+      "activate": "Activer et discuter",
+      "busyActivate": "Activation…",
+      "activateTip": "S'active à la première utilisation, puis ouvre une discussion"
     },
     "drawer": {
       "title": "Détails de l’entrée",

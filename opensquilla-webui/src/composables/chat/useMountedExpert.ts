@@ -77,6 +77,16 @@ export function useMountedExpert(
     return loadPromise
   }
 
+  /**
+   * Re-fetch the roster after an activation so a newly mounted expert's
+   * profession shows without waiting for the next natural refresh. Clears the
+   * one-shot guard and reuses `load()`; concurrent callers still share a request.
+   */
+  function refresh(): Promise<void> {
+    loaded = false
+    return load()
+  }
+
   const currentAgentId = computed(() => normalizeAgentId(agentId.value ?? ''))
   const entry = computed<RosterEntry | null>(() => {
     const id = currentAgentId.value
@@ -96,6 +106,7 @@ export function useMountedExpert(
     roster,
     loadError,
     load,
+    refresh,
     agentId: currentAgentId,
     entry,
     label,
