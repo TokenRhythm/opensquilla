@@ -25,6 +25,16 @@ quo -- both read ``<market home>/market/sources.json`` through
 is stored with ``"commit": ""`` and surfaces as SOURCE_UNAVAILABLE at build
 time -- SPEC-001 I4 pins cite listings to a commit, so an unpinned tap is a
 registration to fix, not a source to guess at.
+
+Phase B adds two opt-in tables beside it, both *default-off*: ``{"agency":
+{"owner/repo": {"commit": "<40-hex>", "granularity": "file"|"repo"}}}`` for
+agency-agents repositories and ``{"skill_pack": {"name": {"root": "<dir>"}}}``
+for local zip packs.  ``--add-agency`` resolves the ref to a 40-hex commit at
+*registration* time (the only networked step, and only when the user asks for
+it) so every later build cites an exact revision; ``--add-skill-pack NAME=PATH``
+records a local directory.  A registry without those tables produces exactly
+the phase-A source list, so the default catalog and its fingerprint are
+unchanged.
 """
 
 from __future__ import annotations
@@ -45,12 +55,16 @@ from opensquilla.market.contracts import (
     ListingKind,
 )
 from opensquilla.market.sources import (
+    AGENCY_ADAPTER,
     BUILDER,
+    SKILL_PACK_ADAPTER,
     BundledSource,
     LocalSource,
     TapSource,
     build_catalog,
     count_line,
+    default_agency_commit_resolver,
+    registered_adapters,
 )
 
 __all__ = [
@@ -63,6 +77,8 @@ __all__ = [
     "load_catalog",
     "market_sources_path",
     "registry_path_for",
+    "register_agency",
+    "register_skill_pack",
     "register_tap",
     "search_listings",
     "sources_report",
@@ -74,6 +90,8 @@ SEARCH_LIMIT_DEFAULT = 50
 _SOURCES_RELATIVE = Path("market") / "sources.json"
 _OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+_AGENCY_REF_RE = re.compile(r"^[A-Za-z0-9_.\-/]{1,255}$")
+_SKILL_PACK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def _utc_stamp() -> str:
@@ -575,6 +593,19 @@ def _read_sources_file(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _write_sources_file(path: Path, payload: Mapping[str, Any]) -> None:
+    """Atomically replace the registry file (tmp + fsync + rename)."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
 def register_tap(owner_repo: str, *, commit: str = "") -> Path:
     """Add ``--add-tap owner/repo`` to the registry (SPEC-006 §1).
 
@@ -597,14 +628,95 @@ def register_tap(owner_repo: str, *, commit: str = "") -> Path:
     entry["commit"] = commit
     taps[owner_repo] = entry
     payload["tap"] = taps
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    _write_sources_file(path, payload)
+    return path
+
+
+def _table(payload: Mapping[str, Any], name: str) -> dict[str, Any]:
+    table = payload.get(name)
+    return table if isinstance(table, dict) else {}
+
+
+def register_agency(
+    spec: str,
+    *,
+    granularity: str = "file",
+    resolver: Any = None,
+) -> Path:
+    """Add ``--add-agency owner/repo[@ref]`` to the registry (phase B).
+
+    The ref is pinned to a 40-hex commit *now*: a 40-hex ref is stored as-is,
+    any other ref (a branch, a tag, or the default branch when no ``@ref`` is
+    given) is resolved through ``resolver`` -- the injectable HTTPS transport
+    by default.  Later builds therefore cite the exact revision without ever
+    needing the network.  Idempotent: re-registering the same ``owner/repo``
+    replaces only that entry, and every other table survives untouched.
+    """
+
+    granularity = (granularity or "").strip().lower() or "file"
+    if granularity not in ("file", "repo"):
+        raise ValueError(
+            f"--agency-granularity must be file or repo, got {granularity!r}"
+        )
+    repo, _, ref = (spec or "").strip().partition("@")
+    if not _OWNER_REPO_RE.match(repo):
+        raise ValueError(f"--add-agency expects owner/repo[@ref], got {spec!r}")
+    ref = ref.strip()
+    if ref and not _HEX40_RE.match(ref):
+        if not _AGENCY_REF_RE.match(ref) or ".." in ref.split("/"):
+            raise ValueError(f"agency ref must be a sha, branch or tag, got {ref!r}")
+    if _HEX40_RE.match(ref):
+        commit = ref
+    else:
+        resolve = resolver if callable(resolver) else default_agency_commit_resolver
+        commit, error = resolve(repo, ref)
+        if error or not _HEX40_RE.match(str(commit or "")):
+            raise ValueError(
+                f"--add-agency could not pin {spec!r}: {error or 'no 40-hex commit'}"
+            )
+    path = market_sources_path()
+    payload = _read_sources_file(path)
+    agency = _table(payload, "agency")
+    existing = agency.get(repo)
+    entry = dict(existing) if isinstance(existing, dict) else {}
+    entry["commit"] = commit
+    entry["granularity"] = granularity
+    agency[repo] = entry
+    payload["agency"] = agency
+    _write_sources_file(path, payload)
+    return path
+
+
+def register_skill_pack(name: str, root: str | Path) -> Path:
+    """Add ``--add-skill-pack NAME=PATH`` to the registry (phase B).
+
+    ``NAME`` must be a plain identifier (letters, digits, ``.``, ``_``, ``-``)
+    and ``PATH`` an existing local directory of ``*.zip`` packs.  Idempotent:
+    re-registering a name updates only its root.
+    """
+
+    clean = (name or "").strip()
+    if not _SKILL_PACK_NAME_RE.match(clean):
+        raise ValueError(
+            "--add-skill-pack expects a 1-64 char name of letters, digits, "
+            f"'.', '_' or '-', got {name!r}"
+        )
+    raw = str(root or "").strip()
+    if not raw:
+        raise ValueError("--add-skill-pack expects NAME=PATH, got an empty path")
+    directory = Path(raw).expanduser()
+    if not directory.is_dir():
+        raise ValueError(f"--add-skill-pack root is not a directory: {raw!r}")
+    directory = directory.resolve()
+    path = market_sources_path()
+    payload = _read_sources_file(path)
+    packs = _table(payload, "skill_pack")
+    existing = packs.get(clean)
+    entry = dict(existing) if isinstance(existing, dict) else {}
+    entry["root"] = str(directory)
+    packs[clean] = entry
+    payload["skill_pack"] = packs
+    _write_sources_file(path, payload)
     return path
 
 
@@ -638,6 +750,7 @@ def configured_sources(
     add_taps: Sequence[str] = (),
     include_bundled: bool = True,
     tap_fetcher: Any = None,
+    agency_blob_fetcher: Any = None,
     brand_lexicon: Any = None,
     registry: Mapping[str, Any] | None = None,
 ) -> tuple[list[Any], list[str]]:
@@ -647,11 +760,20 @@ def configured_sources(
     are the ADR-0004 explicit entries; everything else comes from the user's
     registry file (or an injected ``registry`` mapping).  ``tap_fetcher`` is
     the transport injectable (``TapTreeFetcher``) the caller provides -- this
-    module never touches the network itself.
+    module never touches the network itself.  ``agency_blob_fetcher`` is the
+    matching blob injectable for ``file``-granularity agency sources; with it
+    unset those sources report SOURCE_UNAVAILABLE instead of guessing file
+    contents.
 
-    Returns ``(sources, unpinned_taps)``: a tap without a 40-hex commit pin
-    can never resolve (SPEC-001 I4 requires cite refs to carry the exact
-    commit), so it is reported instead of silently built as an empty tree.
+    The phase-B ``agency``/``skill_pack`` registry tables are read here too.
+    Both default to empty, so a registry without them yields exactly the
+    phase-A source list (and the same default catalog fingerprint).
+
+    Returns ``(sources, unresolved)``: a tap without a 40-hex commit pin can
+    never resolve (SPEC-001 I4 requires cite refs to carry the exact commit),
+    so it is reported instead of silently built as an empty tree.  The same
+    list carries prefixed registry ids (``agency:owner/repo`` /
+    ``skillpack:name``) for phase-B entries lacking a usable pin or root.
     """
 
     sources: list[Any] = []
@@ -697,7 +819,11 @@ def configured_sources(
             unpinned.append(repo)
             continue
         sources.append(TapSource(repo, commit=commit, fetcher=fetcher))
-    return sources, unpinned
+    adapters, unresolved_registry = registered_adapters(
+        registry, fetcher=fetcher, blob_fetcher=agency_blob_fetcher
+    )
+    sources.extend(adapters)
+    return sources, [*unpinned, *unresolved_registry]
 
 
 # ---------------------------------------------------------------------------
@@ -772,6 +898,31 @@ def sources_report(
                 "available": bool(_HEX40_RE.match(commit)),
             }
         )
+    for repo, entry in sorted(_table(registry, "agency").items()):
+        record = entry if isinstance(entry, dict) else {}
+        commit = str(record.get("commit") or "")
+        granularity = str(record.get("granularity") or "file")
+        rows.append(
+            {
+                "adapter": AGENCY_ADAPTER,
+                "id": f"agency:{repo}",
+                "detail": f"{commit} ({granularity})" if commit else "(no pinned commit)",
+                "registered": True,
+                "available": bool(_HEX40_RE.match(commit)),
+            }
+        )
+    for name, entry in sorted(_table(registry, "skill_pack").items()):
+        root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
+        root = Path(root_raw).expanduser() if root_raw else None
+        rows.append(
+            {
+                "adapter": SKILL_PACK_ADAPTER,
+                "id": f"skillpack:{name}",
+                "detail": root_raw,
+                "registered": True,
+                "available": bool(root is not None and root.is_dir()),
+            }
+        )
     item: dict[str, Any] = {
         "lastBuild": last_build,
         "builder": built.builder if built is not None else BUILDER,
@@ -814,6 +965,41 @@ def _discover_failure(source: Any) -> str:
     return ""
 
 
+def _unresolved_diagnostics(entries: Sequence[str]) -> list[Diagnostic]:
+    """One diagnostic per registered entry that has no usable pin or root."""
+
+    diagnostics: list[Diagnostic] = []
+    for entry in entries:
+        if ":" in entry:
+            # Prefixed phase-B id (agency:owner/repo / skillpack:name).
+            diagnostics.append(
+                Diagnostic(
+                    "SOURCE_UNAVAILABLE",
+                    f"Registered source {entry} has no usable pin or root; "
+                    "SPEC-002 §4 keeps it out of the snapshot until it is "
+                    "registered again with a resolvable value.",
+                    severity="warning",
+                    phase="SOURCE",
+                    blocking=False,
+                    path=entry,
+                )
+            )
+            continue
+        diagnostics.append(
+            Diagnostic(
+                "SOURCE_UNAVAILABLE",
+                f"Tap {entry} has no commit pin; SPEC-001 I4 cites need the exact "
+                "commit, so it was skipped (pin it in the registry before the "
+                "next build).",
+                severity="warning",
+                phase="SOURCE",
+                blocking=False,
+                path=f"tap:{entry}",
+            )
+        )
+    return diagnostics
+
+
 def build_index(
     *,
     source_roots: Sequence[str] = (),
@@ -821,6 +1007,7 @@ def build_index(
     out_dir: Path | None = None,
     include_bundled: bool = True,
     tap_fetcher: Any = None,
+    agency_blob_fetcher: Any = None,
     brand_lexicon: Any = None,
     registry: Mapping[str, Any] | None = None,
     catalog_id: str = "local-market",
@@ -837,15 +1024,21 @@ def build_index(
     half product) and report ok=False naming the adapters.
     """
 
-    configured, unpinned_taps = configured_sources(
+    configured, unresolved_entries = configured_sources(
         source_roots=source_roots,
         add_taps=add_taps,
         include_bundled=include_bundled,
         tap_fetcher=tap_fetcher,
+        agency_blob_fetcher=agency_blob_fetcher,
         brand_lexicon=brand_lexicon,
         registry=registry,
     )
-    unpinned = [f"tap:{repo}" for repo in unpinned_taps]
+    # ``unresolved_entries`` holds bare tap repos (phase A) and prefixed
+    # phase-B ids (agency:owner/repo / skillpack:name); only the former needs
+    # the "tap:" namespace when it is named in the report.
+    unpinned = [
+        entry if ":" in entry else f"tap:{entry}" for entry in unresolved_entries
+    ]
     if not configured and not unpinned:
         return ReadOperationResult(
             success=False,
@@ -919,19 +1112,7 @@ def build_index(
             path=name,
         )
         for name in failed_probed
-    ] + [
-        Diagnostic(
-            "SOURCE_UNAVAILABLE",
-            f"Tap {repo} has no commit pin; SPEC-001 I4 cites need the exact "
-            "commit, so it was skipped (pin it in the registry before the "
-            "next build).",
-            severity="warning",
-            phase="SOURCE",
-            blocking=False,
-            path=f"tap:{repo}",
-        )
-        for repo in unpinned_taps
-    ]
+    ] + _unresolved_diagnostics(unresolved_entries)
     if summary.get("kept", 0) == 0 and failed:
         # Nothing survived and something failed: shipping an empty snapshot
         # would hide that (SPEC-002 §2.6 L-BROKEN: report, never disguise as

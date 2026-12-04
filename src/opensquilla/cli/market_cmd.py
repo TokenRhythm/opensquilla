@@ -274,6 +274,28 @@ def market_index_build(
         "--add-tap",
         help="Register a tap owner/repo in <home>/market/sources.json (repeatable).",
     ),
+    add_agency: list[str] = typer.Option(
+        [],
+        "--add-agency",
+        help=(
+            "Register an agency-agents repository owner/repo[@ref] in "
+            "<home>/market/sources.json; the ref (default branch when omitted) "
+            "is pinned to a 40-hex commit (repeatable)."
+        ),
+    ),
+    agency_granularity: str = typer.Option(
+        "file",
+        "--agency-granularity",
+        help="Granularity for every --add-agency entry: file (default) or repo.",
+    ),
+    add_skill_pack: list[str] = typer.Option(
+        [],
+        "--add-skill-pack",
+        help=(
+            "Register a local zip skill-pack root NAME=PATH in "
+            "<home>/market/sources.json (repeatable)."
+        ),
+    ),
     out: str = typer.Option(
         "", "--out", help="Output directory (defaults to <home>/market/index)."
     ),
@@ -290,6 +312,7 @@ def market_index_build(
     """
 
     from opensquilla.market import read_surface
+    from opensquilla.market.sources import GitHubTransport
 
     for tap in add_tap:
         try:
@@ -297,10 +320,37 @@ def market_index_build(
         except ValueError as exc:
             typer.secho(f"ERR --add-tap: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(_EXIT_USAGE) from exc
+    for entry in add_agency:
+        try:
+            read_surface.register_agency(entry, granularity=agency_granularity)
+        except ValueError as exc:
+            typer.secho(f"ERR --add-agency: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(_EXIT_USAGE) from exc
+    for spec in add_skill_pack:
+        name, separator, pack_root = spec.partition("=")
+        if not separator or not pack_root:
+            typer.secho(
+                f"ERR --add-skill-pack: expected NAME=PATH, got {spec!r}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(_EXIT_USAGE)
+        try:
+            read_surface.register_skill_pack(name, pack_root)
+        except ValueError as exc:
+            typer.secho(f"ERR --add-skill-pack: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(_EXIT_USAGE) from exc
+    # Phase B: the CLI is the surface that injects the real GitHub HTTPS
+    # transport (SPEC-002 §4).  Nothing is fetched unless a registered source
+    # actually needs it, so an unmodified registry still builds the phase-A
+    # bundled+local catalog offline.
+    transport = GitHubTransport.with_default_https()
     result = read_surface.build_index(
         source_roots=source,
         add_taps=add_tap,
         out_dir=None if not out else pathlib.Path(out),
+        tap_fetcher=transport.fetch_tree,
+        agency_blob_fetcher=transport.fetch_blob,
     )
     _emit_read(result, as_json)
     raise typer.Exit(0 if result.success else _EXIT_RUNTIME)
@@ -344,7 +394,7 @@ def market_info(
 def market_sources(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
-    """List registered sources (tap/local/bundled) and the last build time."""
+    """List registered sources (tap/agency/skill-pack/local/bundled) and the last build time."""
 
     from opensquilla.market import read_surface
 
