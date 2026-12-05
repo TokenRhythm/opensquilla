@@ -1,7 +1,8 @@
 """``market install-skillhub``: lazy download-install through the hub transaction.
 
 SkillHub catalogue rows are metadata-only, so the catalog-driven install path
-cannot fetch them.  These tests pin the dedicated slug entry point: it resolves
+cannot fetch them.  These tests pin the dedicated slug entry point (and the
+``market.install`` dispatch that reuses it for catalog rows): it resolves
 through the hub's native ``skillhub`` source, then reuses the same journaled
 hub transaction (archive defences, scanner, risk gate, lockfile) as every other
 install.  A fake router/management keeps the whole protocol offline.
@@ -24,6 +25,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from opensquilla.market import transaction as tx  # noqa: E402
+from opensquilla.market.contracts import Listing  # noqa: E402
 from opensquilla.market.transaction import (  # noqa: E402
     MarketInstallService,
     market_audit_path,
@@ -140,6 +142,7 @@ def make_service(
     source: Any = None,
     results: list[Any] | None = None,
     actor: str = "t-skillhub",
+    catalog_path: Path | None = None,
 ) -> tuple[MarketInstallService, FakeManagement]:
     monkeypatch.setenv("OPENSQUILLA_STATE_DIR", str(tmp_path))
     management = FakeManagement(results or [hub_result()], tmp_path)
@@ -147,6 +150,7 @@ def make_service(
         management=management,
         router=FakeRouter(source or FakeSkillHubSource(resolution=resolution())),
         actor=actor,
+        catalog_path=catalog_path,
     )
     return service, management
 
@@ -203,6 +207,82 @@ def run(coro: Any) -> Any:
 
 def codes(result: Any) -> list[str]:
     return [item.code for item in result.diagnostics]
+
+
+def skillhub_listing(slug: str = "excel-helper") -> Listing:
+    """The metadata-only catalogue row ``market search`` emits for a skill."""
+
+    return Listing.from_payload(
+        {
+            "id": f"skill.skillhub-{slug}",
+            "kind": "skill",
+            "name": "Excel Helper",
+            "summary": "Spreadsheet helper",
+            "source": {
+                "adapter": "cite",
+                "identifier": f"skillhub:{slug}",
+                "homepage": f"https://skillhub.cn/skills/{slug}",
+                "metadataOnly": True,
+            },
+            "version": "2.1.0",
+            "license": "unknown",
+        }
+    )
+
+
+def linkee_listing() -> Listing:
+    """Another metadata-only citation: it has no install path at all."""
+
+    return Listing.from_payload(
+        {
+            "id": "skill.linkee-6f1c2b3a",
+            "kind": "skill",
+            "name": "AI Research Radar",
+            "summary": "Research radar",
+            "source": {
+                "adapter": "cite",
+                "identifier": "linkee:6f1c2b3a",
+                "homepage": "https://linkee.ac.cn/capabilities/6f1c2b3a",
+                "metadataOnly": True,
+            },
+            "version": "1.0.0",
+            "license": "unknown",
+        }
+    )
+
+
+def write_catalog(tmp_path: Path, *listings: Listing) -> Path:
+    index = tmp_path / "market" / "index" / "catalog.json"
+    index.parent.mkdir(parents=True, exist_ok=True)
+    index.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "generated_at": "2026-12-04T00:00:00+00:00",
+                "builder": "test/skillhub-dispatch",
+                "catalog_id": "test.skillhub-dispatch",
+                "listings": len(listings),
+                "shards": [],
+                "signature": None,
+                "listings_inline": [listing.to_payload() for listing in listings],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return index
+
+
+def make_catalog_service(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    listings: list[Listing],
+    results: list[Any] | None = None,
+) -> tuple[MarketInstallService, FakeManagement]:
+    catalog_path = write_catalog(tmp_path, *listings)
+    return make_service(
+        tmp_path, monkeypatch, results=results, catalog_path=catalog_path
+    )
 
 
 def test_invalid_slug_is_refused_before_any_network_call(
@@ -368,3 +448,82 @@ def test_install_survives_an_unreadable_lockfile(
     assert result.success is True
     # No honest source for a digest: keep the resolution's own value.
     assert result.resolution["digest"] == "a" * 64
+
+
+def test_catalog_install_dispatches_skillhub_rows_through_the_slug_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``market.install`` on a metadata-only SkillHub row must not refuse at the
+    artifact gate: it reuses the skillhub source transaction, keeps the risk
+    confirmation gate, and reports the catalog listing id throughout."""
+
+    listing = skillhub_listing()
+    service, management = make_catalog_service(
+        tmp_path, monkeypatch, listings=[listing]
+    )
+
+    refused = run(service.install(listing.id))
+    assert refused.success is False
+    assert refused.operation == "install-skillhub"
+    assert refused.listing_id == listing.id
+    assert codes(refused) == ["CONFIRM_RISK_REQUIRED"]
+    assert refused.needs_confirmation is True
+    assert refused.diagnostics[0].details["triggers"] == ["T3:download-install"]
+    assert management.calls == []
+    assert audit_lines()[-1]["listing_id"] == listing.id
+
+    result = run(service.install(listing.id, confirm_risk=True))
+    assert result.success is True
+    assert result.operation == "install-skillhub"
+    # Result identity follows the catalog id the caller asked for, not the
+    # CLI's synthetic skillhub:<slug> identity.
+    assert result.listing_id == listing.id
+    assert result.kind == "skill"
+    assert result.resolution["identifier"] == "excel-helper"
+    assert management.calls == [
+        {
+            "identifier": "excel-helper",
+            "source_id": "skillhub",
+            "force": True,
+            "risk_confirmation": "",
+        }
+    ]
+    line = audit_lines()[-1]
+    assert line["op"] == "install-skillhub"
+    assert line["result"] == "ok"
+    assert line["listing_id"] == listing.id
+    assert line["source"] == "skillhub:excel-helper"
+    assert line["origin"] == "skillhub"
+
+
+def test_catalog_install_keeps_other_metadata_only_citations_uninstallable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Linkee rows are metadata-only too, but only SkillHub rows are actionable:
+    the catalog install path must still refuse them before any source call."""
+
+    listing = linkee_listing()
+    service, management = make_catalog_service(
+        tmp_path, monkeypatch, listings=[listing]
+    )
+
+    result = run(service.install(listing.id, confirm_risk=True))
+
+    assert result.success is False
+    assert result.operation == "install"
+    assert codes(result) == ["LISTING_NOT_INSTALLABLE"]
+    assert management.calls == []
+
+
+def test_catalog_install_unknown_id_stays_listing_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, management = make_catalog_service(
+        tmp_path, monkeypatch, listings=[skillhub_listing()]
+    )
+
+    result = run(service.install("skill.missing", confirm_risk=True))
+
+    assert result.success is False
+    assert codes(result) == ["LISTING_NOT_FOUND"]
+    assert management.calls == []

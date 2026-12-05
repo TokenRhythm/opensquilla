@@ -465,7 +465,12 @@ def test_payload_is_a_metadata_only_official_citation() -> None:
     assert listing.source.homepage == "https://skillhub.cn/skills/excel-helper"
     assert listing.source.extra["metadataOnly"] is True
     assert listing.artifact is None
+    # Strict contract: no artifact ⇒ not installable by SPEC-001 §4.  The
+    # install entry point still fulfils the row through the hub's skillhub
+    # source, so the read surface reports it as operationally installable.
     assert listing.installable is False
+    assert contracts.is_operationally_installable(listing) is True
+    assert contracts.skillhub_slug(listing) == "excel-helper"
     assert listing.license == "unknown"
     assert listing.extra["category"] == "office-efficiency"
     assert listing.extra["skillhub"]["licenseUnknown"] is True
@@ -548,7 +553,18 @@ def test_skillhub_rows_report_their_own_source_and_sort_first() -> None:
         "skill.aaa",
     ]
     assert promoted.data[0]["adapter"] == "skillhub"
-    assert promoted.data[0]["installable"] is False
+    # The card/detail surfaces gate the install action on this flag: a
+    # metadata-only SkillHub row is installable through the hub's skillhub
+    # source, so the GUI must offer the button.
+    assert promoted.data[0]["installable"] is True
+    info = read_surface.info_listing(
+        "skill.skillhub-excel-helper", listings=[helper, tap]
+    )
+    assert info.data[0]["installable"] is True
+    assert info.data[0]["riskMarkers"] == ["T3:download-install"]
+    preview = info.data[0]["sourceResolution"]
+    assert preview["source"] == "skillhub"
+    assert preview["identifier"] == "excel-helper"
     # ...and a registry overlay can demote it back to the stable id order.
     demoted = read_surface.search_listings(
         "alpha", limit=-1, listings=[helper, tap], priorities={"skillhub": 0}

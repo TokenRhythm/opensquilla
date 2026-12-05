@@ -66,6 +66,7 @@ from opensquilla.market.contracts import (
     parse_catalog,
     risk_triggers,
     select_source,
+    skillhub_slug,
 )
 from opensquilla.market.plugin_contract import (
     MANIFEST_FILENAME,
@@ -1175,16 +1176,29 @@ class MarketInstallService:
     ) -> MarketOperationResult:
         """Install one listing through the market protocol (SPEC-004 §3).
 
-        Dispatches by kind to one of three strategies: persona (expert/team)
-        hot activation (:meth:`_install_persona`), or the shared hub
-        skill/plugin pipeline (:meth:`_install_hub_listing`) reached through
-        :meth:`_install_skill` / :meth:`_install_plugin`.  Every terminal
-        refusal and success writes exactly one audit line.
+        Dispatches by kind to one of four strategies: an on-demand SkillHub
+        metadata-only row through :meth:`install_skillhub` (the catalog row has
+        no artifact, but the hub's ``skillhub`` source can fetch the package),
+        persona (expert/team) hot activation (:meth:`_install_persona`), or the
+        shared hub skill/plugin pipeline (:meth:`_install_hub_listing`) reached
+        through :meth:`_install_skill` / :meth:`_install_plugin`.  Every
+        terminal refusal and success writes exactly one audit line.
         """
 
         listing, diagnostics = self.find_listing(listing_id)
         if listing is None:
             return self._refused("install", listing_id, None, diagnostics)
+
+        # SkillHub rows are metadata-only citations, so the artifact check in
+        # _install_hub_listing can never admit them; their bytes come from the
+        # hub's own skillhub source (the `install-skillhub` path).  Passing the
+        # catalog listing keeps the result/audit identity equal to the id the
+        # caller asked for.
+        slug = skillhub_slug(listing)
+        if slug is not None:
+            return await self.install_skillhub(
+                slug, confirm_risk=confirm_risk, listing=listing
+            )
 
         # SPEC-008 §0: persona kinds activate agents in-process instead of the
         # hub skill transaction (is_installable below only admits skill/plugin).
@@ -1678,7 +1692,11 @@ class MarketInstallService:
         return result
 
     async def install_skillhub(
-        self, slug: str, *, confirm_risk: bool = False
+        self,
+        slug: str,
+        *,
+        confirm_risk: bool = False,
+        listing: Listing | None = None,
     ) -> MarketOperationResult:
         """Install one SkillHub skill by slug (official cloud market path).
 
@@ -1690,16 +1708,26 @@ class MarketInstallService:
         the same journal-wrapped hub transaction (archive defences, scanner,
         risk gate, lockfile write) as every other market install.  Nothing is
         downloaded at index-build time; bytes are fetched only here.
+
+        ``listing`` is the catalog row the caller selected (``market.install``
+        passes it): its id becomes the operation/audit identity and its
+        ``risk_triggers`` drive the confirmation gate, so an API install and
+        the read-surface preview agree.  The explicit CLI path omits it and
+        keeps the historical ``skillhub:<slug>`` identity.
         """
 
         operation = "install-skillhub"
         slug_text = str(slug or "").strip()
-        listing_id = f"skillhub:{slug_text}" if slug_text else "skillhub:"
+        listing_id = (
+            listing.id
+            if listing is not None
+            else (f"skillhub:{slug_text}" if slug_text else "skillhub:")
+        )
         if not slug_text or SKILLHUB_SLUG_RE.fullmatch(slug_text) is None:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 [
                     _diagnostic(
                         "SKILLHUB_SLUG_INVALID",
@@ -1715,9 +1743,13 @@ class MarketInstallService:
                 ],
             )
 
-        # Download-and-install trigger is intrinsic to this path; the catalog
-        # risk gate cannot run because there is no market listing for the slug.
-        hits = ["T3:download-install"]
+        # Download-and-install trigger is intrinsic to this path: the indexed
+        # row carries no artifact, but installing it downloads and unpacks the
+        # package.  A catalog listing additionally contributes its own triggers
+        # (visibility, risk level, install steps).
+        hits = list(risk_triggers(listing)) if listing is not None else []
+        if "T3:download-install" not in hits:
+            hits = sorted({*hits, "T3:download-install"})
         resolution_map: dict[str, Any] = {
             "listing_id": listing_id,
             "source": "skillhub",
@@ -1727,7 +1759,7 @@ class MarketInstallService:
             refused = self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 [
                     _diagnostic(
                         "CONFIRM_RISK_REQUIRED",
@@ -1756,7 +1788,7 @@ class MarketInstallService:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 [
                     _diagnostic(
                         "SOURCE_UNAVAILABLE",
@@ -1776,7 +1808,7 @@ class MarketInstallService:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 list(exc.diagnostics),
                 resolution=resolution_map,
             )
@@ -1784,7 +1816,7 @@ class MarketInstallService:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 [
                     _diagnostic(
                         "SOURCE_RESOLUTION_FAILED",
@@ -1803,7 +1835,7 @@ class MarketInstallService:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 [
                     _diagnostic(
                         "LISTING_NOT_FOUND",
@@ -1875,7 +1907,7 @@ class MarketInstallService:
             return self._refused(
                 operation,
                 listing_id,
-                None,
+                listing,
                 hub_diags
                 or [
                     _diagnostic(
@@ -1911,7 +1943,11 @@ class MarketInstallService:
             operation=operation,
             listing_id=listing_id,
             kind=ListingKind.SKILL.value,
-            name=str(getattr(hub_result, "name", "") or slug_text),
+            name=str(
+                getattr(hub_result, "name", "")
+                or (listing.name if listing is not None else "")
+                or slug_text
+            ),
             install_id=str(getattr(hub_result, "install_id", "") or ""),
             path=str(getattr(hub_result, "path", "") or ""),
             unchanged=bool(getattr(hub_result, "unchanged", False)),
@@ -1925,7 +1961,7 @@ class MarketInstallService:
         )
         result.audit = write_market_audit_line(
             op=operation,
-            listing=None,
+            listing=listing,
             listing_id=listing_id,
             result="ok",
             actor=self._actor,

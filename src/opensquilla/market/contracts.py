@@ -80,6 +80,7 @@ __all__ = [
     "MAX_TAG_COUNT",
     "MAX_TAG_LENGTH",
     "MAX_VERSION_LENGTH",
+    "SKILLHUB_IDENTIFIER_PREFIX",
     "Artifact",
     "ArtifactMode",
     "Catalog",
@@ -96,11 +97,13 @@ __all__ = [
     "compute_tree_sha256",
     "compute_tree_state",
     "is_installable",
+    "is_operationally_installable",
     "normalize_relative_posix_path",
     "parse_catalog",
     "parse_listing",
     "risk_triggers",
     "select_source",
+    "skillhub_slug",
     "source_priority",
 ]
 
@@ -1519,6 +1522,46 @@ def _parse_extra(value: object, *, path: str, sink: list[Diagnostic]) -> dict[st
 # --------------------------------------------------------------------------
 
 
+#: Identifier prefix shared by SkillHub metadata-only catalogue rows.
+SKILLHUB_IDENTIFIER_PREFIX = "skillhub:"
+
+
+def skillhub_slug(listing: Listing) -> str | None:
+    """The SkillHub slug when ``listing`` is installable on demand.
+
+    SkillHub catalogue rows are metadata-only citations: ``source.identifier``
+    is ``skillhub:<slug>``, ``source.extra.metadataOnly`` is true and there is
+    no artifact, so :func:`is_installable` is false by contract.  Their bytes
+    are still reachable through the hub's own ``skillhub`` transaction -- the
+    explicit ``sq market install-skillhub <slug>`` path -- so the catalog
+    install entry point can fulfil them.  Only a ``kind=skill`` row carrying a
+    non-empty ``skillhub:`` slug counts; every other metadata-only citation
+    (Linkee etc.) keeps the strict not-installable semantics.
+    """
+
+    if listing.kind is not ListingKind.SKILL or listing.source is None:
+        return None
+    identifier = (listing.source.identifier or "").strip()
+    if not identifier.startswith(SKILLHUB_IDENTIFIER_PREFIX):
+        return None
+    slug = identifier[len(SKILLHUB_IDENTIFIER_PREFIX) :].strip()
+    return slug or None
+
+
+def is_operationally_installable(listing: Listing) -> bool:
+    """Whether the install **entry point** can fulfil this listing.
+
+    Read-surface dialogs and cards need this answer, not the strict SPEC-001
+    §4 artifact check: a SkillHub metadata-only row has no artifact but is
+    installable on demand through the hub's ``skillhub`` source, so the GUI
+    must offer the install button.  Strict ``is_installable`` still governs
+    artifact downloads inside :meth:`MarketInstallService._install_hub_listing`
+    and stays false for every other metadata-only citation.
+    """
+
+    return is_installable(listing) or skillhub_slug(listing) is not None
+
+
 def select_source(listing: Listing) -> tuple[str, str]:
     """The ``(source_id, identifier)`` an install of this listing resolves through.
 
@@ -1547,8 +1590,8 @@ def select_source(listing: Listing) -> tuple[str, str]:
     # the slug through the hub's own ``skillhub`` source (official version and
     # digest), so the preview must name that source instead of falling through
     # to the cite→github default.
-    if identifier.startswith("skillhub:"):
-        slug = identifier[len("skillhub:") :].strip()
+    if identifier.startswith(SKILLHUB_IDENTIFIER_PREFIX):
+        slug = identifier[len(SKILLHUB_IDENTIFIER_PREFIX) :].strip()
         return "skillhub", slug or identifier
     # owner/repo[@ref] shapes are github; registry-style slugs are clawhub.
     if (
@@ -1606,6 +1649,9 @@ def risk_triggers(listing: Listing) -> list[str]:
       (cite refs stream a pinned tree instead, and ``bundled`` rows ship inside
       this installation, so neither reaches a remote fetch).
     - ``T3:requires-download`` — the install spec requests a download step.
+    - ``T3:download-install`` — a SkillHub metadata-only row: no artifact is
+      indexed, but installing it downloads and unpacks the package through the
+      hub's ``skillhub`` source.
     """
 
     hits: list[str] = []
@@ -1629,6 +1675,8 @@ def risk_triggers(listing: Listing) -> list[str]:
         ):
             hits.append("T3:requires-download")
             break
+    if skillhub_slug(listing) is not None:
+        hits.append("T3:download-install")
     return sorted(set(hits))
 
 

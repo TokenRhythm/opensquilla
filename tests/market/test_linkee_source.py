@@ -334,6 +334,13 @@ def test_payload_is_a_metadata_only_skill_listing() -> None:
     listing = contracts.Listing.from_payload(payload)
     assert listing.artifact is None
     assert listing.installable is False
+    # Linkee citations have no install path: the read surface must keep the
+    # install action hidden even though SkillHub metadata-only rows are
+    # operationally installable.
+    assert contracts.skillhub_slug(listing) is None
+    assert contracts.is_operationally_installable(listing) is False
+    info = read_surface.info_listing(listing.id, listings=[listing])
+    assert info.data[0]["installable"] is False
 
 
 def test_metadata_only_listing_round_trips_through_a_catalog() -> None:

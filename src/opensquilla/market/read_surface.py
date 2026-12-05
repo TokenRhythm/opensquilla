@@ -421,7 +421,11 @@ def _row(listing: Listing) -> dict[str, Any]:
         "tags": list(listing.tags),
         "version": listing.version,
         "adapter": _ordering_adapter(listing),
-        "installable": listing.installable,
+        # Operationally installable: SkillHub metadata-only rows have no
+        # artifact (strict is_installable is false) but the install entry point
+        # fulfils them through the hub's skillhub source, so the GUI must show
+        # the install action.  Linkee and other citations stay false.
+        "installable": contracts.is_operationally_installable(listing),
         # SPEC-006 §1 / ADR 0005: carry the full i18n map so the GUI localizes
         # cards client-side with the same helper as the info drawer.  name and
         # summary stay the base fields (fallback + search haystack).
@@ -654,7 +658,7 @@ def info_listing(
             info = {
                 "riskMarkers": _risk_markers(listing),
                 "sourceResolution": _source_resolution_preview(listing),
-                "installable": listing.installable,
+                "installable": contracts.is_operationally_installable(listing),
             }
             if listing.kind in (ListingKind.EXPERT, ListingKind.TEAM):
                 # SPEC-008 §9.4: offline-computable activation preview.

@@ -7,12 +7,15 @@ categories.  Listings are **metadata-only citations**:
 
 * ``source.adapter`` is ``cite``, ``identifier`` is ``skillhub:<slug>`` and the
   homepage is the skill's page on skillhub.cn, so the GUI can show, search and
-  cite a row without pretending it is installable locally
-  (``metadataOnly=True`` ⇒ ``installable=False``);
-* package bytes are only fetched by the explicit
-  ``sq market install-skillhub <slug>`` path, which rides the frozen hub
-  source transaction (versioned resolution, redirect/size/digest checks, scan
-  gate, journaled staging, lockfile) — an index build never downloads zips.
+  cite a row without fabricating an artifact.  The strict
+  ``contracts.is_installable`` stays false (``metadataOnly=True``), but the
+  read surface reports the row as *operationally* installable: the catalog
+  ``market.install`` entry point routes a ``skillhub:`` row through the hub's
+  ``skillhub`` source, the same lazy download path the explicit
+  ``sq market install-skillhub <slug>`` command uses;
+* package bytes are only fetched by that install path, which rides the frozen
+  hub source transaction (versioned resolution, redirect/size/digest checks,
+  scan gate, journaled staging, lockfile) — an index build never downloads zips.
 
 Indexing is **bounded by default**: the top :data:`DEFAULT_PER_CATEGORY` (100)
 skills of each official category at the API's maximum page size, one page deep
