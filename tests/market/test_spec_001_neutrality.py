@@ -37,7 +37,9 @@ ABSOLUTE_PATH_RE = re.compile(
 )
 BRAND_TOKENS = (
     "work" + "buddy",
-    "skill" + "hub" + "." + "cn",
+    # SkillHub is an officially supported cloud market (the default
+    # priority source), so its public host stopped being a fork-only
+    # brand; every other fork-specific name stays banned here.
     "expert" + "_cent" + "er",
     "ten" + "cent",
     "腾" + "讯云",

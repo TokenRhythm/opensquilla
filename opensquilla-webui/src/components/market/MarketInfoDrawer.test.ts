@@ -203,3 +203,73 @@ describe('MarketInfoDrawer action state machine', () => {
     expect(root.querySelector('.mk-drawer__note')?.textContent).toContain('Not installable')
   })
 })
+
+// t5: the license row always renders. A real upstream license is shown
+// verbatim; a missing/blank license or the SkillHub "unknown" sentinel shows
+// the source-site/package-LICENSE disclaimer. metadataOnly (cite) entries stay
+// non-installable and are never marked commercial-use.
+describe('MarketInfoDrawer license display', () => {
+  const skillhubBase: MarketListingPayload = {
+    id: 'skill.skillhub-demo',
+    kind: 'skill',
+    name: 'demo-skill',
+    summary: 'A demo SkillHub skill',
+    source: { adapter: 'cite', identifier: 'skillhub:demo-skill' },
+  } as MarketListingPayload
+
+  const citeMeta = {
+    riskMarkers: [],
+    sourceResolution: { source: 'cite', identifier: 'skillhub:demo-skill' },
+    installable: false,
+  }
+
+  function licenseText(root: HTMLElement): string {
+    return root.querySelector('[data-testid="drawer-license"]')?.textContent ?? ''
+  }
+
+  it('shows a real upstream license verbatim', async () => {
+    const listing = { ...skillhubBase, license: 'Apache-2.0' } as MarketListingPayload
+    const root = mountDrawer(listing, 'en')
+    await nextTick()
+    expect(licenseText(root)).toBe('Apache-2.0')
+    expect(root.textContent).not.toMatch(/commercial|可商用/i)
+  })
+
+  it('shows the disclaimer when the license is missing', async () => {
+    const root = mountDrawer(skillhubBase, 'en')
+    await nextTick()
+    expect(licenseText(root)).toBe(en.market.drawer.licenseUnknown)
+  })
+
+  it('shows the disclaimer when the license is blank/whitespace', async () => {
+    const listing = { ...skillhubBase, license: '   ' } as MarketListingPayload
+    const root = mountDrawer(listing, 'en')
+    await nextTick()
+    expect(licenseText(root)).toBe(en.market.drawer.licenseUnknown)
+  })
+
+  it('maps the SkillHub "unknown" sentinel to the en disclaimer', async () => {
+    const listing = { ...skillhubBase, license: 'unknown' } as MarketListingPayload
+    const root = mountDrawer(listing, 'en')
+    await nextTick()
+    expect(licenseText(root)).toBe(en.market.drawer.licenseUnknown)
+  })
+
+  it('maps the SkillHub "unknown" sentinel to the zh disclaimer', async () => {
+    const listing = { ...skillhubBase, license: 'unknown' } as MarketListingPayload
+    const root = mountDrawer(listing, 'zh-Hans')
+    await nextTick()
+    expect(licenseText(root)).toBe(zhHans.market.drawer.licenseUnknown)
+  })
+
+  it('keeps a metadataOnly SkillHub entry non-installable with the disclaimer', async () => {
+    const listing = { ...skillhubBase, license: 'unknown' } as MarketListingPayload
+    const root = mountDrawer(listing, 'en', { canInstall: true, meta: citeMeta })
+    await nextTick()
+    expect(root.querySelector('.mk-drawer__install')).toBeNull()
+    expect(root.querySelector('.mk-drawer__uninstall')).toBeNull()
+    expect(root.querySelector('.mk-drawer__note')?.textContent).toContain('Not installable')
+    expect(licenseText(root)).toBe(en.market.drawer.licenseUnknown)
+    expect(root.textContent).not.toMatch(/commercial|可商用/i)
+  })
+})

@@ -164,6 +164,66 @@ def test_persona_kind_without_artifact_is_rejected() -> None:
                for item in diagnostics)
 
 
+METADATA_ONLY_UUID = "11111111-1111-4111-8111-111111111111"
+
+
+def metadata_only_listing(**source_overrides: Any) -> dict[str, Any]:
+    source = {
+        "adapter": "cite",
+        "identifier": f"linkee:{METADATA_ONLY_UUID}",
+        "homepage": f"https://linkee.ac.cn/capabilities/{METADATA_ONLY_UUID}",
+        "metadataOnly": True,
+    }
+    source.update(source_overrides)
+    return listing_with(artifact=None, source=source)
+
+
+def test_metadata_only_snapshot_parses_without_artifact() -> None:
+    """A declared metadata-only snapshot is a legal searchable listing even
+    though it carries no payload; it is never installable."""
+
+    payload = metadata_only_listing()
+    parsed = Listing.from_payload(payload)
+    assert parsed.artifact is None
+    assert parsed.installable is False
+    assert contracts.is_installable(parsed) is False
+    # The declaration round-trips through source.extra (I3).
+    assert parsed.source.extra["metadataOnly"] is True
+    assert parsed.to_payload()["source"]["metadataOnly"] is True
+
+
+def test_metadata_only_false_does_not_exempt_the_artifact_gate() -> None:
+    payload = metadata_only_listing(metadataOnly=False)
+    parsed, diagnostics = Listing.try_from_payload(payload)
+    assert parsed is None
+    assert any(item.code == "LISTING_ARTIFACT_MISSING" for item in diagnostics)
+
+
+@pytest.mark.parametrize("value", [1, 0, "true", "", [], {}, None])
+def test_metadata_only_must_be_a_boolean(value: Any) -> None:
+    parsed, diagnostics = Listing.try_from_payload(
+        metadata_only_listing(metadataOnly=value)
+    )
+    assert parsed is None
+    assert any(
+        item.code == "LISTING_METADATA_ONLY_INVALID"
+        and item.field == "source.metadataOnly"
+        for item in diagnostics
+    )
+
+
+def test_metadata_only_conflicts_with_an_artifact() -> None:
+    payload = metadata_only_listing()
+    payload["artifact"] = dict(GOOD_LISTING["artifact"])
+    parsed, diagnostics = Listing.try_from_payload(payload)
+    assert parsed is None
+    assert any(
+        item.code == "LISTING_METADATA_ONLY_ARTIFACT_PRESENT"
+        and item.field == "artifact"
+        for item in diagnostics
+    )
+
+
 def test_sha256_must_be_lowercase_64_hex() -> None:
     for value in ("A" * 64, "abc", "g" * 64, ""):
         parsed, diagnostics = Listing.try_from_payload(

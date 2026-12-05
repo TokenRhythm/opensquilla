@@ -13,7 +13,10 @@ skill packages and agent mono-repos actually use:
   package when the top-level keys we consume are intact;
 * folded (``>``/``>-``) and literal (``|``/``|-``) block scalars, quoted
   scalars, and inline ``[a, b]`` lists;
-* plain scalars continued on indented lines (a common export style).
+* plain scalars continued on indented lines (a common export style);
+* inline ``# comment`` tails after an unquoted scalar (the hand-written
+  corpus writes ``category: writing            # 分类之一``), while a ``#``
+  inside quotes or inside a word (``C#``) stays content.
 
 Only structural damage that would make the metadata ambiguous raises
 :class:`FrontmatterError`: an unterminated fence, a top-level line that is
@@ -105,7 +108,7 @@ def _parse_top_level(block: list[str]) -> dict[str, Any]:
         key = match.group("key")
         if key in result:
             raise FrontmatterError(f"duplicate frontmatter key {key!r}")
-        value = match.group("value")
+        value = _strip_inline_comment(match.group("value"))
         open_quote = _opens_quote(value)
         chunk: list[str] = []
         while index < total:
@@ -133,7 +136,7 @@ def _parse_top_level(block: list[str]) -> dict[str, Any]:
 
 
 def _parse_value(value: str, chunk: list[str]) -> Any:
-    text = value.strip()
+    text = _strip_inline_comment(value).strip()
     if text in _BLOCK_MARKERS:
         return _block_scalar(chunk, folded=text.startswith(">"))
     if text == "":
@@ -147,6 +150,12 @@ def _block_scalar(chunk: list[str], *, folded: bool) -> str:
         return ""
     indent = min(_indent(line) for line in lines)
     cleaned = [line[indent:] if len(line) >= indent else "" for line in chunk]
+    # A continuation line whose first non-space character is ``#`` is a
+    # hand-written comment, not description content (the same rule as the
+    # inline tail); a ``#`` glued to a word or inside a URL stays content.
+    cleaned = [
+        line for line in cleaned if not line.lstrip(" \t").startswith("#")
+    ]
     while cleaned and not cleaned[0].strip():
         cleaned.pop(0)
     while cleaned and not cleaned[-1].strip():
@@ -164,7 +173,11 @@ def _block_scalar(chunk: list[str], *, folded: bool) -> str:
 
 
 def _scalar_with_continuation(text: str, chunk: list[str]) -> Any:
-    continuation = [line.strip() for line in chunk if line.strip()]
+    continuation = [
+        stripped
+        for line in chunk
+        if (stripped := _strip_inline_comment(line.strip()))
+    ]
     if text.startswith("[") and text.endswith("]") and not continuation:
         return _inline_list(text)
     joined = " ".join([text, *continuation]).strip()
@@ -179,6 +192,32 @@ def _opens_quote(text: str) -> bool:
 def _closes_quote(text: str) -> bool:
     value = text.strip()
     return len(value) >= 1 and value[-1] in "\"'"
+
+
+def _strip_inline_comment(text: str) -> str:
+    """Drop a YAML ``# comment`` tail from an unquoted scalar.
+
+    A ``#`` starts a comment when it opens the scalar or is preceded by
+    whitespace, and only outside a quoted scalar; the hand-written corpus tags
+    values such as ``category: writing            # 分类之一`` and starts others
+    with a comment only (``category: # 分类之一``).  Keeping either tail would
+    turn an empty or known value into free text, so the comment is dropped
+    before folding.  A ``#`` glued to a word (``C#``) or inside a URL fragment
+    is content, never a comment.
+    """
+
+    quote = ""
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = ""
+            continue
+        if char in "\"'":
+            quote = char
+            continue
+        if char == "#" and (index == 0 or text[index - 1] in " \t"):
+            return text[:index].rstrip()
+    return text
 
 
 def _unquote(text: str) -> str:
@@ -248,5 +287,7 @@ def _nested_block(chunk: list[str]) -> Any:
         match = _KEY_RE.match(line)
         if match is None:
             continue
-        mapping[match.group("key")] = _unquote(match.group("value"))
+        mapping[match.group("key")] = _unquote(
+            _strip_inline_comment(match.group("value"))
+        )
     return mapping

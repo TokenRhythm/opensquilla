@@ -26,12 +26,13 @@ remaining packs still list (SPEC-002 §2.6 L-BROKEN).
 from __future__ import annotations
 
 import hashlib
+import re
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .. import contracts
+from .. import categories, contracts
 from . import local_filters as lf
 from .base import (
     Diagnostic,
@@ -320,10 +321,18 @@ def _check_member(info: zipfile.ZipInfo) -> None:
 
 
 def _select_manifest(files: list[zipfile.ZipInfo]) -> zipfile.ZipInfo:
+    """Pick the shallowest ``SKILL.md``; the filename match is case-insensitive.
+
+    Exports from mixed toolchains spell the manifest ``Skill.md``/``skill.md``;
+    the shallowest copy wins so a pack that ships the manifest both at the
+    root and inside a wrapper directory still lists once.
+    """
+
+    wanted = SKILL_MANIFEST_NAME.casefold()
     candidates = [
         info
         for info in files
-        if info.filename.replace("\\", "/").split("/")[-1] == SKILL_MANIFEST_NAME
+        if info.filename.replace("\\", "/").split("/")[-1].casefold() == wanted
     ]
     if not candidates:
         raise _PackRejected(
@@ -447,16 +456,31 @@ def _build_payload(
         "manifest": manifest,
         "file_count": file_count,
     }
-    category = _text(meta, "category")
-    if category:
-        extra["category"] = category
+    tags = _tags(meta.get("tags")) or _tags(meta.get("keywords"))
+    # The manifest category is free text (division labels, legacy codes,
+    # localized names), so it is always written canonical: a recognised value
+    # keeps its bucket and a missing one is classified from the manifest's own
+    # name/summary/description/tags/subCategories.
+    sub_categories = (
+        meta.get("sub_categories")
+        or meta.get("subCategories")
+        or meta.get("sub_categories_zh")
+        or []
+    )
+    extra["category"] = categories.resolve_skill_category(
+        category=_category_of_meta(meta),
+        name=name,
+        summary=summary_zh,
+        description=summary_en or summary_zh,
+        tags=tags,
+        sub_categories=sub_categories if isinstance(sub_categories, list) else [],
+    )
     author = _text(meta, "author")
     if author:
         extra["author"] = author
     version = _text(meta, "version")
     if version:
         extra["version"] = version
-    tags = _tags(meta.get("tags"))
     if tags:
         extra["tags"] = tags
     payload["extra"] = extra
@@ -472,6 +496,29 @@ def _category_of(payload: dict[str, Any]) -> str:
     return ""
 
 
+def _category_of_meta(meta: dict[str, Any]) -> str:
+    """Category from the manifest, most specific key first.
+
+    ``category`` is the SPEC-006 spelling; hand-written packs also use a
+    ``categories`` list, ``division`` or an ``industry`` label.  A list keeps
+    its first usable entry: the market axis is one value, and the category
+    normalizer owns aliasing (unknown text still folds to ``91-Other``).
+    """
+
+    for key in ("category", "categories", "division", "industry"):
+        value = meta.get(key)
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, str) and " ".join(item.split()):
+                    return " ".join(item.split())
+            continue
+        if isinstance(value, str):
+            text = " ".join(value.split())
+            if text:
+                return text
+    return ""
+
+
 def _text(meta: dict[str, Any], key: str) -> str:
     value = meta.get(key)
     if isinstance(value, str):
@@ -484,7 +531,7 @@ def _tags(value: Any) -> list[str]:
     if isinstance(value, list):
         raw = value
     elif isinstance(value, str):
-        raw = value.replace(",", " ").split()
+        raw = re.split(r"[,;，；、\s]+", value)
     else:
         raw = []
     tags: list[str] = []

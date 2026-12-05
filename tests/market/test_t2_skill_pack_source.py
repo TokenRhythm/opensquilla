@@ -119,7 +119,7 @@ def test_frontmatter_fields_map_to_i18n_and_extra(tmp_path: Path):
     assert listing.i18n["zh"]["name"] == "审查官"
     assert listing.i18n["en"]["name"] == "Inspector"
     assert listing.i18n["en"]["summary"] == "Inspects skills"
-    assert listing.extra["category"] == "quality"
+    assert listing.extra["category"] == "ai-agent"  # canonical code, never the raw label
     assert listing.extra["author"] == "Acme"
     assert listing.extra["version"] == "1.2.3"
     assert listing.extra["tags"] == ["quality", "review"]

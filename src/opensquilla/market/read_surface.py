@@ -45,21 +45,26 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
-from opensquilla.market import contracts
+from opensquilla.market import categories, contracts
+from opensquilla.market.categories import normalize_category
 from opensquilla.market.contracts import (
     Catalog,
     Diagnostic,
     Listing,
     ListingKind,
 )
+from opensquilla.market.sources import linkee_http
 from opensquilla.market.sources import (
     AGENCY_ADAPTER,
     BUILDER,
+    SKILLHUB_ADAPTER,
     SKILL_PACK_ADAPTER,
     BundledSource,
+    DiscoveryResult,
     LocalSource,
+    SkillHubSource,
     TapSource,
     build_catalog,
     count_line,
@@ -78,8 +83,10 @@ __all__ = [
     "market_sources_path",
     "registry_path_for",
     "register_agency",
+    "register_linkee",
     "register_skill_pack",
     "register_tap",
+    "remove_linkee",
     "search_listings",
     "sources_report",
 ]
@@ -92,6 +99,37 @@ _OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 _AGENCY_REF_RE = re.compile(r"^[A-Za-z0-9_.\-/]{1,255}$")
 _SKILL_PACK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+#: Default GitHub taps: official corpora that ship with the product.
+#:
+#: ``anthropics/skills`` is pinned to one commit so every citation carries an
+#: exact revision (SPEC-001 I4); the tap is metadata-only, so indexing it never
+#: copies a skill body.  A transport is still required -- without one the tap
+#: reports SOURCE_UNAVAILABLE partial instead of pretending the repository is
+#: empty.
+DEFAULT_TAP_SOURCES: tuple[tuple[str, str], ...] = (
+    ("anthropics/skills", "c82f95bc9d46711013adb11f692bcd915f559ce0"),
+)
+
+#: Listing ids a default tap must never index.
+#:
+#: Apache-2.0 grants the 18 licensed Anthropic skills; ``doc-coauthoring`` has
+#: neither a LICENSE file nor a frontmatter license, so the default
+#: all-rights-reserved applies and the row cannot be presented as usable.
+DEFAULT_TAP_EXCLUDED_SKILLS: Mapping[str, tuple[str, ...]] = {
+    # Only explicitly licensed skills may enter the index: ``doc-coauthoring``
+    # ships without a LICENSE file or a frontmatter license (all rights
+    # reserved by default) and ``template`` is an unlicensed scaffolding stub.
+    "anthropics/skills": ("skill.doc-coauthoring", "skill.template"),
+}
+
+DEFAULT_TAP_EXCLUSION_REASON = (
+    "skills/doc-coauthoring ships no LICENSE file and no frontmatter license "
+    "and the template/ scaffold is not a licensed skill either, so neither "
+    "grants a use right: they stay out of the index instead of being implied "
+    "usable. The other 18 anthropics skills are Apache-2.0 (keep their "
+    "LICENSE/NOTICE when redistributing)."
+)
 
 
 def _utc_stamp() -> str:
@@ -126,10 +164,12 @@ class ReadOperationResult:
     #: Total matches before the limit cut (SPEC-005 T7: limit + total).
     total: int = 0
     #: Category facet for a search response: one ``{"code", "count"}`` entry
-    #: per distinct ``extra.category`` in the request's kind scope, counted
-    #: before the ``limit`` cut.  Empty for non-search operations and for a
-    #: scope whose rows carry no category (additive: an absent facet is not an
-    #: error).
+    #: per canonical category code in the request's kind scope, counted before
+    #: the ``limit`` cut.  Codes are folded through
+    #: :func:`opensquilla.market.categories.normalize_category`, so they are
+    #: canonical only and the counts include ``90-Uncategorized`` /
+    #: ``91-Other``; they therefore add up to the kind scope total.  Empty for
+    #: non-search operations.
     categories: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -316,6 +356,60 @@ def registry_path_for(ctx_home: Path | None = None) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def _category_for_listing(item: Listing) -> str:
+    """The canonical category a listing renders under (facet + filter share it).
+
+    A skill row carries the official 13-category axis: a canonical/alias
+    ``extra.category`` wins, and a missing or unrecognised value is classified
+    deterministically from the row's own name/summary/description/tags/
+    subCategories, so an old catalog or an unknown adapter still lands in an
+    official bucket instead of a catch-all.  Every other kind keeps the plain
+    ``normalize_category`` fold.
+    """
+
+    extra = item.extra or {}
+    kind = item.kind.value
+    if kind != "skill":
+        return categories.normalize_category(kind, extra.get("category"))
+    sub_categories = extra.get("sub_categories") or extra.get("subCategories") or []
+    extra_tags = extra.get("tags")
+    tags = list(item.tags)
+    if isinstance(extra_tags, (list, tuple)):
+        tags.extend(str(tag) for tag in extra_tags if str(tag) not in tags)
+    description = extra.get("description") or extra.get("summary") or ""
+    localized = [
+        str(value)
+        for fields in (item.i18n or {}).values()
+        if isinstance(fields, Mapping)
+        for value in fields.values()
+        if isinstance(value, str) and value.strip()
+    ]
+    return categories.resolve_skill_category(
+        category=extra.get("category"),
+        name=item.name,
+        summary=item.summary,
+        description=description,
+        tags=tags,
+        sub_categories=sub_categories,
+        localized=" ".join(localized),
+    )
+
+
+def _ordering_adapter(listing: Listing) -> str:
+    """The source id that decides this listing's search priority.
+
+    Metadata-only citations all share ``source.adapter == "cite"``, so the
+    adapter alone cannot tell the official SkillHub market apart from every
+    other cite row.  The stable ``skillhub:`` identifier prefix does, and the
+    CLI/registry report already calls that source ``skillhub``; reuse that id
+    here so promotion and the reported row agree.
+    """
+
+    if listing.source.identifier.startswith(f"{SKILLHUB_ADAPTER}:"):
+        return SKILLHUB_ADAPTER
+    return listing.source.adapter.value
+
+
 def _row(listing: Listing) -> dict[str, Any]:
     """The compact search row: the discovery fields, nothing more."""
 
@@ -326,7 +420,7 @@ def _row(listing: Listing) -> dict[str, Any]:
         "summary": listing.summary,
         "tags": list(listing.tags),
         "version": listing.version,
-        "adapter": listing.source.adapter.value,
+        "adapter": _ordering_adapter(listing),
         "installable": listing.installable,
         # SPEC-006 §1 / ADR 0005: carry the full i18n map so the GUI localizes
         # cards client-side with the same helper as the info drawer.  name and
@@ -336,23 +430,36 @@ def _row(listing: Listing) -> dict[str, Any]:
 
 
 def _category_facet(listings: Sequence[Listing]) -> list[dict[str, Any]]:
-    """Count the distinct ``extra.category`` codes the kind scope offers.
+    """Count the canonical category codes the kind scope offers.
 
     SPEC-006 §1 addendum: the GUI's category axis is an index-time
-    ``extra.category`` code, so the search response carries the facet that
+    ``extra.category`` value, so the search response carries the facet that
     axis renders.  Counts describe the whole kind-scoped catalog -- before the
     ``category`` filter, the query match and the ``limit`` cut -- so a code
     whose members all sort past the page boundary still reports its real
-    count, and the axis does not flicker while a query is typed.  Rows with no
-    category contribute nothing: the axis is catalog data, never invented.
+    count, and the axis does not flicker while a query is typed.
+
+    Raw catalog values are free text (division tags, localized labels, whole
+    sentences, codes of the other axis), so every row goes through the same
+    :func:`opensquilla.market.categories.normalize_category` the ``category``
+    filter uses: the facet only ever ships canonical codes.  The skill axis is
+    the official SkillHub 13 categories and a value that folds to no bucket
+    lands in ``91-Other``; only the explicit ``91-Other`` bucket exists (the old
+    ``90-Uncategorized`` bucket is gone, so missing metadata is classified from
+    the row's own name/summary/tags before it can reach it).  The codes are
+    emitted in the official taxonomy order rather than alphabetical, so the GUI
+    chips match the official market's order.
     """
 
     counts: dict[str, int] = {}
+    kinds = {item.kind.value for item in listings}
+    scope = kinds.pop() if len(kinds) == 1 else ""
     for item in listings:
-        code = str((item.extra or {}).get("category") or "")
-        if code:
-            counts[code] = counts.get(code, 0) + 1
-    return [{"code": code, "count": counts[code]} for code in sorted(counts)]
+        code = _category_for_listing(item)
+        counts[code] = counts.get(code, 0) + 1
+    ordered = [code for code in categories.category_order(scope) if code in counts]
+    ordered.extend(code for code in sorted(counts) if code not in ordered)
+    return [{"code": code, "count": counts[code]} for code in ordered]
 
 
 def search_listings(
@@ -363,24 +470,32 @@ def search_listings(
     limit: int = SEARCH_LIMIT_DEFAULT,
     catalog_path: Path | None = None,
     listings: Sequence[Listing] | None = None,
+    priorities: Mapping[str, int] | None = None,
 ) -> ReadOperationResult:
     """Search the built index by name / tags / summary / profession substring.
 
     Matching is case-folded substring across the base fields and the localized
     name/summary/profession tables (SPEC-006 §1);
-    ``kind`` restricts to one listing kind; the result is ordered by ``id`` so
-    two runs over the same snapshot print the same sequence.  ``total`` counts
+    ``kind`` restricts to one listing kind; the result is ordered by source
+    priority first (the SkillHub official market sorts ahead of every other
+    adapter when ``priorities``/the registry promote it), then by ``id`` so two
+    runs over the same snapshot print the same sequence.  ``total`` counts
     every match and ``data`` is cut at ``limit`` (SPEC-005 T7: 50 by default).
     ``category`` (additive, default empty) restricts to rows whose
-    ``extra.category`` equals it exactly; it filters *before* the ``limit``
-    cut, so a category whose members sit past the page boundary still reports
-    its real ``total`` and ships its rows.  An unknown or empty-match category
-    is a successful empty result, not an error.
+    ``extra.category`` folds to it through
+    :func:`opensquilla.market.categories.normalize_category` -- the same fold
+    the facet uses, so a canonical code behaves exactly as the GUI chip does
+    and ``total`` always equals that code's facet count; it filters *before*
+    the ``limit`` cut, so a category whose members sit past the page boundary
+    still reports its real ``total`` and ships its rows.  An unknown or
+    empty-match category is a successful empty result, not an error.
     ``categories`` (additive) is the facet beside ``total``/``data``: the
-    ``extra.category`` codes of the kind-scoped catalog with their counts,
+    canonical category codes of the kind-scoped catalog with their counts,
     ordered by code and counted before both the ``category`` filter and the
     ``limit`` cut, so the GUI axis is driven by catalog data rather than a
-    client-side code table.
+    client-side code table.  Every row of the scope is counted exactly once
+    (``91-Other`` when nothing in the row's own metadata classifies), so the
+    counts add up to the scope total.
     ``listings`` lets a test hand rows directly without touching disk.
     """
 
@@ -418,11 +533,21 @@ def search_listings(
         # page, so category counts and rows describe the whole catalog rather
         # than the first page of an unfiltered result (the empty-category bug:
         # members past row 50 never reached the client-side filter).
-        listings = [
-            item
-            for item in listings
-            if str((item.extra or {}).get("category") or "") == category
-        ]
+        # Both sides go through ``normalize_category``, the same fold the
+        # facet applies, so a filter's ``total`` always equals that code's
+        # facet count (and a raw alias in the filter answers the bucket it
+        # folds into).  ``resolve_category`` validates the key first: a value
+        # that folds to nothing is an empty match, never a hit on 91-Other.
+        wanted = categories.resolve_category(kind, category)
+        listings = (
+            [
+                item
+                for item in listings
+                if _category_for_listing(item) == wanted
+            ]
+            if wanted is not None
+            else []
+        )
     matches: list[dict[str, Any]] = []
     for listing in listings:
         if needle:
@@ -438,7 +563,12 @@ def search_listings(
             if not any(needle in str(value).casefold() for value in haystacks):
                 continue
         matches.append(_row(listing))
-    matches.sort(key=lambda row: row["id"])
+    matches.sort(
+        key=lambda row: (
+            -contracts.source_priority(row["adapter"], priorities=priorities),
+            row["id"],
+        )
+    )
     total = len(matches)
     shown = matches if limit < 0 else matches[:limit]
     message = f"{total} match(es)" + (
@@ -720,6 +850,93 @@ def register_skill_pack(name: str, root: str | Path) -> Path:
     return path
 
 
+#: One injected Linkee detail fetcher: ``fetch(uuid, locale)`` returns
+#: ``(snapshot, error)``.  The surfaces layer passes the stdlib-HTTPS
+#: implementation; tests pass a fake and never touch a socket.
+LinkeeDetailFetcher = Callable[[str, str], tuple[Mapping[str, Any] | None, str]]
+
+
+def _default_linkee_fetcher(uuid: str, locale: str) -> tuple[Mapping[str, Any] | None, str]:
+    return linkee_http.fetch_detail_via_https(
+        uuid, locale=locale, fetched_at=_utc_stamp()
+    )
+
+
+def register_linkee(
+    ref: str,
+    *,
+    locale: str = linkee_http.DEFAULT_LOCALE,
+    fetcher: LinkeeDetailFetcher | None = None,
+    fetched_at: str = "",
+) -> Path:
+    """Register one Linkee capability snapshot (``sq market add-linkee``).
+
+    ``ref`` must be a single capability UUID or an ``https://linkee.ac.cn``
+    detail URL; the fetch happens **once**, through the injected ``fetcher``
+    (the stdlib HTTPS getter by default), and only a fully normalised
+    snapshot is written to the ``linkee`` table.  A fetch failure raises
+    before the registry is read, so a failed registration can never leave a
+    half-written snapshot behind.  Re-registering the same UUID is
+    idempotent: only that entry is replaced, every other table survives.
+    """
+
+    uuid, error = linkee_http.parse_capability_ref(ref)
+    if error:
+        raise ValueError(
+            "add-linkee expects one Linkee UUID or https://linkee.ac.cn "
+            f"detail URL: {error}"
+        )
+    fetch = fetcher if callable(fetcher) else _default_linkee_fetcher
+    try:
+        snapshot, error = fetch(uuid, locale)
+    except Exception as exc:  # noqa: BLE001 - surfaces report, never crash
+        raise ValueError(
+            "Linkee detail fetch failed: unexpected {} ({})".format(
+                type(exc).__name__, uuid
+            )
+        ) from exc
+    if error:
+        raise ValueError(f"Linkee detail fetch failed: {error}")
+    if not isinstance(snapshot, Mapping):
+        raise ValueError("Linkee detail fetch failed: invalid-payload (no snapshot)")
+    entry = dict(snapshot)
+    stamp = fetched_at or str(entry.get("fetchedAt") or "") or _utc_stamp()
+    entry["uuid"] = uuid
+    entry["locale"] = locale
+    entry["fetchedAt"] = stamp
+    path = market_sources_path()
+    payload = _read_sources_file(path)
+    linkee = _table(payload, "linkee")
+    linkee[uuid] = entry
+    payload["linkee"] = linkee
+    _write_sources_file(path, payload)
+    return path
+
+
+def remove_linkee(ref: str) -> Path:
+    """Remove one registered Linkee snapshot (``sq market remove-linkee``).
+
+    The registry is rewritten atomically once; a UUID that is not registered
+    raises ``ValueError`` without touching the file.
+    """
+
+    uuid, error = linkee_http.parse_capability_ref(ref)
+    if error:
+        raise ValueError(
+            "remove-linkee expects one Linkee UUID or https://linkee.ac.cn "
+            f"detail URL: {error}"
+        )
+    path = market_sources_path()
+    payload = _read_sources_file(path)
+    linkee = _table(payload, "linkee")
+    if uuid not in linkee:
+        raise ValueError(f"no Linkee entry registered for {uuid}")
+    del linkee[uuid]
+    payload["linkee"] = linkee
+    _write_sources_file(path, payload)
+    return path
+
+
 def _tap_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
     taps = payload.get("tap")
     return taps if isinstance(taps, dict) else {}
@@ -728,6 +945,87 @@ def _tap_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
 def _local_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
     local = payload.get("local")
     return local if isinstance(local, dict) else {}
+
+
+def _linkee_entries(payload: Mapping[str, Any]) -> dict[str, Any]:
+    linkee = payload.get("linkee")
+    return linkee if isinstance(linkee, dict) else {}
+
+
+class _CuratedTapSource(TapSource):
+    """A default tap that drops rows whose license grants no use right.
+
+    A default source is curated by this product, so a row with no license text
+    must not look installable: the drop is reported as an ``info`` diagnostic
+    (with the ids) rather than silently shrinking the source, and the remaining
+    Apache-2.0 rows keep their own citation and license attribution.
+    """
+
+    def __init__(
+        self,
+        owner_repo: str,
+        *,
+        commit: str,
+        fetcher: Any,
+        excluded_ids: Sequence[str],
+        reason: str,
+    ) -> None:
+        super().__init__(owner_repo, commit=commit, fetcher=fetcher)
+        self._excluded_ids = frozenset(str(item) for item in excluded_ids)
+        self._exclusion_reason = reason
+
+    def discover_result(self) -> DiscoveryResult:
+        result = super().discover_result()
+        if not self._excluded_ids or not result.drafts:
+            return result
+        kept = [
+            draft
+            for draft in result.drafts
+            if draft.listing.id not in self._excluded_ids
+        ]
+        dropped = sorted(
+            draft.listing.id
+            for draft in result.drafts
+            if draft.listing.id in self._excluded_ids
+        )
+        if not dropped:
+            return result
+        note = Diagnostic(
+            "TAP_ROW_EXCLUDED",
+            f"{len(dropped)} skill(s) of {self.id} carry no license and are "
+            "excluded from the index",
+            severity="info",
+            phase="SOURCE",
+            path=self.id,
+            hint=self._exclusion_reason,
+            details={"excluded": dropped},
+        )
+        audit = dict(result.audit)
+        audit["excluded"] = dropped
+        audit["listed"] = len(kept)
+        return DiscoveryResult(
+            self.id,
+            kept,
+            audit,
+            [*result.diagnostics, note],
+            ok=result.ok,
+            partial=result.partial,
+        )
+
+
+def _tap_source(repo: str, commit: str, fetcher: Any) -> Any:
+    """Build the tap adapter for ``repo``, curating the default entries."""
+
+    excluded = DEFAULT_TAP_EXCLUDED_SKILLS.get(repo)
+    if excluded:
+        return _CuratedTapSource(
+            repo,
+            commit=commit,
+            fetcher=fetcher,
+            excluded_ids=excluded,
+            reason=DEFAULT_TAP_EXCLUSION_REASON,
+        )
+    return TapSource(repo, commit=commit, fetcher=fetcher)
 
 
 def unresolvable_tap_fetcher(
@@ -753,6 +1051,9 @@ def configured_sources(
     agency_blob_fetcher: Any = None,
     brand_lexicon: Any = None,
     registry: Mapping[str, Any] | None = None,
+    include_skillhub: bool = True,
+    skillhub_http_get: Any = None,
+    include_default_taps: bool = True,
 ) -> tuple[list[Any], list[str]]:
     """Translate the surface arguments into adapter instances.
 
@@ -768,6 +1069,17 @@ def configured_sources(
     The phase-B ``agency``/``skill_pack`` registry tables are read here too.
     Both default to empty, so a registry without them yields exactly the
     phase-A source list (and the same default catalog fingerprint).
+
+    SkillHub is the exception: it is the preferred official cloud market, so
+    its adapter is on by default (``include_skillhub=False`` is the
+    ``--no-skillhub`` offline switch, and the registry ``skillhub`` table can
+    disable or re-bound it).  ``skillhub_http_get`` is its transport injectable
+    (``sources.skillhub_http.HttpGetter``) so tests never touch the network.
+
+    The official ``anthropics/skills`` tap is a default *pinned* entry: it
+    carries a 40-hex commit and only joins when a tap transport was injected
+    (``include_default_taps=False`` restricts a build to explicitly named
+    sources).
 
     Returns ``(sources, unresolved)``: a tap without a 40-hex commit pin can
     never resolve (SPEC-001 I4 requires cite refs to carry the exact commit),
@@ -805,6 +1117,13 @@ def configured_sources(
     pending_taps: list[tuple[str, str]] = []
     for repo in add_taps:
         pending_taps.append((str(repo), ""))
+    # Official Anthropic skills corpus (metadata + citation only): a default
+    # pinned tap, so the first build already carries the upstream source.  It
+    # still needs a tap transport -- a surface without one reports the tap as
+    # SOURCE_UNAVAILABLE instead of promising a network fetch it cannot make.
+    if include_default_taps and callable(tap_fetcher):
+        for repo, commit in DEFAULT_TAP_SOURCES:
+            pending_taps.append((repo, commit))
     for repo, entry in _tap_entries(registry).items():
         commit = str(entry.get("commit") or "") if isinstance(entry, dict) else ""
         pending_taps.append((str(repo), commit))
@@ -818,11 +1137,22 @@ def configured_sources(
         if not _HEX40_RE.fullmatch(commit):
             unpinned.append(repo)
             continue
-        sources.append(TapSource(repo, commit=commit, fetcher=fetcher))
+        sources.append(_tap_source(repo, commit, fetcher))
     adapters, unresolved_registry = registered_adapters(
-        registry, fetcher=fetcher, blob_fetcher=agency_blob_fetcher
+        registry,
+        fetcher=fetcher,
+        blob_fetcher=agency_blob_fetcher,
+        skillhub_http_get=skillhub_http_get,
+        # SPEC-002 §4: this surface performs no network I/O of its own, so the
+        # SkillHub adapter joins the default source list when the caller injects
+        # its transport (the CLI passes the HTTPS getter).  ``--no-skillhub``
+        # still removes it explicitly.
+        include_skillhub=include_skillhub and callable(skillhub_http_get),
     )
+    # Priority order: the official cloud market first, then the rest in the
+    # order the surfaces declared them (bundled/local/taps/phase-B adapters).
     sources.extend(adapters)
+    sources.sort(key=lambda source: -getattr(source, "priority", 0))
     return sources, [*unpinned, *unresolved_registry]
 
 
@@ -875,6 +1205,32 @@ def sources_report(
             "available": bundled_root.is_dir(),
         }
     )
+    # The official cloud market is a default source, so it is visible even with
+    # an untouched registry: the row carries the effective bounds and whether
+    # the registry switched it off.
+    skillhub_entry = registry.get("skillhub") if isinstance(registry, Mapping) else None
+    skillhub = SkillHubSource.from_registry(
+        skillhub_entry if isinstance(skillhub_entry, Mapping) else None
+    )
+    skillhub_options = skillhub.options
+    skillhub_detail = (
+        f"{skillhub_options.base_url} (priority {skillhub_options.priority}, "
+        f"{len(skillhub_options.categories)} categor{'y' if len(skillhub_options.categories) == 1 else 'ies'}, "
+        f"top {skillhub_options.per_category or 'all'}/category, "
+        f"page_size {skillhub_options.page_size or 'all'}, "
+        f"max_pages {skillhub_options.max_pages or 'all'})"
+    )
+    if not skillhub.enabled:
+        skillhub_detail = f"{skillhub_detail} — disabled in registry"
+    rows.append(
+        {
+            "adapter": SKILLHUB_ADAPTER,
+            "id": "skillhub",
+            "detail": skillhub_detail,
+            "registered": skillhub.enabled,
+            "available": skillhub.enabled,
+        }
+    )
     for name, entry in sorted(_local_entries(registry).items()):
         root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
         root = Path(root_raw) if root_raw else None
@@ -887,8 +1243,12 @@ def sources_report(
                 "available": bool(root is not None and root.is_dir()),
             }
         )
-    for repo, entry in sorted(_tap_entries(registry).items()):
-        commit = str(entry.get("commit") or "") if isinstance(entry, dict) else ""
+    # Default taps and registry taps share one table: a registry entry for the
+    # same repository overrides the default commit.
+    tap_pins: dict[str, str] = dict(DEFAULT_TAP_SOURCES)
+    for repo, entry in _tap_entries(registry).items():
+        tap_pins[str(repo)] = str(entry.get("commit") or "") if isinstance(entry, dict) else ""
+    for repo, commit in sorted(tap_pins.items()):
         rows.append(
             {
                 "adapter": "tap",
@@ -921,6 +1281,18 @@ def sources_report(
                 "detail": root_raw,
                 "registered": True,
                 "available": bool(root is not None and root.is_dir()),
+            }
+        )
+    for uuid, entry in sorted(_linkee_entries(registry).items()):
+        snapshot = entry if isinstance(entry, dict) else {}
+        name = str(snapshot.get("name") or "").strip()
+        rows.append(
+            {
+                "adapter": "linkee",
+                "id": f"linkee:{uuid}",
+                "detail": name or "(snapshot)",
+                "registered": True,
+                "available": bool(name or snapshot.get("summary")),
             }
         )
     item: dict[str, Any] = {
@@ -1010,6 +1382,9 @@ def build_index(
     agency_blob_fetcher: Any = None,
     brand_lexicon: Any = None,
     registry: Mapping[str, Any] | None = None,
+    include_skillhub: bool = True,
+    skillhub_http_get: Any = None,
+    include_default_taps: bool = True,
     catalog_id: str = "local-market",
     generated_at: str = "",
 ) -> ReadOperationResult:
@@ -1022,6 +1397,14 @@ def build_index(
     line + partial sources).  A source-less run (nothing to build from) and an
     all-sources-failed run both leave the previous snapshot untouched (I5: no
     half product) and report ok=False naming the adapters.
+
+    The official SkillHub market is a default source: pass its
+    ``skillhub_http_get`` transport (the CLI wires the HTTPS getter) and the
+    bounded per-category index is merged ahead of the other adapters;
+    ``include_skillhub=False`` is the ``--no-skillhub`` offline switch.  The
+    default pinned ``anthropics/skills`` tap behaves the same way: it joins
+    when a tap transport is supplied, and ``include_default_taps=False``
+    keeps a build to exactly the sources the caller named.
     """
 
     configured, unresolved_entries = configured_sources(
@@ -1032,6 +1415,9 @@ def build_index(
         agency_blob_fetcher=agency_blob_fetcher,
         brand_lexicon=brand_lexicon,
         registry=registry,
+        include_skillhub=include_skillhub,
+        skillhub_http_get=skillhub_http_get,
+        include_default_taps=include_default_taps,
     )
     # ``unresolved_entries`` holds bare tap repos (phase A) and prefixed
     # phase-B ids (agency:owner/repo / skillpack:name); only the former needs

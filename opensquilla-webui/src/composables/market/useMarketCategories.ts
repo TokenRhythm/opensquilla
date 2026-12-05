@@ -11,6 +11,14 @@ import type { MarketCategoryFacet } from '@/types/market'
  * `extra.category` values inside the searched kind, before the category
  * filter and before the page cap. This module only shapes that facet for the
  * chip row and holds no code list of its own.
+ *
+ * The facet is a total partition of the kind scope: the server assigns every
+ * row a canonical category, so `sum(counts)` equals the kind total. Skills use
+ * the SkillHub official 13 categories (pay-skill … life-service); expert/team
+ * keep the 01-15 product axis. A missing or empty category is resolved
+ * server-side from the row's name/summary/tags/subCategories, and only a row
+ * that stays unclassifiable falls to `91-Other` — there is no `90-Uncategorized`
+ * bucket.
  */
 
 /** The "no category filter" chip value (also the default). */
@@ -37,13 +45,14 @@ export function marketCategoryLabelKey(code: string): string {
 
 /**
  * Build the chip row: All first, then the facet in the order the server
- * reported it (descending count). Duplicate codes collapse to the largest
- * count so a sloppy index cannot render the same chip twice.
+ * reported it (skills follow the SkillHub official category order). Duplicate
+ * codes collapse to the largest count so a sloppy index cannot render the same
+ * chip twice.
  *
- * The All chip carries `count: null` on purpose. The facet counts only rows
- * that carry a category, so `sum(counts)` is a lower bound for the kind total,
- * not the total itself; printing it beside "All" would misstate the result
- * count and duplicate the separate count row.
+ * The All chip carries `count: null` on purpose. The facet is a total partition
+ * of the kind scope (`sum(counts)` equals the kind total), but that total is
+ * already printed by the separate count row, so repeating it beside "All" would
+ * only duplicate it.
  */
 export function marketCategoryOptions(
   facet: readonly MarketCategoryFacet[],

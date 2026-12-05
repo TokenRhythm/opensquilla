@@ -54,7 +54,78 @@ lists).  The shipped phase-A surfaces inject nothing here.
 """
 
 _SKIPPED_MANIFESTS = frozenset(
-    {"readme.md", "license.md", "changelog.md", "contributing.md", "code_of_conduct.md"}
+    {
+        "readme.md",
+        "license.md",
+        "licence.md",
+        "changelog.md",
+        "changes.md",
+        "contributing.md",
+        "code_of_conduct.md",
+        "security.md",
+        "privacy.md",
+        "support.md",
+        "authors.md",
+        "notice.md",
+        "roadmap.md",
+        "governance.md",
+        "maintainers.md",
+    }
+)
+#: Directories that hold repository documentation, not persona manifests.
+#: Their markdown is skipped quietly: a README or a workflow example is not
+#: a broken agent, so reporting it as a manifest diagnostic would be noise.
+_DOCUMENTATION_DIRECTORIES = frozenset(
+    {".github", ".gitlab", ".git", "docs", "doc", "examples", "example", "templates"}
+)
+#: Root-level documentation stems (``README``, ``SECURITY`` …).
+_DOCUMENTATION_STEMS = frozenset(
+    {
+        "readme",
+        "license",
+        "licence",
+        "changelog",
+        "changes",
+        "contributing",
+        "code_of_conduct",
+        "code-of-conduct",
+        "security",
+        "privacy",
+        "support",
+        "authors",
+        "notice",
+        "roadmap",
+        "governance",
+        "maintainers",
+        "faq",
+        "installation",
+        "install",
+        "usage",
+        "quickstart",
+        "pull_request_template",
+        "issue_template",
+        "handoff-templates",
+        "agent-activation-prompts",
+        "executive-brief",
+        "nexus-strategy",
+    }
+)
+#: Documentation series named by a prefix rather than a fixed stem
+#: (``playbooks/phase-0-discovery.md``, ``runbooks/scenario-…``).  A persona
+#: division is never filtered by directory name alone, so a ``strategy/``
+#: division still lists its personas.
+_DOCUMENTATION_NAME_RE = re.compile(r"^(?:phase-\d|scenario-)")
+#: Multi-word documentation stems that stay documentation in a subdirectory
+#: (``strategy/coordination/handoff-templates.md``); a one-word stem such as
+#: ``support`` is only a doc at the repository root, where personas do not live.
+_DOCUMENTATION_ANY_STEMS = frozenset(
+    {
+        "handoff-templates",
+        "agent-activation-prompts",
+        "executive-brief",
+        "nexus-strategy",
+        "quickstart",
+    }
 )
 _TEAM_KINDS = frozenset({"team", "teams"})
 _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -114,16 +185,22 @@ class AgencyAgentsSource(TapSource):
                 self.id, [], {"error": error}, [note], ok=False, partial=True
             )
 
-        manifests = sorted(
+        markdown = sorted(
             (
-                (path, blob)
+                (str(path), str(blob))
                 for path, blob in entries
-                if _is_persona_manifest(str(path))
+                if _is_markdown_manifest(str(path))
             ),
             key=lambda item: item[0],
         )
+        manifests = [
+            (path, blob)
+            for path, blob in markdown
+            if not _is_documentation_manifest(path)
+        ]
         audit: dict[str, Any] = {
-            "files": len(manifests),
+            "files": len(markdown),
+            "documentation": len(markdown) - len(manifests),
             "commit": self.commit,
             "granularity": self.granularity,
         }
@@ -164,6 +241,7 @@ class AgencyAgentsSource(TapSource):
                         severity="warning",
                         phase="manifest",
                         path=path,
+                        hint=_blob_hint(blob_error),
                         blocking=False,
                     )
                 )
@@ -281,7 +359,7 @@ class AgencyAgentsSource(TapSource):
         extra: dict[str, Any] = {"adapter": "agency-agents"}
         if division:
             extra["division"] = division
-        category = _text(meta.get("category")) or division
+        category = _first_text(meta, "category", "categories", "division", "industry") or division
         if category:
             extra["category"] = category[:64]
         color = _text(meta.get("color"))
@@ -325,14 +403,78 @@ class AgencyAgentsSource(TapSource):
 # ---------------------------------------------------------------------------
 
 
-def _is_persona_manifest(path: str) -> bool:
+def _is_markdown_manifest(path: str) -> bool:
+    """True for a markdown file that could carry frontmatter metadata."""
+
     pure = PurePosixPath(path)
-    lowered = pure.name.lower()
     if pure.suffix.lower() not in AgencyAgentsSource.suffixes:
         return False
+    return not pure.name.startswith(".")
+
+
+def _is_documentation_manifest(path: str) -> bool:
+    """True when the markdown is repository documentation, not a persona.
+
+    Documentation trees (``.github/``, ``docs/``, ``examples/``, ``strategy/``
+    playbooks …) and the usual root files (README, SECURITY, CONTRIBUTING)
+    legitimately have no persona frontmatter; skipping them quietly keeps the
+    audit honest without turning every README into a warning.  A manifest in
+    a division directory that fails to parse is still a diagnostic.
+    """
+
+    pure = PurePosixPath(path)
+    parts = pure.parts
+    if not parts:
+        return True
+    if parts[0].lower() in _DOCUMENTATION_DIRECTORIES:
+        return True
+    lowered = pure.name.lower()
     if lowered in _SKIPPED_MANIFESTS:
-        return False
-    return not lowered.startswith(".")
+        return True
+    stem = pure.stem.lower()
+    if _DOCUMENTATION_NAME_RE.match(stem) or stem in _DOCUMENTATION_ANY_STEMS:
+        return True
+    if len(parts) == 1:
+        # Root docs localise/version their name (``README.zh-CN``,
+        # ``CONTRIBUTING_zh-CN``); the stem's first segment is the doc kind.
+        if re.split(r"[._-]", stem)[0] in _DOCUMENTATION_STEMS:
+            return True
+    return False
+
+
+def _blob_hint(error: str) -> str:
+    """Explain the common blob-read failures instead of echoing the code."""
+
+    lowered = error.lower()
+    if "403" in lowered or "429" in lowered or "rate limit" in lowered:
+        return (
+            "GitHub refused the blob read (HTTP 403/429 rate limit). The rest "
+            "of the repository still lists; retry later, pin a smaller commit, "
+            "or inject an authenticated transport."
+        )
+    if "404" in lowered or "not found" in lowered:
+        return (
+            "The pinned commit does not contain this blob; check the tree/blob "
+            "pair or re-pin the commit."
+        )
+    if "timeout" in lowered or "timed out" in lowered:
+        return "The blob read timed out; the repository listing is partial."
+    return "The blob read failed; this manifest is skipped, the rest still lists."
+
+
+def _first_text(meta: dict[str, Any], *keys: str) -> str:
+    """First non-empty text among ``keys``; a list yields its first string."""
+
+    for key in keys:
+        value = meta.get(key)
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, str) and _collapse(item):
+                    return _collapse(item)
+            continue
+        if isinstance(value, str) and _collapse(value):
+            return _collapse(value)
+    return ""
 
 
 def _division(path: str) -> str:

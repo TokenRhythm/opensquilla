@@ -325,6 +325,9 @@ def test_build_index_only_unpinned_tap_refuses(home: Path) -> None:
         registry={"tap": {"acme/pack": {"commit": ""}}},
         tap_fetcher=_stub_tap_fetcher,
         include_bundled=False,
+        # This test is about the *named* registry tap only: the default pinned
+        # Anthropic corpus would otherwise keep the build alive and mask it.
+        include_default_taps=False,
         out_dir=home / "idx",
         generated_at=_STAMP,
     )

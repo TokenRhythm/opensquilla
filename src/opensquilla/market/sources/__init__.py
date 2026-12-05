@@ -58,17 +58,28 @@ from opensquilla.market.sources.local_filters import (
     is_broken_row,
     load_brand_lexicon,
 )
+from opensquilla.market.sources.linkee import LINKEE_ADAPTER, LinkeeSource
 from opensquilla.market.sources.skill_pack import SkillPackSource
+from opensquilla.market.sources.skillhub import (
+    SKILLHUB_ADAPTER,
+    SkillHubOptions,
+    SkillHubSource,
+)
 
 __all__ = [
     "AGENCY_ADAPTER",
     "BUILDER",
+    "LINKEE_ADAPTER",
+    "SKILLHUB_ADAPTER",
     "SKILL_PACK_ADAPTER",
     "AgencyAgentsSource",
     "AgencyBlobFetcher",
     "FrontmatterError",
     "GitHubTransport",
     "HttpGetter",
+    "LinkeeSource",
+    "SkillHubOptions",
+    "SkillHubSource",
     "SkillPackSource",
     "BrandLexicon",
     "BundledSource",
@@ -139,6 +150,8 @@ def registered_adapters(
     *,
     fetcher: Any,
     blob_fetcher: Any = None,
+    skillhub_http_get: Any = None,
+    include_skillhub: bool = True,
 ) -> tuple[list[Any], list[str]]:
     """Build the adapters the registry's phase-B tables declare.
 
@@ -149,11 +162,28 @@ def registered_adapters(
     are skipped and named in the second item (``agency:owner/repo`` /
     ``skillpack:name``) so the build reports them instead of guessing a
     revision or silently building an empty source.
+
+    SkillHub is the one source that is on by default: it is the official cloud
+    market and carries the priority the search ordering honours.  The
+    ``skillhub`` registry table can switch it off (``enabled: false``) or tune
+    its bounds (``per_category`` / ``page_size`` / ``max_pages``); an untouched
+    registry therefore still indexes the official market, while an explicit
+    ``include_skillhub=False`` (``--no-skillhub``) keeps a build fully offline.
     """
 
     agency_entries, skill_pack_entries = registry_tables(registry)
     adapters: list[Any] = []
     unresolved: list[str] = []
+    if include_skillhub:
+        skillhub_entry = (
+            registry.get("skillhub") if isinstance(registry, Mapping) else None
+        )
+        skillhub = SkillHubSource.from_registry(
+            skillhub_entry if isinstance(skillhub_entry, Mapping) else None,
+            http_get=skillhub_http_get,
+        )
+        if skillhub.enabled:
+            adapters.append(skillhub)
     for owner_repo, entry in sorted(agency_entries.items()):
         record = entry if isinstance(entry, Mapping) else {}
         commit = str(record.get("commit") or "").strip()
@@ -179,6 +209,12 @@ def registered_adapters(
             unresolved.append(f"skillpack:{name}")
             continue
         adapters.append(SkillPackSource(root_raw))
+    # Linkee is the third phase-B table: snapshots registered by the explicit
+    # ``sq market add-linkee`` command.  No table ⇒ no adapter, so an untouched
+    # registry keeps exactly the phase-A source list.
+    linkee_entries = registry.get("linkee") if isinstance(registry, Mapping) else None
+    if isinstance(linkee_entries, Mapping) and linkee_entries:
+        adapters.append(LinkeeSource(linkee_entries))
     return adapters, unresolved
 
 

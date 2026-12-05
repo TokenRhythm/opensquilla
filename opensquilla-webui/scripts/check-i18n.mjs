@@ -21,6 +21,9 @@ const LEAKAGE_LOCALES = new Set(['zh-Hans'])
 const ZH_HANS_ENGLISH_TERMS = new Set([
   'chat.routerFx.ensembleTokens',
   'account.manualKey', // TokenRhythm · API Key is the product/credential label in both locales.
+  // SkillHub official category display names deliberately kept in English in zh-Hans.
+  'market.category.pay-skill',
+  'market.category.ai-agent',
 ])
 
 function load(name) {

@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from opensquilla.market import contracts
+from opensquilla.market import categories, contracts
 from opensquilla.market.contracts import (
     Artifact,
     ArtifactMode,
@@ -654,14 +654,15 @@ class TapSource:
     def _file_listing(self, index: int, item: _TapFile) -> ListingDraft:
         stem = PurePosixPath(item.path).parent.name or self.repo
         listing_id = normalize_id("skill", stem)
+        summary = (
+            f"Cited skill manifest {item.path} from {self.owner}/{self.repo} "
+            "(discovered by file name; fetch the pinned ref for the manifest)."
+        )[: contracts.MAX_I18N_SUMMARY_LENGTH]
         payload: dict[str, Any] = {
             "id": listing_id,
             "kind": "skill",
             "name": stem[: contracts.MAX_NAME_LENGTH],
-            "summary": (
-                f"Cited skill manifest {item.path} from {self.owner}/{self.repo} "
-                "(discovered by file name; fetch the pinned ref for the manifest)."
-            )[: contracts.MAX_I18N_SUMMARY_LENGTH],
+            "summary": summary,
             "source": {
                 "adapter": "tap",
                 "identifier": f"{self.owner}/{self.repo}",
@@ -679,6 +680,14 @@ class TapSource:
                 # I3 box for resolve-time verification.
                 "sha256": _tree_digest([item.blob_sha]),
                 "git_blob_oid": item.blob_sha,
+            },
+            # A tap row has no manifest text at discovery time, so its category
+            # is classified from the cited file's own directory/name; the read
+            # surface re-classifies as a defence for older catalogs.
+            "extra": {
+                "category": categories.resolve_skill_category(
+                    name=stem, summary=summary, description=item.path
+                )
             },
         }
         listing, notes = contracts.Listing.try_from_payload(payload)
@@ -712,7 +721,13 @@ class TapSource:
                 # install path re-checks per-file blob ids from the API.
                 "sha256": _tree_digest([item.blob_sha for item in files]),
             },
-            "extra": {"manifest_count": len(files)},
+            "extra": {
+                "manifest_count": len(files),
+                "category": categories.resolve_skill_category(
+                    name=self.repo,
+                    summary=f"Repository-level pack from {self.owner}/{self.repo}",
+                ),
+            },
         }
         listing, _ = contracts.Listing.try_from_payload(payload)
         assert listing is not None, payload

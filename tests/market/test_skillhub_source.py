@@ -1,0 +1,583 @@
+"""SkillHub official API source: HTTPS URL builders, bounded pages, diagnostics.
+
+Everything here runs against an injected ``http_get``/``fetcher`` so the suite
+never touches the network; the same seam the runtime uses to pass
+``default_https_get``.  The failure matrix pins the properties the market
+builder relies on: one bad page/row never aborts the whole source, and a
+completely unreachable SkillHub is an explicit failure instead of a silently
+empty catalog.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC = REPO_ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from opensquilla.market import categories, contracts, read_surface  # noqa: E402
+from opensquilla.market.sources import skillhub, skillhub_http  # noqa: E402
+from opensquilla.market.sources.skillhub import (  # noqa: E402
+    HARD_MAX_PAGES,
+    SkillHubOptions,
+    SkillHubSource,
+)
+from opensquilla.market.sources.skillhub_http import (  # noqa: E402
+    MAX_PAGE_SIZE,
+    SkillHubHttpError,
+    api_detail_url,
+    categories_url,
+    detail_url,
+    download_url,
+    fetch_categories,
+    fetch_detail,
+    fetch_list_page,
+    list_url,
+    normalize_detail,
+    normalize_row,
+    parse_list_page,
+)
+
+from test_spec_004 import skill_listing  # noqa: E402
+
+OFFICIAL = categories.SKILL_CATEGORY_CODES
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("OPENSQUILLA_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("OPEN_SQUILLA_HOME", str(tmp_path))
+    return tmp_path
+
+
+def _row(slug: str, **overrides: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "slug": slug,
+        "displayName": slug.replace("-", " ").title(),
+        "summary": f"summary for {slug}",
+        "tags": ["demo"],
+        "version": "1.0.0",
+    }
+    row.update(overrides)
+    return row
+
+
+def _page(rows: list[Mapping[str, Any]], total: int | None = None) -> bytes:
+    payload: dict[str, Any] = {"data": {"skills": [dict(row) for row in rows]}}
+    if total is not None:
+        payload["data"]["total"] = total
+    return json.dumps(payload).encode("utf-8")
+
+
+class _Transport:
+    """Records every URL and answers pages from a ``(category, page)`` map."""
+
+    def __init__(self, pages: Mapping[tuple[str, int], Any]) -> None:
+        self.pages = dict(pages)
+        self.urls: list[str] = []
+
+    def __call__(self, url: str) -> tuple[bytes, str]:
+        self.urls.append(url)
+        query = url.split("?", 1)[1] if "?" in url else ""
+        params = dict(part.split("=", 1) for part in query.split("&") if "=" in part)
+        category = params.get("category", "")
+        page = int(params.get("page", "1"))
+        answer = self.pages.get((category, page), self.pages.get((category, -1), _page([])))
+        if isinstance(answer, tuple):
+            return answer
+        if callable(answer):
+            return answer(category, page)
+        return (answer if isinstance(answer, bytes) else _page(answer), "")
+
+
+def _source(transport: _Transport, **option_kwargs: Any) -> SkillHubSource:
+    options = SkillHubOptions(
+        categories=option_kwargs.pop("categories", OFFICIAL),
+        **option_kwargs,
+    )
+    return SkillHubSource(options, http_get=transport, fetched_at="2026-12-05T00:00:00+00:00")
+
+
+# ---------------------------------------------------------------------------
+# options / registry table
+# ---------------------------------------------------------------------------
+
+
+def test_options_defaults_pin_the_official_market_bounds() -> None:
+    options = SkillHubOptions()
+    assert options.enabled is True
+    assert options.priority == 100
+    assert options.per_category == 100
+    assert options.page_size == 100
+    assert options.max_pages == 1
+    assert options.sort_by == "score"
+    assert options.categories == OFFICIAL
+    assert len(options.categories) == 13
+    assert "[[:punct:]]" not in str(options)
+
+
+def test_from_mapping_reads_the_registry_table_and_clamps_categories() -> None:
+    options = SkillHubOptions.from_mapping(
+        {
+            "enabled": "false",
+            "priority": "7",
+            "per_category": "250",
+            "page_size": 1000,
+            "max_pages": "0",
+            "categories": ["ai-agent", "bogus", "education"],
+        }
+    )
+    assert options.enabled is False
+    assert options.priority == 7
+    assert options.per_category == 250
+    assert options.page_size == 1000
+    assert options.max_pages == 0
+    # only the official keys survive, in official order.
+    assert options.categories == ("ai-agent", "education")
+
+    defaults = SkillHubOptions.from_mapping("not-a-mapping")
+    assert defaults == SkillHubOptions()
+    tolerant = SkillHubOptions.from_mapping({"priority": "abc", "page_size": -3})
+    assert tolerant.priority == 100 and tolerant.page_size == 100
+
+
+def test_from_registry_missing_table_uses_defaults_and_disabled_skips_io() -> None:
+    transport = _Transport({})
+    assert SkillHubSource.from_registry(None, http_get=transport).options == SkillHubOptions()
+    disabled = SkillHubSource.from_registry({"enabled": False}, http_get=transport)
+    result = disabled.discover_result()
+    assert result.ok is True and result.partial is False
+    assert result.drafts == [] and transport.urls == []
+
+
+# ---------------------------------------------------------------------------
+# URL builders and HTTPS-only rule
+# ---------------------------------------------------------------------------
+
+
+def test_urls_are_the_official_endpoints() -> None:
+    assert list_url(category="ai-agent", page=2, page_size=50).startswith(
+        "https://api.skillhub.cn/api/skills?"
+    )
+    assert "category=ai-agent" in list_url(category="ai-agent")
+    assert "sortBy=score" in list_url()
+    assert api_detail_url("excel-helper") == "https://api.skillhub.cn/api/v1/skills/excel-helper"
+    assert detail_url("excel-helper") == "https://skillhub.cn/skills/excel-helper"
+    assert download_url("excel-helper") == (
+        "https://api.skillhub.cn/api/v1/download?slug=excel-helper"
+    )
+    assert "version=1.2.3" in download_url("excel-helper", version="1.2.3")
+    assert categories_url() == "https://api.skillhub.cn/api/v1/categories"
+
+
+def test_page_size_is_clamped_to_the_public_maximum() -> None:
+    assert f"pageSize={MAX_PAGE_SIZE}" in list_url(page_size=10_000)
+    assert "pageSize=1" in list_url(page_size=0)
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["http://api.skillhub.cn", "https://evil.example.com", "https://api.skillhub.cn.evil.example"],
+)
+def test_non_official_or_plain_http_origins_are_refused(base_url: str) -> None:
+    with pytest.raises(SkillHubHttpError) as caught:
+        list_url(base_url=base_url)
+    assert caught.value.code == "invalid-url"
+    assert caught.value.message
+
+
+@pytest.mark.parametrize("slug", ["", "bad slug", "../escape", "x" * 200])
+def test_invalid_slugs_never_become_urls(slug: str) -> None:
+    for builder in (api_detail_url, download_url):
+        with pytest.raises(SkillHubHttpError) as caught:
+            builder(slug)  # type: ignore[arg-type]
+        assert caught.value.code == "invalid-url"
+
+
+# ---------------------------------------------------------------------------
+# transport failures and broken envelopes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("label", "code"),
+    [
+        ("http-403 (forbidden)", "http-error"),
+        ("http-404 (not found)", "http-error"),
+        ("http-429 (too many requests)", "http-error"),
+        ("http-500 (internal server error)", "http-error"),
+        ("timeout", "timeout"),
+    ],
+)
+def test_transport_labels_become_explicit_http_errors(label: str, code: str) -> None:
+    with pytest.raises(SkillHubHttpError) as caught:
+        fetch_list_page(http_get=lambda url: (b"", label))
+    error = caught.value
+    assert error.code == code
+    assert label in error.message
+    assert error.as_details()["transport"] == label
+
+
+def test_broken_pages_are_explained_never_parsed_silently() -> None:
+    with pytest.raises(SkillHubHttpError) as caught:
+        fetch_list_page(http_get=lambda url: (b"<html>maintenance</html>", ""))
+    assert caught.value.code == "invalid-json"
+
+    with pytest.raises(SkillHubHttpError) as caught:
+        fetch_list_page(http_get=lambda url: (b'{"data": {"skills": "nope"}}', ""))
+    assert caught.value.code == "invalid-schema"
+
+    with pytest.raises(SkillHubHttpError) as caught:
+        fetch_list_page(http_get=lambda url: (b"[]", ""))
+    assert caught.value.code == "invalid-schema"
+
+
+def test_oversized_documents_are_refused_before_parse() -> None:
+    body = b'{"data": {"skills": [], "total": 0}}' + b" " * (skillhub_http.MAX_LIST_BYTES + 1)
+    with pytest.raises(SkillHubHttpError) as caught:
+        fetch_list_page(http_get=lambda url: (body, ""))
+    assert caught.value.code == "payload-too-large"
+
+
+def test_parse_list_page_stops_on_total_or_short_page() -> None:
+    first = parse_list_page(_page([_row("a"), _row("b")], total=5), page=1, page_size=2)
+    assert first.exhausted is False and first.total == 5
+    last = parse_list_page(_page([_row("e")], total=5), page=3, page_size=2)
+    assert last.exhausted is True
+    untotalled = parse_list_page(_page([_row("a")]), page=1, page_size=2)
+    assert untotalled.total == 0 and untotalled.exhausted is True
+
+
+# ---------------------------------------------------------------------------
+# row/detail normalization
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_row_is_defensive_and_keeps_the_chinese_fields() -> None:
+    normalized = normalize_row(
+        {
+            "slug": "excel-helper",
+            "displayName": "Excel 表格助手",
+            "summary": "build spreadsheets",
+            "descriptionZh": "生成与整理表格",
+            "category": {"key": "office-efficiency", "label": "办公效率"},
+            "subCategories": ["数据分析", "报表"],
+            "tags": "表格，excel；报表",
+            "version": "2.1.0",
+            "author": {"name": "秋酿"},
+            "downloads": "123",
+            "verified": "true",
+        }
+    )
+    assert normalized["name"] == "Excel 表格助手"
+    assert normalized["description_zh"] == "生成与整理表格"
+    assert normalized["category"] == "office-efficiency"
+    assert normalized["sub_categories"] == ["数据分析", "报表"]
+    assert normalized["tags"] == ["表格", "excel", "报表"]
+    assert normalized["downloads"] == 123 and normalized["verified"] is True
+
+
+def test_detail_and_categories_normalize_the_current_envelopes() -> None:
+    detail_transport = _Transport({})
+    body = json.dumps(
+        {"data": {"skill": {"slug": "dev-god", "displayName": "Dev God", "version": "1.2.4"}}}
+    ).encode()
+    info = fetch_detail("dev-god", http_get=lambda url: (body, ""))
+    assert info["slug"] == "dev-god" and info["version"] == "1.2.4"
+
+    categories_body = json.dumps(
+        {"data": [{"key": "ai-agent", "label": "AI Agent", "labelZh": "智能体"}]}
+    ).encode()
+    rows = fetch_categories(http_get=lambda url: (categories_body, ""))
+    assert rows == [{"key": "ai-agent", "label": "AI Agent", "label_zh": "智能体"}]
+    assert detail_transport.urls == []
+
+    with pytest.raises(SkillHubHttpError) as caught:
+        normalize_detail("not-an-envelope")
+    assert caught.value.code == "invalid-schema"
+
+
+# ---------------------------------------------------------------------------
+# bounded, resumable discovery
+# ---------------------------------------------------------------------------
+
+
+def test_one_bounded_page_per_category_is_the_default() -> None:
+    transport = _Transport(
+        {("office-efficiency", 1): _page([_row(f"pack-{i}") for i in range(100)], total=500)}
+    )
+    source = _source(transport, categories=("office-efficiency",))
+    result = source.discover_result()
+    assert len(result.drafts) == 100
+    assert len(transport.urls) == 1
+    assert "category=office-efficiency" in transport.urls[0]
+    assert result.audit["requests"] == 1 and result.audit["bounds"]["maxPages"] == 1
+
+
+def test_pagination_honours_per_category_and_max_pages() -> None:
+    pages = {
+        ("data-analysis", 1): _page([_row(f"d-{i}") for i in range(100)], total=250),
+        ("data-analysis", 2): _page([_row(f"d-{i}") for i in range(100, 200)], total=250),
+        ("data-analysis", 3): _page([_row(f"d-{i}") for i in range(200, 250)], total=250),
+    }
+    transport = _Transport(pages)
+    source = _source(
+        transport, categories=("data-analysis",), per_category=250, page_size=100, max_pages=3
+    )
+    result = source.discover_result()
+    assert len(result.drafts) == 250
+    assert result.audit["requests"] == 3 and result.audit["pages"] == 3
+    assert [url.split("page=")[1].split("&")[0] for url in transport.urls] == ["1", "2", "3"]
+
+
+def test_zero_bounds_mean_no_knob_but_the_hard_caps_stay() -> None:
+    transport = _Transport({("education", -1): _page([_row("edu-1")])})
+    source = _source(
+        transport, categories=("education",), per_category=0, page_size=0, max_pages=0
+    )
+    result = source.discover_result()
+    assert result.ok and len(result.drafts) == 1
+    # one short page is a natural stop: no extra requests, no hard-cap scan.
+    assert len(transport.urls) == 1
+    assert result.audit["bounds"] == {"perCategory": 0, "pageSize": 0, "maxPages": 0}
+    assert HARD_MAX_PAGES > 0
+
+
+def test_a_bad_page_does_not_kill_the_source() -> None:
+    transport = _Transport(
+        {
+            ("ai-agent", 1): _page([_row("agent-helper")]),
+            ("design-media", 1): (b"", "http-429 (too many requests)"),
+        }
+    )
+    source = _source(transport, categories=("ai-agent", "design-media"))
+    result = source.discover_result()
+    assert result.ok is True and result.partial is True
+    assert [draft.listing.source.identifier for draft in result.drafts] == [
+        "skillhub:agent-helper"
+    ]
+    failed = [note for note in result.diagnostics if note.code == "SKILLHUB_PAGE_FAILED"]
+    assert len(failed) == 1
+    assert failed[0].severity == "warning" and failed[0].blocking is False
+    assert failed[0].details["category"] == "design-media"
+    assert "429" in failed[0].message
+
+
+def test_an_unreachable_market_is_an_explicit_failure() -> None:
+    transport = _Transport({("pay-skill", 1): (b"", "timeout")})
+    source = _source(transport, categories=("pay-skill",))
+    result = source.discover_result()
+    assert result.ok is False and result.partial is False
+    assert result.drafts == []
+    blocking = [note for note in result.diagnostics if note.code == "SKILLHUB_UNAVAILABLE"]
+    assert blocking and blocking[0].blocking is True
+    assert "no-skillhub" in blocking[0].hint
+
+
+def test_bad_rows_and_duplicates_are_counted_not_fatal() -> None:
+    # Raw JSON because one row is deliberately not an object at all.
+    page = json.dumps(
+        {
+            "data": {
+                "skills": [
+                    _row("good-one"),
+                    {"displayName": "no slug"},
+                    _row("bad slug"),
+                    _row("good-one"),
+                    "not-a-mapping",
+                ],
+                "total": 5,
+            }
+        }
+    ).encode("utf-8")
+    transport = _Transport({("life-service", 1): page})
+    source = _source(transport, categories=("life-service",))
+    result = source.discover_result()
+    assert result.ok is True
+    assert [draft.listing.source.identifier for draft in result.drafts] == [
+        "skillhub:good-one"
+    ]
+    skipped = next(note for note in result.diagnostics if note.code == "SKILLHUB_ROW_SKIPPED")
+    assert skipped.details["count"] == 2
+    duplicates = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_DUPLICATE_SLUG"
+    )
+    assert duplicates.details == {"count": 1, "samples": ["good-one"]}
+    assert result.audit["skipped"] == 2 and result.audit["duplicates"] == 1
+
+
+def test_duplicate_slugs_across_categories_collapse_to_one_listing() -> None:
+    transport = _Transport(
+        {
+            ("ai-agent", 1): _page([_row("shared-slug")]),
+            ("education", 1): _page([_row("shared-slug")]),
+        }
+    )
+    source = _source(transport, categories=("ai-agent", "education"))
+    result = source.discover_result()
+    assert len(result.drafts) == 1
+    assert result.drafts[0].listing.extra["skillhub"]["indexedCategory"] == "ai-agent"
+
+
+def test_discover_result_is_memoised_for_the_probe_then_build_cycle() -> None:
+    transport = _Transport({("professional", 1): _page([_row("legal-helper")])})
+    source = _source(transport, categories=("professional",))
+    first = source.discover_result()
+    second = source.discover_result()
+    assert first is second and len(transport.urls) == 1
+
+
+# ---------------------------------------------------------------------------
+# payload contract (metadata-only citation + official taxonomy)
+# ---------------------------------------------------------------------------
+
+
+def test_payload_is_a_metadata_only_official_citation() -> None:
+    transport = _Transport(
+        {
+            ("office-efficiency", 1): _page(
+                [
+                    _row(
+                        "excel-helper",
+                        displayName="Excel 表格助手",
+                        summary="生成与整理表格",
+                        descriptionZh="按你的需求生成与整理表格",
+                        category="office-efficiency",
+                        version="2.1.0",
+                        author={"name": "秋酿"},
+                    )
+                ]
+            )
+        }
+    )
+    listing = _source(transport, categories=("office-efficiency",)).discover()[0].listing
+    assert listing.id == "skill.skillhub-excel-helper"
+    assert listing.source.adapter.value == "cite"
+    assert listing.source.identifier == "skillhub:excel-helper"
+    assert listing.source.homepage == "https://skillhub.cn/skills/excel-helper"
+    assert listing.source.extra["metadataOnly"] is True
+    assert listing.artifact is None
+    assert listing.installable is False
+    assert listing.license == "unknown"
+    assert listing.extra["category"] == "office-efficiency"
+    assert listing.extra["skillhub"]["licenseUnknown"] is True
+    assert listing.i18n["zh-CN"]["summary"] == "按你的需求生成与整理表格"
+    assert listing.i18n["en"]["summary"] == "生成与整理表格"
+
+
+def test_missing_category_is_classified_and_misfits_fall_to_other() -> None:
+    transport = _Transport(
+        {
+            ("education", 1): _page(
+                [
+                    # No category from the API: the row's own text classifies.
+                    _row("slides-for-class", displayName="课堂讲义生成", summary="生成课件与教案"),
+                    # An explicit but unrecognizable category is not silently
+                    # replaced by the indexed hint: the row's own category is
+                    # the strongest signal, and when it cannot be folded the
+                    # row is honestly reported as 91-Other.
+                    _row(
+                        "opaque",
+                        displayName="Opaque Utility",
+                        summary="does many things",
+                        category="30-Unknown-Public-Bucket",
+                    ),
+                ]
+            )
+        }
+    )
+    by_slug = {
+        draft.listing.source.identifier: draft.listing
+        for draft in _source(transport, categories=("education",)).discover()
+    }
+    assert by_slug["skillhub:slides-for-class"].extra["category"] == "education"
+    assert by_slug["skillhub:opaque"].extra["category"] == "91-Other"
+    # The retired 90 bucket never comes back for an unclassifiable row.
+    for listing in by_slug.values():
+        assert "90-Uncategorized" not in str(listing.extra["category"])
+
+
+def test_materialize_refuses_to_download_at_index_time() -> None:
+    transport = _Transport({("ai-agent", 1): _page([_row("agent-helper")])})
+    source = _source(transport, categories=("ai-agent",))
+    draft = source.discover()[0]
+    with pytest.raises(ValueError) as caught:
+        source.materialize(draft)
+    assert "install-skillhub" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# read surface: priority + selection + report
+# ---------------------------------------------------------------------------
+
+
+def test_skillhub_rows_report_their_own_source_and_sort_first() -> None:
+    helper = skill_listing(
+        sha256="0" * 64,
+        id="skill.skillhub-excel-helper",
+        kind="skill",
+        name="Excel Helper",
+        summary="alpha spreadsheet",
+        source={
+            "adapter": "cite",
+            "identifier": "skillhub:excel-helper",
+            "homepage": "https://skillhub.cn/skills/excel-helper",
+            "metadataOnly": True,
+        },
+        artifact=None,
+    )
+    tap = skill_listing(
+        sha256="0" * 64,
+        id="skill.aaa",
+        kind="skill",
+        name="AAA",
+        summary="alpha spreadsheet",
+    )
+    # The official market is promoted by default (SOURCE_PRIORITIES)...
+    promoted = read_surface.search_listings("alpha", limit=-1, listings=[helper, tap])
+    assert [row["id"] for row in promoted.data] == [
+        "skill.skillhub-excel-helper",
+        "skill.aaa",
+    ]
+    assert promoted.data[0]["adapter"] == "skillhub"
+    assert promoted.data[0]["installable"] is False
+    # ...and a registry overlay can demote it back to the stable id order.
+    demoted = read_surface.search_listings(
+        "alpha", limit=-1, listings=[helper, tap], priorities={"skillhub": 0}
+    )
+    assert [row["id"] for row in demoted.data] == [
+        "skill.aaa",
+        "skill.skillhub-excel-helper",
+    ]
+
+    assert contracts.source_priority("skillhub") == 100
+    assert contracts.source_priority("tap") == 0
+    assert contracts.source_priority("tap", priorities={"tap": 5}) == 5
+    assert contracts.select_source(helper) == ("skillhub", "excel-helper")
+
+
+def test_sources_report_names_skillhub_as_the_priority_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home(tmp_path, monkeypatch)
+    report = read_surface.sources_report(registry={})
+    rows = {row["id"]: row for row in report.data}
+    skillhub_row = rows["skillhub"]
+    assert skillhub_row["adapter"] == "skillhub"
+    assert skillhub_row["registered"] is True and skillhub_row["available"] is True
+    assert "priority 100" in skillhub_row["detail"]
+    assert "13 categories" in skillhub_row["detail"]
+    assert "tap:anthropics/skills" in rows
+
+    disabled = read_surface.sources_report(registry={"skillhub": {"enabled": False}})
+    disabled_row = {row["id"]: row for row in disabled.data}["skillhub"]
+    assert disabled_row["registered"] is False
+    assert "disabled in registry" in disabled_row["detail"]

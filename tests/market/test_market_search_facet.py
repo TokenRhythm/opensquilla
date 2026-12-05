@@ -6,10 +6,11 @@ The GUI's category axis used to be a client-side code table over the
 needed a hand-maintained table.  These tests pin the server contract:
 
 * ``search_listings`` returns ``categories`` = ``[{"code", "count"}]`` for the
-  ``extra.category`` codes of the request's kind scope, counted **before** the
-  ``category`` filter, the query match and the ``limit`` cut;
-* the facet is additive -- ``total``/``data`` keep their meaning, a row with
-  no category contributes nothing, and an empty facet is a success;
+  canonical ``extra.category`` codes of the request's kind scope, counted
+  **before** the ``category`` filter, the query match and the ``limit`` cut;
+* the facet is additive -- ``total``/``data`` keep their meaning, every row of
+  the scope is counted exactly once (a missing category folds to
+  ``91-Other``), and an empty facet is a success;
 * the bundled skill corpus feeds the same facet from its own manifest
   (``SKILL.md`` frontmatter ``category`` -> ``extra.category``), so the skill
   kind needs no UI-side mapping.
@@ -33,7 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from opensquilla.gateway import rpc_market  # noqa: E402
 from opensquilla.gateway.rpc import RpcContext  # noqa: E402
-from opensquilla.market import read_surface  # noqa: E402
+from opensquilla.market import categories, read_surface  # noqa: E402
+from opensquilla.market.categories import OTHER_CODE  # noqa: E402
 from opensquilla.market.contracts import Listing  # noqa: E402
 from opensquilla.market.sources import BundledSource  # noqa: E402
 from opensquilla.market.sources.base import parse_skill_frontmatter_minimal  # noqa: E402
@@ -44,12 +46,21 @@ DESIGN = "01-ProductDesign"
 ENGINEERING = "02-Engineering"
 GAME_SPATIAL = "03-GameSpatial"
 BUNDLED_ROOT = SRC / "opensquilla" / "skills" / "bundled"
+# The manifests still declare the legacy product codes; the market axis
+# folds them onto the official SkillHub taxonomy at index/search time.
 BUNDLED_CATEGORIES = {
     "S1-OfficeDocs": 4,
     "S2-DevCoding": 2,
     "S3-ResearchAnalysis": 2,
     "S4-DesignMedia": 1,
     "S5-AgentOps": 2,
+}
+BUNDLED_FACET = {
+    "office-efficiency": 4,
+    "dev-programming": 2,
+    "data-analysis": 2,
+    "design-media": 1,
+    "ai-agent": 2,
 }
 
 
@@ -124,13 +135,15 @@ def test_facet_describes_the_kind_scope_and_unions_when_kind_is_empty(
     assert _codes(teams) == {ENGINEERING: 4}
 
     union = read_surface.search_listings("", limit=-1)
-    assert _codes(union) == {ENGINEERING: 7, DESIGN: 2}
-    # the codeless skill row adds to total but never to the facet
+    # the codeless skill row is still counted: it folds into 91-Other,
+    # so the facet partitions the scope instead of summing to a lower bound
+    assert _codes(union) == {ENGINEERING: 7, DESIGN: 2, OTHER_CODE: 1}
     assert union.total == 10
 
     skills = read_surface.search_listings("", kind="skill", limit=-1)
     assert skills.success is True
-    assert skills.categories == []
+    assert _codes(skills) == {OTHER_CODE: 1}
+    assert sum(entry["count"] for entry in skills.categories) == skills.total
 
 
 def test_facet_is_stable_across_the_category_filter_and_the_query(home: Path) -> None:
@@ -229,12 +242,18 @@ def test_bundled_skill_facet_matches_the_offline_catalog(home: Path) -> None:
         "", kind="skill", limit=-1, catalog_path=index / "catalog.json"
     )
     assert result.total == 11
-    assert _codes(result) == BUNDLED_CATEGORIES
+    assert _codes(result) == BUNDLED_FACET
 
     catalog = json.loads((index / "catalog.json").read_text(encoding="utf-8"))
     offline: dict[str, int] = {}
     for row in catalog["listings_inline"]:
-        code = (row.get("extra") or {}).get("category") or ""
-        if code:
-            offline[code] = offline.get(code, 0) + 1
+        # The offline manifest keeps the product code the source declared;
+        # the facet reports the official taxonomy it folds onto.
+        code = categories.resolve_skill_category(
+            category=(row.get("extra") or {}).get("category") or "",
+            name=row.get("name") or "",
+            summary=row.get("summary") or "",
+            tags=row.get("tags") or [],
+        )
+        offline[code] = offline.get(code, 0) + 1
     assert _codes(result) == offline

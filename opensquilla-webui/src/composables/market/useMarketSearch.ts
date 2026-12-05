@@ -52,9 +52,10 @@ export function useMarketSearch(deps: {
   const searchTotal = ref(0)
   const searched = ref(false)
   // Category facet of the latest search: kind-scoped counts reported by the
-  // server. Empty means "this kind has no categorized rows" (plug-ins and most
-  // skill indexes today), and the view then renders no category axis at all
-  // instead of inventing a code table.
+  // server. Skill indexes carry the SkillHub official 13 categories (+91-Other,
+  // no 90-Uncategorized bucket); expert/team keep the 01-15 axis. Empty means
+  // "this kind has no categorized rows" (e.g. plug-ins), and the view then
+  // renders no category axis at all instead of inventing a code table.
   const searchCategories = ref<MarketCategoryFacet[]>([])
 
   /**

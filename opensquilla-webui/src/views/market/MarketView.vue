@@ -328,7 +328,8 @@ const canManage = computed(
 
 async function runSearch(): Promise<void> {
   // The category rides the search so the server filters before it caps the
-  // page; only the expert/team tabs ever set it.
+  // page. Skill tabs filter by the SkillHub official 13 categories (+91-Other,
+  // no 90-Uncategorized bucket); expert/team tabs keep the 01-15 axis.
   await market.search(query.value.trim(), kind.value, activeCategory.value)
 }
 

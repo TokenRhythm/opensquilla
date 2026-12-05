@@ -72,6 +72,7 @@ from opensquilla.market.plugin_contract import (
     PluginManifest,
     validate_manifest,
 )
+from opensquilla.market.sources.skillhub_http import SLUG_RE as SKILLHUB_SLUG_RE
 from opensquilla.paths import default_opensquilla_home
 from opensquilla.skills.hub.archive import normalize_relative_path
 from opensquilla.skills.hub.contracts import (
@@ -1074,6 +1075,34 @@ class MarketInstallService:
             )
         ]
 
+    def _hub_lock_entry(self, hub_result: Any) -> Any:
+        """Find the lock entry the hub just wrote for a SkillHub install.
+
+        ``install_id`` is the authoritative join key; the managed path and the
+        source/name pair cover an older hub that left ``install_id`` empty.
+        Returns ``None`` when the lockfile is unreadable or no entry matches,
+        so the caller silently keeps the resolution's own (possibly empty)
+        digest rather than failing a completed install.
+        """
+
+        lockfile = self._lockfile()
+        entries = list(lockfile.installed.values())
+        install_id = str(getattr(hub_result, "install_id", "") or "")
+        if install_id:
+            for entry in entries:
+                if str(entry.install_id) == install_id:
+                    return entry
+        path = str(getattr(hub_result, "path", "") or "")
+        if path:
+            for entry in entries:
+                if str(entry.path) == path or str(entry.relative_path) == path:
+                    return entry
+        name = str(getattr(hub_result, "name", "") or "")
+        for entry in entries:
+            if entry.source == "skillhub" and name and str(entry.manifest_name) == name:
+                return entry
+        return None
+
     def _lockfile(self) -> Lockfile:
         # Lockfile.load never raises: malformed or version-incompatible files
         # come back fail-closed with mutation_blocked + diagnostics, which
@@ -1643,6 +1672,271 @@ class MarketInstallService:
             extra={
                 "installId": result.install_id,
                 "riskAcknowledged": bool(confirm_risk and hits),
+            },
+        )
+        self._crash("committed")
+        return result
+
+    async def install_skillhub(
+        self, slug: str, *, confirm_risk: bool = False
+    ) -> MarketOperationResult:
+        """Install one SkillHub skill by slug (official cloud market path).
+
+        SkillHub catalogue rows are metadata-only cards (``source.adapter="cite"``,
+        identifier ``skillhub:<slug>``, no artifact), so the catalog-driven
+        :meth:`install` path cannot fetch them.  This entry point takes the
+        slug, resolves it through the hub's native ``skillhub`` source --
+        official version, download URL and expected digest -- and then reuses
+        the same journal-wrapped hub transaction (archive defences, scanner,
+        risk gate, lockfile write) as every other market install.  Nothing is
+        downloaded at index-build time; bytes are fetched only here.
+        """
+
+        operation = "install-skillhub"
+        slug_text = str(slug or "").strip()
+        listing_id = f"skillhub:{slug_text}" if slug_text else "skillhub:"
+        if not slug_text or SKILLHUB_SLUG_RE.fullmatch(slug_text) is None:
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "SKILLHUB_SLUG_INVALID",
+                        "A SkillHub skill slug is required (letters, digits, '.', "
+                        "'_' or '-', at most 128 characters).",
+                        phase=DiagnosticPhase.CATALOG,
+                        blocking=True,
+                        hint=(
+                            "Pass the slug from the SkillHub skill URL: "
+                            "https://skillhub.cn/skills/<slug>."
+                        ),
+                    )
+                ],
+            )
+
+        # Download-and-install trigger is intrinsic to this path; the catalog
+        # risk gate cannot run because there is no market listing for the slug.
+        hits = ["T3:download-install"]
+        resolution_map: dict[str, Any] = {
+            "listing_id": listing_id,
+            "source": "skillhub",
+            "identifier": slug_text,
+        }
+        if not confirm_risk:
+            refused = self._refused(
+                operation,
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "CONFIRM_RISK_REQUIRED",
+                        f"Installing {listing_id} downloads and executes a "
+                        "third-party skill package.",
+                        phase=DiagnosticPhase.SECURITY,
+                        blocking=True,
+                        hint=(
+                            "Review the SkillHub skill page, then re-run with "
+                            "--confirm-risk to acknowledge the download-and-install risk."
+                        ),
+                        details={"triggers": list(hits)},
+                    )
+                ],
+                resolution=resolution_map,
+            )
+            refused.needs_confirmation = True
+            return refused
+
+        # Convergence first, exactly like install(): fold any interrupted hub
+        # transaction back to a deterministic state before resolving anything.
+        await self._recover_hub_transaction()
+
+        source = self._router.get_source("skillhub")
+        if source is None or not callable(getattr(source, "resolve", None)):
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "SOURCE_UNAVAILABLE",
+                        "The SkillHub source is not available in this build; the "
+                        "skill could not be resolved.",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                        hint="Check that the hub router ships the skillhub source.",
+                    )
+                ],
+                resolution=resolution_map,
+            )
+
+        try:
+            resolution = await source.resolve(slug_text)
+        except SkillSourceFetchError as exc:
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                list(exc.diagnostics),
+                resolution=resolution_map,
+            )
+        except Exception as exc:  # noqa: BLE001 - one slug must not crash the surface
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "SOURCE_RESOLUTION_FAILED",
+                        f"SkillHub resolution failed for {slug_text!r}: {exc}"[:500],
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                        hint=(
+                            "Retry; if the failure persists check network/proxy "
+                            "reachability of api.skillhub.cn and the slug spelling."
+                        ),
+                    )
+                ],
+                resolution=resolution_map,
+            )
+        if resolution is None:
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                [
+                    _diagnostic(
+                        "LISTING_NOT_FOUND",
+                        f"SkillHub has no skill with slug {slug_text!r}.",
+                        phase=DiagnosticPhase.SOURCE,
+                        blocking=True,
+                        hint="Check the slug on https://skillhub.cn.",
+                        details={"slug": slug_text},
+                    )
+                ],
+                resolution=resolution_map,
+            )
+
+        resolved_revision = str(getattr(resolution, "revision", "") or "")
+        resolved_digest = str(getattr(resolution, "expected_digest", "") or "")
+        resolution_map.update(
+            {
+                "revision": resolved_revision,
+                "digest": resolved_digest,
+                "digestMode": "artifact",
+                "artifactUrl": str(getattr(resolution, "artifact_url", "") or ""),
+                "homepage": f"https://skillhub.cn/skills/{slug_text}",
+            }
+        )
+        self._crash("prepared")
+
+        # The hub transaction fetches, normalises, scans and journals the
+        # archive; force=True is the download-and-install acknowledgement the
+        # user just gave via --confirm-risk.
+        hub_result = await self._install_via_journal(
+            slug_text, "skillhub", {}, {}, force=True
+        )
+        hub_diags = list(getattr(hub_result, "diagnostics", []) or [])
+
+        # Dangerous-scan gate (same acknowledgement token path as install()).
+        scan_gate = next(
+            (item for item in hub_diags if item.code == "SCAN_CONFIRMATION_REQUIRED"),
+            None,
+        )
+        if scan_gate is not None:
+            details = scan_gate.details or {}
+            token = str(details.get("confirmationToken", "")) or risk_confirmation_token(
+                source_id="skillhub",
+                resolved_identifier=str(
+                    details.get("resolvedIdentifier", "") or slug_text
+                ),
+                revision=str(details.get("immutableRevision", "") or resolved_revision),
+                artifact_digest=str(details.get("artifactDigest", "") or resolved_digest),
+                tree_digest=str(details.get("treeDigest", "") or ""),
+            )
+            hub_result = await self._install_via_journal(
+                slug_text, "skillhub", {}, {}, force=True, risk_confirmation=token
+            )
+            hub_diags = list(getattr(hub_result, "diagnostics", []) or [])
+            if any(item.code == "SCAN_CONFIRMATION_REQUIRED" for item in hub_diags):
+                refused = self._refused(
+                    operation,
+                    listing_id,
+                    None,
+                    hub_diags,
+                    resolution=resolution_map,
+                    hub_result=hub_result,
+                )
+                refused.needs_confirmation = True
+                refused.confirmation_token = token
+                return refused
+
+        if not getattr(hub_result, "success", False):
+            return self._refused(
+                operation,
+                listing_id,
+                None,
+                hub_diags
+                or [
+                    _diagnostic(
+                        "INSTALL_FAILED",
+                        str(getattr(hub_result, "message", "hub install failed"))[:500],
+                        phase=DiagnosticPhase.STORE,
+                        blocking=True,
+                    )
+                ],
+                resolution=resolution_map,
+                hub_result=hub_result,
+            )
+
+        # The SkillHub detail API carries no archive digest, so the hub's own
+        # lock entry is the only honest source for the installed byte digest.
+        # Backfill it after a successful transaction instead of inventing one.
+        lock_entry = self._hub_lock_entry(hub_result)
+        if lock_entry is not None:
+            artifact_sha = str(
+                getattr(lock_entry, "artifact_sha256", "")
+                or getattr(lock_entry, "sha256", "")
+            )
+            tree_sha = str(getattr(lock_entry, "tree_sha256", "") or "")
+            if artifact_sha:
+                resolved_digest = artifact_sha
+                resolution_map["digest"] = artifact_sha
+                resolution_map["digestMode"] = "artifact"
+            if tree_sha:
+                resolution_map["treeDigest"] = tree_sha
+
+        result = MarketOperationResult(
+            success=True,
+            operation=operation,
+            listing_id=listing_id,
+            kind=ListingKind.SKILL.value,
+            name=str(getattr(hub_result, "name", "") or slug_text),
+            install_id=str(getattr(hub_result, "install_id", "") or ""),
+            path=str(getattr(hub_result, "path", "") or ""),
+            unchanged=bool(getattr(hub_result, "unchanged", False)),
+            resolution=resolution_map,
+            diagnostics=hub_diags,
+            message=str(
+                getattr(hub_result, "message", "")
+                or f"Installed {listing_id} from SkillHub."
+            ),
+            hub_result=hub_result,
+        )
+        result.audit = write_market_audit_line(
+            op=operation,
+            listing=None,
+            listing_id=listing_id,
+            result="ok",
+            actor=self._actor,
+            resolution=resolution_map,
+            sha256=resolved_digest,
+            diagnostics=result.diagnostics,
+            extra={
+                "installId": result.install_id,
+                "riskAcknowledged": True,
+                "origin": "skillhub",
+                "homepage": f"https://skillhub.cn/skills/{slug_text}",
             },
         )
         self._crash("committed")

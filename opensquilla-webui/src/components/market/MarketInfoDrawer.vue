@@ -43,9 +43,9 @@
             <dt>{{ t('market.drawer.version') }}</dt>
             <dd>{{ listing.version }}</dd>
           </div>
-          <div v-if="listing.license">
+          <div>
             <dt>{{ t('market.drawer.license') }}</dt>
-            <dd>{{ listing.license }}</dd>
+            <dd data-testid="drawer-license">{{ licenseDisplay }}</dd>
           </div>
         </dl>
         <ul v-if="listing.tags && listing.tags.length" class="mk-drawer__tags">
@@ -244,6 +244,18 @@ const displayName = computed(() =>
   localizedListingTitle(props.listing, String(locale.value)) || props.listing?.id || '')
 const displaySummary = computed(() =>
   localizedListingField(props.listing, 'summary', String(locale.value)))
+
+// License display (t5): a real upstream license is shown verbatim; a missing,
+// blank or explicitly "unknown" license shows the source-site/package-LICENSE
+// disclaimer instead. The SkillHub read surface sends the literal "unknown"
+// sentinel when the public API publishes no license (backend skillhub.py:
+// `license_text or "unknown"`), so it maps to the disclaimer — the drawer never
+// implies an upstream license or a commercial-use endorsement.
+const licenseDisplay = computed(() => {
+  const raw = String(props.listing?.license ?? '').trim()
+  if (!raw || raw === 'unknown') return t('market.drawer.licenseUnknown')
+  return raw
+})
 
 const kindLabel = computed(() => {
   const kind = String(props.listing?.kind ?? '')

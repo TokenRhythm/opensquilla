@@ -1,4 +1,5 @@
-"""SPEC-006 write-path surfaces: ``sq market install / uninstall / outdated``.
+"""SPEC-006 write-path surfaces: ``sq market install / install-skillhub /
+uninstall / outdated``.
 
 These commands are thin adapters over :class:`opensquilla.market.transaction.M
 arketInstallService` (SPEC-004 §3): the service owns the cite protocol, the
@@ -160,6 +161,46 @@ def market_install(
     raise typer.Exit(_exit_code(result))
 
 
+@market_app.command("install-skillhub")
+def market_install_skillhub(
+    slug: str = typer.Argument(
+        ...,
+        help=(
+            "SkillHub skill slug from https://skillhub.cn/skills/<slug>. "
+            "SkillHub catalogue rows are metadata-only cards, so they install "
+            "only through this explicit official-market command."
+        ),
+    ),
+    confirm_risk: bool = typer.Option(
+        False,
+        "--confirm-risk",
+        help=(
+            "Acknowledge the download-and-install risk (T3) for this third-party "
+            "package. Mirrors the hub accepted_risk_override semantics."
+        ),
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Install one SkillHub skill by slug (official version + digest, audited)."""
+
+    result = _run(
+        _build_service(actor="cli", offline=True).install_skillhub(
+            slug, confirm_risk=confirm_risk
+        )
+    )
+    if not as_json:
+        # License boundary: the SkillHub API exposes no license field, so the
+        # market layer cannot vouch for the package's terms of use.
+        typer.secho(
+            "NOTE: this package's license is the LICENSE shipped inside the "
+            "package or published on SkillHub; OpenSquilla does not relicense it.",
+            fg=typer.colors.YELLOW,
+            err=True,
+        )
+    _emit(_envelope(result), as_json)
+    raise typer.Exit(_exit_code(result))
+
+
 @market_app.command("uninstall")
 def market_uninstall(
     listing_id: str = typer.Argument("", help="Listing id to remove."),
@@ -299,6 +340,14 @@ def market_index_build(
     out: str = typer.Option(
         "", "--out", help="Output directory (defaults to <home>/market/index)."
     ),
+    no_skillhub: bool = typer.Option(
+        False,
+        "--no-skillhub",
+        help=(
+            "Skip the SkillHub official market source (enabled by default as the "
+            "priority source, bounded to 100 listings per official category)."
+        ),
+    ),
     full: bool = typer.Option(
         False, "--full", help="Reserved for the incremental rule (SPEC-001 §5); v1 always builds full."
     ),
@@ -345,12 +394,16 @@ def market_index_build(
     # actually needs it, so an unmodified registry still builds the phase-A
     # bundled+local catalog offline.
     transport = GitHubTransport.with_default_https()
+    from opensquilla.market.sources.skillhub_http import default_https_get
+
     result = read_surface.build_index(
         source_roots=source,
         add_taps=add_tap,
         out_dir=None if not out else pathlib.Path(out),
         tap_fetcher=transport.fetch_tree,
         agency_blob_fetcher=transport.fetch_blob,
+        include_skillhub=not no_skillhub,
+        skillhub_http_get=default_https_get,
     )
     _emit_read(result, as_json)
     raise typer.Exit(0 if result.success else _EXIT_RUNTIME)
@@ -390,11 +443,85 @@ def market_info(
     raise typer.Exit(0 if result.success else _EXIT_RUNTIME)
 
 
+@market_app.command("add-linkee")
+def market_add_linkee(
+    ref: str = typer.Argument(
+        ...,
+        help=(
+            "One Linkee capability UUID or https://linkee.ac.cn detail URL "
+            "(single explicit entry only; bulk crawling is not supported)."
+        ),
+    ),
+    locale: str = typer.Option(
+        "zh-CN", "--locale", help="Locale sent with the one detail request."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Fetch one Linkee capability detail once and store its offline snapshot.
+
+    The snapshot lands in ``<home>/market/sources.json`` (``linkee`` table);
+    every later ``sq market index build`` reads it offline and emits a
+    metadata-only, non-installable skill listing.  To honour the user
+    agreement's ban on bulk crawling, this integration only performs an
+    explicit single-detail request (never bulk enumeration); package bodies
+    are not downloaded automatically and must be obtained from the source
+    site under its accompanying license.  The command therefore accepts only
+    one UUID or detail URL.
+    """
+
+    from opensquilla.market import read_surface
+
+    try:
+        path = read_surface.register_linkee(ref, locale=locale)
+    except ValueError as exc:
+        typer.secho(f"ERR --add-linkee: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(_EXIT_USAGE) from exc
+    payload = {"ok": True, "path": str(path), "ref": ref, "locale": locale}
+    notice = (
+        "NOTE: metadata-only snapshot; not installable. Obtain the package from "
+        "the Linkee source site under its accompanying license."
+    )
+    if as_json:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        # stdout stays pure JSON for scripts; the human notice goes to stderr.
+        typer.secho(notice, fg=typer.colors.YELLOW, err=True)
+    else:
+        typer.secho(
+            f"OK registered Linkee snapshot in {path}", fg=typer.colors.GREEN
+        )
+        typer.echo(notice)
+    raise typer.Exit(0)
+
+
+@market_app.command("remove-linkee")
+def market_remove_linkee(
+    ref: str = typer.Argument(
+        ..., help="Registered Linkee capability UUID (or its detail URL)."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Atomically remove one registered Linkee snapshot from sources.json."""
+
+    from opensquilla.market import read_surface
+
+    try:
+        path = read_surface.remove_linkee(ref)
+    except ValueError as exc:
+        typer.secho(f"ERR --remove-linkee: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(_EXIT_USAGE) from exc
+    payload = {"ok": True, "path": str(path), "ref": ref}
+    if as_json:
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        typer.secho(f"OK removed Linkee snapshot from {path}", fg=typer.colors.GREEN)
+    raise typer.Exit(0)
+
+
 @market_app.command("sources")
 def market_sources(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
-    """List registered sources (tap/agency/skill-pack/local/bundled) and the last build time."""
+    """List registered sources (skillhub/tap/agency/skill-pack/linkee/local/bundled) and the last build time."""
 
     from opensquilla.market import read_surface
 

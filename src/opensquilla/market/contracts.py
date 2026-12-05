@@ -101,6 +101,7 @@ __all__ = [
     "parse_listing",
     "risk_triggers",
     "select_source",
+    "source_priority",
 ]
 
 # --------------------------------------------------------------------------
@@ -975,7 +976,40 @@ class Listing:
         if "artifact" in payload and payload["artifact"] is not None and artifact is None:
             # The sub-object reported its own problem already.
             pass
-        if kind is not None and kind.installable_kind and artifact is None:
+        metadata_only = False
+        if source is not None and "metadataOnly" in source.extra:
+            declared = source.extra.get("metadataOnly")
+            if not isinstance(declared, bool):
+                sink.append(
+                    Diagnostic(
+                        "LISTING_METADATA_ONLY_INVALID",
+                        "source.metadataOnly must be a boolean when present (SPEC-001 §4)",
+                        field="source.metadataOnly",
+                        path=field_path("source.metadataOnly"),
+                        details={
+                            "found": declared
+                            if isinstance(declared, (bool, int, float, str))
+                            else None
+                        },
+                    )
+                )
+            elif declared and artifact is not None:
+                sink.append(
+                    Diagnostic(
+                        "LISTING_METADATA_ONLY_ARTIFACT_PRESENT",
+                        "a metadata-only listing must not carry an artifact (SPEC-001 §4)",
+                        field="artifact",
+                        path=field_path("artifact"),
+                    )
+                )
+            else:
+                metadata_only = declared
+        if (
+            kind is not None
+            and kind.installable_kind
+            and artifact is None
+            and not metadata_only
+        ):
             sink.append(
                 Diagnostic(
                     "LISTING_ARTIFACT_MISSING",
@@ -1120,9 +1154,12 @@ def is_installable(listing: Listing) -> bool:
 
     "Valid" means the artifact exists and carries a well-formed S-A sha256;
     a cite artifact is additionally checked for its pinned ref, which the
-    parser already enforces (I4).
+    parser already enforces (I4).  ``source.metadataOnly: true`` declares a
+    searchable snapshot with no payload, so it is never installable.
     """
 
+    if listing.source is not None and listing.source.extra.get("metadataOnly") is True:
+        return False
     if not listing.kind.installable_kind:
         return False
     artifact = listing.artifact
@@ -1505,6 +1542,14 @@ def select_source(listing: Listing) -> tuple[str, str]:
     if artifact is not None and artifact.mode is ArtifactMode.CITE:
         return "github", (artifact.ref or "")
     identifier = listing.source.identifier or ""
+    # SkillHub rows are metadata-only catalogue entries: the install path is
+    # the explicit ``sq market install-skillhub <slug>`` command, which resolves
+    # the slug through the hub's own ``skillhub`` source (official version and
+    # digest), so the preview must name that source instead of falling through
+    # to the cite→github default.
+    if identifier.startswith("skillhub:"):
+        slug = identifier[len("skillhub:") :].strip()
+        return "skillhub", slug or identifier
     # owner/repo[@ref] shapes are github; registry-style slugs are clawhub.
     if (
         listing.source.adapter is SourceAdapter.CITE
@@ -1516,6 +1561,37 @@ def select_source(listing: Listing) -> tuple[str, str]:
         source_id = "clawhub"
     resolved = (artifact.url or artifact.ref) if artifact is not None else ""
     return source_id, resolved
+
+
+#: Default search-ordering weight per source adapter.
+#:
+#: The official cloud market (SkillHub) is the preferred source, so its rows
+#: sort first; every other adapter keeps weight 0, which preserves the previous
+#: ``id``-only order for catalogs that carry no SkillHub rows.  The table lives
+#: here (not in ``sources``) because the read surface and the registry report
+#: need it without importing an adapter, and a listing only carries its adapter
+#: string.
+SOURCE_PRIORITIES: dict[str, int] = {
+    "skillhub": 100,
+}
+
+
+def source_priority(
+    adapter: str, *, priorities: Mapping[str, int] | None = None
+) -> int:
+    """The ordering weight of ``adapter`` (higher sorts first).
+
+    ``priorities`` lets a caller overlay a registry-configured weight (the
+    ``skillhub`` table's ``priority``); an adapter without a weight keeps the
+    historical ``id``-only order, so promoting the official market never
+    reshuffles the other sources against each other.
+    """
+
+    if priorities is not None:
+        override = priorities.get(adapter)
+        if isinstance(override, int):
+            return override
+    return SOURCE_PRIORITIES.get(adapter, 0)
 
 
 def risk_triggers(listing: Listing) -> list[str]:
