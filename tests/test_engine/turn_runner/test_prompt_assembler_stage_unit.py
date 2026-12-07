@@ -711,7 +711,8 @@ async def test_blocked_cross_provider_route_resolves_primary_selector_model() ->
 
 @pytest.mark.asyncio
 async def test_direct_model_wins_when_blocked_route_has_no_model_metadata() -> None:
-    selector = _StubSelector("custom", current_model="glm-5.3-flash")
+    """The pipeline's global recommendation must not mutate a Direct pin."""
+    selector = _StubSelector("custom", current_model="Qwen4-35B-A3B-oQ4e-mtp")
     selector.active_provider_id = "custom"
     selector.current_config.provider = "custom"
     selector.resolve_returns = _StubProvider("custom")

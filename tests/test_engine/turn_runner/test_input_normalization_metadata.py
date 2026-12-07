@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -112,6 +112,41 @@ async def test_prompt_assembler_passes_normalization_metadata_to_pipeline() -> N
 
     assert executor.requests[0].normalization_metadata == normalization_metadata
     assert executor.requests[0].normalization_metadata is normalization_metadata
+
+
+@pytest.mark.asyncio
+async def test_direct_model_threads_from_prompt_input_to_turn_context() -> None:
+    executor = _RecordingPipelineExecutor(turn=_make_turn())
+
+    await _make_stage(executor=executor).run(
+        replace(
+            _make_prompt_input(normalization_metadata=None),
+            model="Qwen4-35B-A3B-oQ4e-mtp",
+        )
+    )
+
+    assert executor.requests[0].model == "Qwen4-35B-A3B-oQ4e-mtp"
+
+
+@pytest.mark.asyncio
+async def test_pipeline_execution_adapter_forwards_direct_model() -> None:
+    runner = _RecordingRunner()
+    adapter = _TurnRunnerPipelineExecutionAdapter(cast(TurnRunner, runner))
+
+    await adapter.run_pipeline(
+        RunPipelineRequest(
+            runtime_message="runtime",
+            session_key="agent:main:s1",
+            provider="provider",
+            cloned_selector=None,
+            tool_defs=[],
+            base_prompt="base",
+            attachments=[],
+            model="Qwen4-35B-A3B-oQ4e-mtp",
+        )
+    )
+
+    assert runner.calls[0]["model"] == "Qwen4-35B-A3B-oQ4e-mtp"
 
 
 @pytest.mark.asyncio

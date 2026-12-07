@@ -95,6 +95,7 @@ class RunPipelineRequest:
     tool_defs: list[Any]
     base_prompt: str | tuple[str, str]
     attachments: list[dict[str, Any]]
+    model: str | None = None
     attachment_materialization: AttachmentMaterializationStats | None = None
     semantic_message: str | None = None
     # Process-local semantic hint used only by routing and skill retrieval.
@@ -571,6 +572,7 @@ class PromptAssemblerStage:
             base_prompt=base_prompt,
             additional_request_context_tokens=additional_request_context_tokens,
             attachments=inp.attachments,
+            model=inp.model,
             attachment_materialization=inp.attachment_materialization,
             semantic_message=inp.semantic_input,
             routing_hint=routing_hint,

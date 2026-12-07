@@ -10,8 +10,10 @@ log = structlog.get_logger(__name__)
 
 
 async def resolve_model(ctx: TurnContext) -> TurnContext:
-    """Read model from config.llm.model and apply to context."""
+    """Resolve the global model unless the caller supplied a direct pin."""
     if ctx.config is None:
+        return ctx
+    if ctx.model:
         return ctx
     llm_cfg = getattr(ctx.config, "llm", None)
     if llm_cfg and llm_cfg.model:
