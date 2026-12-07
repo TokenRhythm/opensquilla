@@ -2225,6 +2225,14 @@ const SEARCH_PROVIDER_CATALOG: SearchProviderCatalogEntry[] = [
     keyPlaceholder: 'BRAVE_SEARCH_API_KEY',
   },
   {
+    providerId: 'context',
+    label: 'Context.dev',
+    envKey: 'CONTEXT_DEV_API_KEY',
+    requiresApiKey: true,
+    note: 'Web search with query-relevant Highlights.',
+    keyPlaceholder: 'CONTEXT_DEV_API_KEY',
+  },
+  {
     providerId: 'tavily',
     label: 'Tavily',
     envKey: 'TAVILY_API_KEY',
@@ -3941,6 +3949,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   en: {
     duckduckgo: 'No key required. Good default for getting started.',
     bocha: 'Web search with inline summaries and freshness support.',
+    context: 'Web search with query-relevant Highlights.',
     brave: 'Managed search access with freshness support.',
     tavily: 'Freshness-oriented web search for current research.',
     exa: 'Semantic and content-oriented search for research workflows.',
@@ -3949,6 +3958,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   'zh-Hans': {
     duckduckgo: '无需密钥。适合入门的默认选项。',
     bocha: '带内联摘要和时效性支持的网络搜索。',
+    context: '使用查询相关 Highlights 的网络搜索。',
     brave: '带时效性支持的托管搜索访问。',
     tavily: '面向时效性的网络搜索，适合最新研究。',
     exa: '面向语义和内容的搜索，适合研究工作流。',
@@ -3957,6 +3967,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   ja: {
     duckduckgo: 'キー不要。始めるのに適したデフォルトです。',
     bocha: 'インライン要約と鮮度対応を備えたウェブ検索です。',
+    context: '検索内容に関連する Highlights を返すウェブ検索です。',
     brave: '鮮度対応を備えたマネージド検索アクセスです。',
     tavily: '最新の調査向けの、鮮度重視のウェブ検索です。',
     exa: '調査ワークフロー向けのセマンティック／コンテンツ指向検索です。',
@@ -3965,6 +3976,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   fr: {
     duckduckgo: 'Aucune clé requise. Bon choix par défaut pour démarrer.',
     bocha: 'Recherche web avec résumés en ligne et prise en charge de la fraîcheur.',
+    context: 'Recherche web avec extraits Highlights pertinents.',
     brave: 'Accès de recherche géré avec prise en charge de la fraîcheur.',
     tavily: 'Recherche web axée sur la fraîcheur pour la recherche actuelle.',
     exa: 'Recherche sémantique et orientée contenu pour les flux de recherche.',
@@ -3973,6 +3985,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   de: {
     duckduckgo: 'Kein Schlüssel erforderlich. Gute Voreinstellung für den Einstieg.',
     bocha: 'Websuche mit Inline-Zusammenfassungen und Aktualitätsunterstützung.',
+    context: 'Websuche mit relevanten Highlights.',
     brave: 'Verwalteter Suchzugriff mit Aktualitätsunterstützung.',
     tavily: 'Aktualitätsorientierte Websuche für aktuelle Recherche.',
     exa: 'Semantische und inhaltsorientierte Suche für Recherche-Workflows.',
@@ -3981,6 +3994,7 @@ const SEARCH_PROVIDER_NOTE_MESSAGES: Record<DesktopLocale, Record<string, string
   es: {
     duckduckgo: 'No se requiere clave. Buena opción predeterminada para empezar.',
     bocha: 'Búsqueda web con resúmenes en línea y soporte de actualidad.',
+    context: 'Búsqueda web con Highlights relevantes.',
     brave: 'Acceso de búsqueda gestionado con soporte de actualidad.',
     tavily: 'Búsqueda web orientada a la actualidad para investigación actual.',
     exa: 'Búsqueda semántica y orientada a contenido para flujos de investigación.',

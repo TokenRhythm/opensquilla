@@ -18,8 +18,12 @@ from opensquilla.search.types import (
 
 CredentialSource = Literal["configured", "configured_env", "spec_env", "none"]
 
-_GENERAL_TIE_BREAKER = ("bocha", "tavily", "iqs", "brave", "exa", "duckduckgo")
-_TECHNICAL_TIE_BREAKER = ("exa", "bocha", "brave", "tavily", "iqs", "duckduckgo")
+_GENERAL_TIE_BREAKER = (
+    "bocha", "tavily", "iqs", "brave", "exa", "context", "duckduckgo",
+)
+_TECHNICAL_TIE_BREAKER = (
+    "exa", "bocha", "brave", "tavily", "iqs", "context", "duckduckgo",
+)
 _FRESHNESS_TIE_BREAKER = ("bocha", "tavily", "iqs", "brave", "exa")
 
 
@@ -364,6 +368,7 @@ def _ensure_builtin_search_providers() -> None:
         "opensquilla.search.providers.iqs",
         "opensquilla.search.providers.tavily",
         "opensquilla.search.providers.brave",
+        "opensquilla.search.providers.context",
         "opensquilla.search.providers.exa",
         "opensquilla.search.providers.duckduckgo",
     ):
