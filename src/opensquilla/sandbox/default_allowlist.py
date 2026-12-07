@@ -23,6 +23,7 @@ DEFAULT_ALLOWLIST: dict[str, tuple[str, ...]] = {
         "html.duckduckgo.com",
         "duckduckgo.com",
         "api.bochaai.com",
+        "api.context.dev",
         "api.exa.ai",
         "api.tavily.com",
         "cloud-iqs.aliyuncs.com",

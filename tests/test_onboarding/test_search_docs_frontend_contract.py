@@ -21,6 +21,8 @@ def test_search_docs_describe_runtime_provider_matrix() -> None:
 
     for expected in [
         "Bocha",
+        "Context.dev",
+        "CONTEXT_DEV_API_KEY",
         "BOCHA_SEARCH_API_KEY",
         "Alibaba Cloud IQS",
         "IQS_SEARCH_API_KEY",
@@ -38,8 +40,8 @@ def test_search_docs_describe_runtime_provider_matrix() -> None:
     ]:
         assert expected in docs
 
-    assert '"duckduckgo", "bocha", "brave", "iqs", "tavily", or "exa"' in docs
-    assert "web search (DuckDuckGo, Bocha, Brave, IQS, Tavily, or Exa)" in docs
+    assert '"duckduckgo", "bocha", "brave", "context", "iqs", "tavily", or "exa"' in docs
+    assert "web search (DuckDuckGo, Bocha, Brave, Context.dev, IQS, Tavily, or Exa)" in docs
 
 
 def test_desktop_search_surfaces_use_shared_runtime_provider_catalog() -> None:
@@ -56,6 +58,8 @@ def test_desktop_search_surfaces_use_shared_runtime_provider_catalog() -> None:
         "TAVILY_API_KEY",
         "EXA_API_KEY",
         "Bocha",
+        "Context.dev",
+        "CONTEXT_DEV_API_KEY",
         "Alibaba Cloud IQS",
         "Tavily",
         "Exa",

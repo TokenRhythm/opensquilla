@@ -20,6 +20,7 @@ from opensquilla.search.registry import get_provider_spec
 _PROVIDER_API_URL_ATTRS = {
     "bocha": ("opensquilla.search.providers.bocha", "_API_URL"),
     "brave": ("opensquilla.search.providers.brave", "_API_URL"),
+    "context": ("opensquilla.search.providers.context", "_API_URL"),
     "duckduckgo": ("opensquilla.search.providers.duckduckgo", "_DDHTML_URL"),
     "exa": ("opensquilla.search.providers.exa", "_API_URL"),
     "iqs": ("opensquilla.search.providers.iqs", "_API_URL"),
