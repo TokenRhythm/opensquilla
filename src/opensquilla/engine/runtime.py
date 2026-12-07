@@ -10455,6 +10455,7 @@ class TurnRunner:
         tool_defs: list,
         base_prompt: str | tuple[str, str],
         attachments: list[dict],
+        session_model_pinned: bool = False,
         model: str | None = None,
         semantic_message: str | None = None,
         routing_hint: str | None = None,
@@ -10854,7 +10855,8 @@ class TurnRunner:
         )
         # A direct/session model is the baseline for model capacity as well as
         # provider execution. Router/ensemble turns keep the global baseline.
-        if self._session_model_pin_applies():
+        if model and session_model_pinned:
+            turn.metadata["session_model_pinned"] = True
             turn.model = model
         # Explicit instructions are mandatory, unlike optional pipeline steps.
         # Validate before routing can perform even an auxiliary model request.
@@ -11250,7 +11252,7 @@ class TurnRunner:
             turn.model
             and cloned_selector is not None
             and not fixed_baseline_ensemble
-            and not self._session_model_pin_applies()
+            and not turn.metadata.get("session_model_pinned", False)
         ):
             from opensquilla.engine.selector_override import (
                 apply_model_override,

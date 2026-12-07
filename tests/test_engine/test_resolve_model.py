@@ -18,6 +18,7 @@ async def test_direct_model_survives_global_model_resolution() -> None:
         model="Qwen4-35B-A3B-oQ4e-mtp",
         tool_defs=[],
         system_prompt="",
+        metadata={"session_model_pinned": True},
     )
 
     await resolve_model(turn)

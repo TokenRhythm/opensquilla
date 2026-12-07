@@ -370,6 +370,9 @@ class _RecordingRunner:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
+    def _session_model_pin_applies(self) -> bool:
+        return True
+
     async def _run_pipeline(
         self,
         message,

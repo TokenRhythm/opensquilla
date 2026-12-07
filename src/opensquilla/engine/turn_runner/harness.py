@@ -320,6 +320,9 @@ class _TurnRunnerPipelineExecutionAdapter(PipelineExecutionPort):
 
         kwargs: dict[str, Any] = {
             "model": request.model,
+            "session_model_pinned": (
+                bool(request.model) and self._runner._session_model_pin_applies()
+            ),
             "semantic_message": request.semantic_message,
             "routing_hint": request.routing_hint,
             "additional_request_context_tokens": request.additional_request_context_tokens,
