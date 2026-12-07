@@ -710,6 +710,35 @@ async def test_blocked_cross_provider_route_resolves_primary_selector_model() ->
 
 
 @pytest.mark.asyncio
+async def test_direct_model_wins_when_blocked_route_has_no_model_metadata() -> None:
+    selector = _StubSelector("custom", current_model="glm-5.3-flash")
+    selector.active_provider_id = "custom"
+    selector.current_config.provider = "custom"
+    selector.resolve_returns = _StubProvider("custom")
+    executor = _RecordingPipelineExecutor(
+        turn=_make_turn(
+            metadata={
+                "routed_provider": "volcengine_coding_plan_anthropic",
+                "routed_provider_blocked": "cross_provider_tiers_disabled",
+            },
+            model="glm-5.3-flash",
+        ),
+        provider=_StubProvider("custom"),
+    )
+
+    out = await _make_stage(executor=executor).run(
+        _make_input(
+            cloned_selector=selector,
+            model="Qwen4-35B-A3B-oQ4e-mtp",
+        )
+    )
+
+    assert selector.overridden_models == ["Qwen4-35B-A3B-oQ4e-mtp"]
+    assert out.output.resolved_model == "Qwen4-35B-A3B-oQ4e-mtp"
+    assert out.output.turn.metadata["executed_model"] == "Qwen4-35B-A3B-oQ4e-mtp"
+
+
+@pytest.mark.asyncio
 async def test_explicit_model_override_reconciles_routed_model_and_clears_savings() -> None:
     selector = _StubSelector("sel", current_model="claude-opus-4.5")
     selector.resolve_returns = _StubProvider("routed")

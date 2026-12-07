@@ -783,6 +783,39 @@ def test_explicit_primary_model_can_override_a_blocked_routed_choice() -> None:
     assert metadata["executed_model"] == "qwen/qwen3.7-plus"
 
 
+def test_explicit_model_override_ignores_blocked_choice_without_routed_model() -> None:
+    """A Direct selection is not the blocked Router choice, even when its
+    recommendation metadata has already been dropped."""
+    selector = ModelSelector(
+        SelectorConfig(
+            primary=ProviderConfig(
+                "custom",
+                "glm-5.3-flash",
+                api_key="local-key",
+                base_url="http://127.0.0.1:11433/v1",
+            )
+        )
+    )
+    metadata = {
+        "routing_applied": True,
+        "routed_provider": "volcengine_coding_plan_anthropic",
+        "routed_provider_blocked": "cross_provider_tiers_disabled",
+    }
+
+    provider = apply_model_override(
+        selector,
+        "Qwen4-35B-A3B-oQ4e-mtp",
+        turn_metadata=metadata,
+        realign_routed_model=True,
+    )
+
+    assert provider is not None
+    assert selector.current_config.provider == "custom"
+    assert selector.current_config.model == "Qwen4-35B-A3B-oQ4e-mtp"
+    assert metadata["executed_provider"] == "custom"
+    assert metadata["executed_model"] == "Qwen4-35B-A3B-oQ4e-mtp"
+
+
 # ---------------------------------------------------------------------------
 # R2: provider-bound state never crosses providers
 # ---------------------------------------------------------------------------

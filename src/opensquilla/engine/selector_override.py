@@ -922,7 +922,7 @@ def apply_model_override(
     active_provider = str(getattr(selector, "active_provider_id", "") or "").strip().lower()
     routed_model = str(turn_metadata.get("routed_model") or "").strip()
     blocked_choice_is_still_requested = (
-        not realign_routed_model or not routed_model or model == routed_model
+        not realign_routed_model and (not routed_model or model == routed_model)
     )
     if (
         turn_metadata.get("routed_provider_blocked")
