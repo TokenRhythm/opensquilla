@@ -76,7 +76,7 @@ class ContextSearchProvider:
             )
         data = await self._request(query, max_results)
         results = _results(data, max_results)
-        data = None
+        del data
         if results is None:
             raise SearchProviderError(
                 self.name, "parse", "Context returned invalid or partial search results."
