@@ -654,6 +654,55 @@ def _resolve_and_record_execution(
     return provider
 
 
+class SessionExecutionMismatchError(RuntimeError):
+    """The final executed provider/model contradicts the session's direct
+    selection — a blocked-route veto, an override seam, or a rewrite stage
+    changed the pair the session row declared authoritative for this turn."""
+
+
+def assert_session_execution_boundary(
+    turn_metadata: dict[str, Any],
+    *,
+    session_model: str,
+    session_provider: str,
+) -> None:
+    """Fail loudly when a direct-mode turn would execute a provider/model pair
+    other than the session's own selection.
+
+    In direct mode the session provider/model row is authoritative: the user
+    pinned that exact pair and no routed tier is in force.  Called immediately
+    after the explicit-override site resolves the selector — the last boundary
+    before the chat HTTP call where the session authority is still known — so a
+    blocked-route veto, an override seam, or a rewrite stage that silently
+    changed the pair (#2097) raises instead of sending the wrong model with
+    plausible-looking usage records.  A rewrite stage after the selector can
+    still change both (``provider_after_rewrite`` exists because of it), so the
+    check runs against the stamped ``executed_*`` values, not the selector.
+
+    Routed executions skip the check: a routed tier legitimately replaces the
+    session provider, and sanctioned fallbacks after this boundary are recorded
+    through their own metadata.  Provider ids compare case-insensitively (the
+    registry normalizes them); model ids stay exact.
+    """
+    if turn_metadata.get("routed_provider_applied"):
+        return
+    executed_provider = (
+        str(turn_metadata.get("executed_provider") or "").strip().lower()
+    )
+    executed_model = str(turn_metadata.get("executed_model") or "").strip()
+    expected_provider = str(session_provider or "").strip().lower()
+    expected_model = str(session_model or "").strip()
+    if executed_provider != expected_provider or executed_model != expected_model:
+        raise SessionExecutionMismatchError(
+            "Direct-mode session boundary violation: session row declares "
+            f"provider={expected_provider!r} model={expected_model!r} but the "
+            f"turn would execute provider={executed_provider!r} "
+            f"model={executed_model!r} "
+            f"(routed_provider_blocked="
+            f"{turn_metadata.get('routed_provider_blocked')!r})"
+        )
+
+
 def _disable_selector_provider_state_replay(
     selector: Any,
     turn_metadata: dict[str, Any],

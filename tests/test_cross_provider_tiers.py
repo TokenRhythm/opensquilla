@@ -11,8 +11,12 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from opensquilla.engine.selector_override import (
+    SessionExecutionMismatchError,
     apply_model_override,
+    assert_session_execution_boundary,
     cross_provider_tier_config,
     resolve_strict_router_fallback_chain,
     resolve_tier_provider_config,
@@ -814,6 +818,83 @@ def test_explicit_model_override_ignores_blocked_choice_without_routed_model() -
     assert selector.current_config.model == "Qwen4-35B-A3B-oQ4e-mtp"
     assert metadata["executed_provider"] == "custom"
     assert metadata["executed_model"] == "Qwen4-35B-A3B-oQ4e-mtp"
+
+
+def test_same_endpoint_override_no_silent_404_regression() -> None:
+    """Same endpoint serves both the routed and the direct model (#2097).
+
+    A global 404 never fires when the pinned model is offered by the same
+    custom endpoint that already serves the routed tier, so the original
+    wrong-model silent failure is invisible at the transport layer.  The
+    session-boundary assertion must still confirm that a direct override on
+    the same endpoint executes exactly the session's own pair.
+    """
+    selector = ModelSelector(
+        SelectorConfig(
+            primary=ProviderConfig(
+                "custom",
+                "glm-5.3-flash",
+                api_key="local-key",
+                base_url="http://127.0.0.1:11433/v1",
+            )
+        )
+    )
+    metadata: dict[str, object] = {
+        "routing_applied": True,
+        "routed_provider": "custom",
+        "routed_provider_blocked": "cross_provider_tiers_disabled",
+    }
+
+    provider = apply_model_override(
+        selector,
+        "Qwen4-35B-A3B-oQ4e-mtp",
+        turn_metadata=metadata,
+        realign_routed_model=True,
+    )
+
+    assert provider is not None
+    assert_session_execution_boundary(
+        metadata,
+        session_model="Qwen4-35B-A3B-oQ4e-mtp",
+        session_provider="custom",
+    )
+
+
+def test_session_boundary_raises_on_mismatch() -> None:
+    metadata = {
+        "executed_provider": "custom",
+        "executed_model": "glm-5.3-flash",
+        "routed_provider_applied": False,
+    }
+    with pytest.raises(SessionExecutionMismatchError, match="boundary violation"):
+        assert_session_execution_boundary(
+            metadata,
+            session_model="Qwen4-35B-A3B-oQ4e-mtp",
+            session_provider="custom",
+        )
+
+
+def test_session_boundary_skips_routed_execution() -> None:
+    """A routed turn legitimately executes a different pair — no false alarm."""
+    metadata = {
+        "executed_provider": "glm",
+        "executed_model": "glm-5.3-flash",
+        "routed_provider_applied": True,
+    }
+    assert_session_execution_boundary(
+        metadata,
+        session_model="Qwen4-35B-A3B-oQ4e-mtp",
+        session_provider="custom",
+    )
+
+
+def test_session_boundary_normalizes_provider_case() -> None:
+    metadata = {"executed_provider": "Custom", "executed_model": "Qwen4-35B-A3B-oQ4e-mtp"}
+    assert_session_execution_boundary(
+        metadata,
+        session_model="Qwen4-35B-A3B-oQ4e-mtp",
+        session_provider="custom",
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -644,8 +644,18 @@ class PromptAssemblerStage:
         # 6. Effective runtime message + selector override / fallback wrap
         effective_runtime_message = getattr(turn, "message", inp.runtime_message)
         if inp.model and inp.cloned_selector is not None:
-            from opensquilla.engine.selector_override import apply_model_override
+            from opensquilla.engine.selector_override import (
+                apply_model_override,
+                assert_session_execution_boundary,
+            )
 
+            # The selector's pre-override config IS the session row: it was
+            # resolved for this session, and the override below may only swap
+            # the model, never the provider pair. Capture the identity before
+            # the override so the boundary can catch a drift introduced by a
+            # blocked-route veto, an override seam, or a rewrite stage (#2097).
+            pre_override_config = getattr(inp.cloned_selector, "current_config", None)
+            session_provider_id = str(getattr(pre_override_config, "provider", "") or "")
             prior_route_model = str(
                 turn.metadata.get("routed_model") or getattr(turn, "model", "") or ""
             )
@@ -660,6 +670,14 @@ class PromptAssemblerStage:
                 turn_metadata=turn.metadata,
                 realign_routed_model=True,
                 explicit_capacity_override=True,
+            )
+            # Direct-mode boundary: fail loudly when the resolved execution
+            # drifts away from the session row — nothing downstream of the
+            # chat HTTP call can catch a same-endpoint mismatch (#2097).
+            assert_session_execution_boundary(
+                turn.metadata,
+                session_model=inp.model,
+                session_provider=session_provider_id,
             )
             if prior_route_model != turn.metadata.get("executed_model") or (
                 prior_route_provider
