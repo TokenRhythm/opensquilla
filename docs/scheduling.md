@@ -96,6 +96,7 @@ Useful targets:
 | Target | Use when |
 | --- | --- |
 | `isolated` | Each scheduled run should stand alone. |
+| `current` | Continue the bound chat's conversation context, not its live tools or browser attachment. |
 | `session` | You want to deliver into a specific session configured by the runtime surface. |
 | `main` | You want a system event for the main session. |
 
@@ -108,6 +109,23 @@ opensquilla cron add \
   --text "Check for urgent channel updates" \
   --name urgent-update-check
 ```
+
+## Desktop Browser and scheduled runs
+
+Scheduled agent jobs, including **Run Now** and the `current` target, run
+unattended. A bound chat does not grant access to its live Desktop Browser.
+Run the browser step interactively from the target chat in Desktop, or use
+scheduled tools that do not depend on Desktop Browser.
+
+Enable **Requires Desktop Browser** in the Cron editor's runtime settings to
+have a browser-dependent job report a failed run before starting the agent.
+For the Gateway API, send the optional Boolean `requiresDesktopBrowser: true`
+with `payloadKind: "agent_turn"` in `cron.create` or `cron.update`. Omit it for
+normal jobs; set it to false to clear an existing requirement. This flag
+does not grant browser access. If the flag is omitted, existing job behavior
+does not change. The scheduler does not infer browser requirements from the
+prompt or a tool error: a job may use a permitted fallback if its browser step
+was optional.
 
 ## Delivery
 

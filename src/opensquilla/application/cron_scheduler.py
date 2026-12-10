@@ -35,6 +35,7 @@ class CronJobMutationValues(TypedDict, total=False):
     prompt: str
     message: str
     payloadKind: str
+    requiresDesktopBrowser: bool
     agentId: str
     workspaceId: str
     workspace_id: str

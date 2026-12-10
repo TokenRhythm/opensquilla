@@ -3185,6 +3185,8 @@
       "modeSystemEvent": "Evento del sistema (principal)",
       "agentId": "ID del agente",
       "sessionTarget": "Sesión de destino",
+      "requiresDesktopBrowser": "Requiere el navegador de escritorio",
+      "requiresDesktopBrowserHint": "Las tareas programadas no pueden usar el navegador de escritorio, ni siquiera en el chat actual. Si se activa esta opción, la ejecución falla antes de iniciar el agente.",
       "targetMain": "Sesión principal del agente",
       "targetCurrent": "Sesión de chat actual",
       "targetIsolated": "Sesión cron aislada",

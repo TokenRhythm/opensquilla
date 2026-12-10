@@ -40,6 +40,7 @@ export function useCronForm(scheduler: CronScheduler, options: UseCronFormOption
     at: '',
     tz: '',
     payloadKind: 'agent_turn',
+    requiresDesktopBrowser: false,
     agentId: 'main',
     workspaceId: '',
     workspaceRequired: false,
@@ -122,6 +123,7 @@ export function useCronForm(scheduler: CronScheduler, options: UseCronFormOption
     form.workspaceRequired = tpl.requiresWorkspace === true ||
       ['weekly-report', 'project-risk', 'knowledge-review'].includes(form.templateId)
     form.payloadKind = payloadKind
+    form.requiresDesktopBrowser = job?.requiresDesktopBrowser === true
     form.sessionTarget = sessionTarget
     form.targetSessionKey = job ? jobSessionKey(job) : (tpl.targetSessionKey || activeChatSessionKey() || '')
     form.every = form.type === 'every' ? (job ? (job.scheduleRaw || job.schedule_raw || '') : String(tpl.every_seconds || '')) : ''
@@ -249,6 +251,9 @@ export function useCronForm(scheduler: CronScheduler, options: UseCronFormOption
       text: form.message.trim(),
       workspaceId: form.workspaceId.trim(),
       templateId: form.templateId,
+    }
+    if (payloadKind === 'agent_turn' && (form.requiresDesktopBrowser || editingJob.value?.requiresDesktopBrowser)) {
+      payload.requiresDesktopBrowser = form.requiresDesktopBrowser
     }
     if (payloadKind === 'agent_turn' && form.workspaceRequired && !form.workspaceId.trim()) {
       rejectField('workspaceId', t('cronSkills.form.toastWorkspaceRequired'))
