@@ -20,7 +20,11 @@ from opensquilla.scheduler.delivery import (
     strip_reply_directives,
 )
 from opensquilla.scheduler.heartbeat_loop import DEFAULT_HEARTBEAT_PROMPT
-from opensquilla.scheduler.payloads import payload_agent_id, payload_text
+from opensquilla.scheduler.payloads import (
+    payload_agent_id,
+    payload_requires_desktop_browser,
+    payload_text,
+)
 from opensquilla.scheduler.types import (
     CronJob,
     CronWakeMode,
@@ -38,6 +42,11 @@ from opensquilla.session.terminal_reply import (
 from opensquilla.tools.types import ToolContext
 
 log = structlog.get_logger(__name__)
+
+_DESKTOP_BROWSER_UNAVAILABLE = (
+    "Desktop Browser is unavailable to scheduled tasks. "
+    "Run the browser step interactively in Desktop."
+)
 
 WorkspaceResolver = Callable[[str], tuple[str | None, bool]]
 DefaultElevatedResolver = Callable[[], str | None]
@@ -263,6 +272,19 @@ def make_agent_run_handler(
 
     async def agent_run_handler(job: CronJob) -> HandlerResult:
         session_key = _resolve_session_key(job)
+
+        if payload_requires_desktop_browser(job.payload):
+            # An existing chat supplies history, not a live Desktop attachment.
+            # Stop before admitting an agent turn or writing its prompt.
+            await delivery_chain.deliver(
+                job,
+                result_text=_DESKTOP_BROWSER_UNAVAILABLE,
+                success=False,
+                summary=_DESKTOP_BROWSER_UNAVAILABLE,
+                session_key=session_key,
+                route_envelope=build_reply_rendezvous_envelope(job, session_key),
+            )
+            raise RuntimeError(_DESKTOP_BROWSER_UNAVAILABLE)
 
         turn_runner = turn_runner_ref() if turn_runner_ref else None
         task_runtime = task_runtime_ref() if task_runtime_ref else None

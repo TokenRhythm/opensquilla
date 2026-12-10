@@ -12,6 +12,7 @@ export interface CronJobMutation {
   enabled: boolean
   schedule?: CronSchedule
   payloadKind: string
+  requiresDesktopBrowser?: boolean
   agentId: string
   sessionTarget: string
   text: string

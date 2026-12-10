@@ -45,13 +45,16 @@ from opensquilla.sandbox.run_mode_policy import (
     principal_has_host_execute,
 )
 from opensquilla.scheduler.payloads import (
+    AGENT_TURN_KIND,
     REMINDER_KIND,
+    REQUIRES_DESKTOP_BROWSER,
     SYSTEM_EVENT_KIND,
     make_agent_turn_payload,
     make_reminder_payload,
     make_system_event_payload,
     payload_agent_id,
     payload_kind,
+    payload_requires_desktop_browser,
     payload_text,
 )
 from opensquilla.scheduler.schedule_normalizer import (
@@ -123,6 +126,11 @@ def _job_to_wire(j: Any) -> dict[str, Any]:
         "message": text,
         "text": text,
         "payloadKind": kind,
+        **(
+            {REQUIRES_DESKTOP_BROWSER: True}
+            if kind == AGENT_TURN_KIND and payload_requires_desktop_browser(payload)
+            else {}
+        ),
         "agentId": payload_agent_id(payload, "main"),
         "workspaceId": payload.get("_workspace_id", ""),
         "workspaceName": payload.get("_workspace_name", ""),
@@ -525,7 +533,7 @@ def _build_payload(
     session_target: SessionTarget,
     *,
     require_text: bool = True,
-) -> tuple[str, dict[str, str]]:
+) -> tuple[str, dict[str, Any]]:
     raw_text = params.get("text")
     if raw_text is None:
         raw_text = params.get("prompt")
@@ -536,6 +544,11 @@ def _build_payload(
     if not isinstance(kind, str) or not kind:
         kind = SYSTEM_EVENT_KIND if session_target == SessionTarget.MAIN else REMINDER_KIND
     agent_id = params.get("agentId", "main")
+    required = params.get(REQUIRES_DESKTOP_BROWSER, False)
+    if not isinstance(required, bool):
+        raise ValueError(f"{REQUIRES_DESKTOP_BROWSER} must be a boolean")
+    if required and kind != AGENT_TURN_KIND:
+        raise ValueError(f"{REQUIRES_DESKTOP_BROWSER} requires an agent_turn payload")
     if require_text and not text.strip():
         raise ValueError("Cron text is required")
     if kind == SYSTEM_EVENT_KIND:
@@ -548,7 +561,7 @@ def _build_payload(
         return kind, make_reminder_payload(text, agent_id)
     if session_target == SessionTarget.MAIN:
         raise ValueError("payloadKind='agent_turn' cannot use sessionTarget='main'")
-    return kind, make_agent_turn_payload(text, agent_id)
+    return kind, make_agent_turn_payload(text, agent_id, requires_desktop_browser=required)
 
 
 def _handler_key_for_payload_kind(kind: str) -> str:
@@ -792,6 +805,7 @@ async def _update_cron_job(
             "prompt",
             "message",
             "payloadKind",
+            REQUIRES_DESKTOP_BROWSER,
             "agentId",
             "sessionTarget",
             "targetSessionKey",
@@ -825,6 +839,12 @@ async def _update_cron_job(
                 ),
             ),
         }
+        if REQUIRES_DESKTOP_BROWSER in params:
+            merged_params[REQUIRES_DESKTOP_BROWSER] = params[REQUIRES_DESKTOP_BROWSER]
+        elif merged_params["payloadKind"] == AGENT_TURN_KIND:
+            merged_params[REQUIRES_DESKTOP_BROWSER] = payload_requires_desktop_browser(
+                current_job.payload,
+            )
         session_target = _resolve_session_target(merged_params)
         if session_target == SessionTarget.MAIN:
             merged_params["targetSessionKey"] = params.get(

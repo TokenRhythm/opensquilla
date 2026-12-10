@@ -667,6 +667,60 @@ async def test_rpc_update_current_session_job_preserves_existing_binding() -> No
     assert result["prompt"] == "drink more water"
 
 
+async def test_required_desktop_browser_round_trips_through_cron_rpc() -> None:
+    scheduler = _FakeScheduler()
+    ctx = RpcContext(conn_id="test", cron_scheduler=scheduler)
+    created = await _handle_cron_add(
+        {
+            "name": "Browser check",
+            "expression": "*/5 * * * *",
+            "payloadKind": AGENT_TURN_KIND,
+            "sessionTarget": "current",
+            "sessionKey": SESSION_KEY,
+            "text": "Check updates",
+            "requiresDesktopBrowser": True,
+        },
+        ctx,
+    )
+    assert created["requiresDesktopBrowser"] is True
+    scheduler.job = await scheduler.add_job(**scheduler.added)
+    assert scheduler.job.payload["requiresDesktopBrowser"] is True
+
+    edited = await _handle_cron_update({"id": "drink", "text": "Another update"}, ctx)
+
+    assert edited["requiresDesktopBrowser"] is True
+    assert edited["targetSessionKey"] == SESSION_KEY
+    assert scheduler.job.payload["requiresDesktopBrowser"] is True
+    cleared = await _handle_cron_update({"id": "drink", "requiresDesktopBrowser": False}, ctx)
+    assert "requiresDesktopBrowser" not in cleared
+    assert "requiresDesktopBrowser" not in scheduler.job.payload
+
+
+@pytest.mark.parametrize("bad", ["true", 1, None])
+def test_desktop_browser_requirement_requires_a_boolean(bad) -> None:
+    with pytest.raises(ValueError, match="requiresDesktopBrowser must be a boolean"):
+        _build_payload(
+            {
+                "text": "Check updates",
+                "payloadKind": AGENT_TURN_KIND,
+                "requiresDesktopBrowser": bad,
+            },
+            SessionTarget.ISOLATED,
+        )
+
+
+def test_static_reminder_cannot_declare_desktop_browser_requirement() -> None:
+    with pytest.raises(ValueError, match="requires an agent_turn payload"):
+        _build_payload(
+            {
+                "text": "Check updates",
+                "payloadKind": REMINDER_KIND,
+                "requiresDesktopBrowser": True,
+            },
+            SessionTarget.ISOLATED,
+        )
+
+
 @pytest.mark.asyncio
 async def test_rpc_update_job_round_trips_tool_policy() -> None:
     current_job = CronJob(
