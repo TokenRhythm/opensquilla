@@ -93,7 +93,14 @@ useDialogA11y(modalRef, isOpen, onCancel, { initialFocus })
   position: fixed;
   right: 0;
   top: 0;
-  z-index: 1100;
+  /* Dedicated confirm layer. Must sit above every modal overlay (1100: the
+     expert picker stays open while the install risk gate asks for confirm),
+     above drawers (1200: SkillsAddDrawer, SandboxSetupDialog) and above fixed
+     dropdown menus (1300: ControlSelect.__menu). 1300 itself is taken, so an
+     equal-z confirm could again be painted over by a later teleport anchor.
+     Transient context-menu backdrops (10000) and workbench tab previews
+     (10001+) intentionally remain on top; ToastHost (1000) stays below. */
+  z-index: 1400;
 }
 
 .modal {

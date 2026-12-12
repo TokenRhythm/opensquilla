@@ -38,7 +38,7 @@ import re
 import shutil
 import tempfile
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -46,9 +46,11 @@ from typing import Any, Iterable, Mapping, Sequence
 import yaml
 
 from opensquilla.agent_ids import normalize_agent_id
-from opensquilla.market.contracts import Listing, ListingKind
+from opensquilla.market.contracts import ArtifactMode, Listing, ListingKind
+from opensquilla.market.home import market_home
 from opensquilla.market.transaction import (
     MarketOperationResult,
+    gateway_config_target,
     write_market_audit_line,
 )
 
@@ -83,6 +85,8 @@ SOUL_CARD_BUDGET_BYTES = 1024
 
 PERSONAS_DIRNAME = "personas"
 ACTIVATIONS_FILENAME = "activations.json"
+#: SPEC-008 §2.6: pinned cite persona bodies cached under ``<market dir>``.
+PERSONA_CACHE_DIRNAME = "persona-cache"
 
 # -- diagnostic codes (market-owned; the hub enum is never extended) ---------
 AGENT_REGISTRY_UNAVAILABLE = "AGENT_REGISTRY_UNAVAILABLE"
@@ -93,6 +97,7 @@ TEAM_MEMBER_BROKEN_LINK = "TEAM_MEMBER_BROKEN_LINK"
 CONTRACT_UNKNOWN_MEMBER = "CONTRACT_UNKNOWN_MEMBER"
 PERSONA_DIGEST_MISMATCH = "PERSONA_DIGEST_MISMATCH"
 PERSONA_SOURCE_UNAVAILABLE = "PERSONA_SOURCE_UNAVAILABLE"
+PERSONA_FETCH_UNAVAILABLE = "PERSONA_FETCH_UNAVAILABLE"
 AGENT_CREATE_FAILED = "AGENT_CREATE_FAILED"
 AGENT_ALREADY_ABSENT = "AGENT_ALREADY_ABSENT"
 NOT_INSTALLED = "NOT_INSTALLED"
@@ -636,6 +641,358 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# ---------------------------------------------------------------------------
+# Pinned cite persona bodies (§2.2 adapters + §2.6 precondition, R3-safe)
+# ---------------------------------------------------------------------------
+
+
+def default_cite_transport() -> Any:
+    """The market's own pinned transport, used to materialize persona bodies.
+
+    Reuses the exact :class:`GitHubTransport` the tap/agency adapters already
+    fetch trees and blobs with (``cli/market_cmd.py`` wiring) -- no second HTTP
+    client is introduced.  ``None`` means "no transport configured", which
+    refuses activation with an actionable diagnostic instead of skipping.
+    """
+
+    try:
+        from opensquilla.market.sources.github_transport import GitHubTransport
+    except ImportError:  # pragma: no cover - transport ships with the package
+        return None
+    try:
+        return GitHubTransport.with_default_https()
+    except ValueError:  # pragma: no cover - token/config parse failure
+        return None
+
+
+def _git_blob_sha1(content: bytes) -> str:
+    """Git blob object id of a body (``git hash-object`` semantics)."""
+
+    header = b"blob " + str(len(content)).encode("ascii") + b"\x00"
+    return hashlib.sha1(header + content).hexdigest()
+
+
+def _cite_persona_ref(listing: Listing) -> str:
+    """Pinned cite ref of a persona listing (``""`` for local/bundle rows)."""
+
+    artifact = listing.artifact
+    if artifact is None or artifact.mode is not ArtifactMode.CITE:
+        return ""
+    return str(artifact.ref or "").strip()
+
+
+def _cite_ref_path(ref: str) -> str:
+    """Path component of a pinned cite ref (``owner/repo@commit:path``)."""
+
+    _, sep, path = str(ref or "").partition(":")
+    return path.strip() if sep else ""
+
+
+def _cited_relative_path(path: str) -> str:
+    """Normalize a repo-relative cite path; ``""`` when unsafe/empty.
+
+    Containment (F8): the path component of a pinned ref is index data, and on
+    Windows a drive-anchored segment makes ``Path.__truediv__`` reset to that
+    drive, escaping the persona cache root.  Every spelling the hub archive
+    layer rejects (absolute, UNC, ``C:`` drive, ``..``, NUL/control chars,
+    reserved devices, trailing dots/spaces) is refused here by reusing
+    :func:`opensquilla.market.contracts.normalize_relative_posix_path`; the
+    returned value is the NFC-normalized relative POSIX spelling.
+    """
+
+    from opensquilla.market.contracts import normalize_relative_posix_path
+
+    raw = str(path or "").strip()
+    if not raw or raw.startswith(("/", "\\")):
+        return ""
+    try:
+        normalized = normalize_relative_posix_path(raw)
+    except ValueError:
+        return ""
+    return str(normalized)
+
+
+def _tree_once(result: Any) -> tuple[list[tuple[str, str]], str]:
+    """Normalize a ``(entries, error)`` tree fetch into ``(entries, error)``."""
+
+    try:
+        entries, error = result
+    except (TypeError, ValueError):
+        return [], "the pinned tree could not be fetched"
+    clean = [
+        (str(entry_path), str(blob_sha))
+        for entry_path, blob_sha in (entries or [])
+        if entry_path and blob_sha
+    ]
+    return clean, str(error or "")
+
+
+class CitePersonaCache:
+    """Materialize persona markdown for pinned cite listings (§2.2/§2.6).
+
+    The body is fetched through the *same* pinned transport the agency/tap
+    adapters use, never through a new client, and is written into a
+    market-owned, commit-addressed cache
+    ``<market dir>/persona-cache/<owner>/<repo>/<commit>/<path>``.  A pinned
+    commit is immutable, so a cached body is final: re-activation works fully
+    offline once cached.  Every cache write is terminal (temp file + replace);
+    a fetch failure leaves the cache untouched.
+    """
+
+    def __init__(self, root: Path, *, transport: Any = None) -> None:
+        self._root = Path(root)
+        self._transport = transport
+        self._trees: dict[tuple[str, str], tuple[list[tuple[str, str]], str]] = {}
+
+    @property
+    def root(self) -> Path:
+        return self._root
+
+    def path_for(self, ref: str) -> Path:
+        """Deterministic cache path for a pinned ref (no filesystem access)."""
+
+        from opensquilla.market.sources.base import materialize_cite_ref
+
+        owner, repo, commit = materialize_cite_ref(str(ref or "").strip())
+        relative = _cited_relative_path(_cite_ref_path(ref))
+        if not relative:
+            raise ValueError(
+                f"the pinned cite ref carries no safe persona file path: {ref!r}"
+            )
+        return self._root / owner / repo / commit / Path(*relative.split("/"))
+
+    @staticmethod
+    def _oid_path(target: Path) -> Path:
+        """Sidecar holding the pinned git object id of a cached body (F9)."""
+
+        return target.with_name(target.name + ".oid")
+
+    def _contained(self, target: Path) -> bool:
+        """True when ``target`` stays inside the cache root (F8 belt+braces)."""
+
+        try:
+            root = self._root.resolve(strict=False)
+            resolved = target.resolve(strict=False)
+        except (OSError, RuntimeError):
+            return False
+        return resolved == root or root in resolved.parents
+
+    def _verify_cached(self, target: Path) -> tuple[Path | None, str]:
+        """Re-verify a cache hit against its persisted pinned oid (F9)."""
+
+        sidecar = self._oid_path(target)
+        try:
+            pinned_oid = sidecar.read_text(encoding="ascii").strip()
+        except OSError:
+            return None, (
+                f"the cached persona body {target} has no pinned oid sidecar; "
+                "refusing an unverifiable cache hit"
+            )
+        try:
+            body = target.read_bytes()
+        except OSError:
+            return None, f"the cached persona body {target} could not be read"
+        if not pinned_oid or _git_blob_sha1(body) != pinned_oid:
+            return None, (
+                f"the cached persona body {target} no longer hashes to its pinned "
+                f"git object id {pinned_oid or '<missing>'}"
+            )
+        return target, ""
+
+    def fetch(self, ref: str) -> tuple[Path | None, str, str]:
+        """Return ``(path, '', '')`` or ``(None, reason, diagnostic_code)``.
+
+        A cache hit is re-verified every time (F9): the pinned git object id is
+        persisted beside the body as ``<name>.oid`` by the writer that fetched
+        it, and a hit whose body no longer hashes to that id is refused with
+        ``PERSONA_DIGEST_MISMATCH`` instead of being trusted -- offline
+        re-activation is exactly where a tampered cache would otherwise win.
+        The target must also stay inside the cache root (F8), using the same
+        normalization the hub archive layer applies to listing paths.
+        """
+
+        from opensquilla.market.sources.base import materialize_cite_ref
+
+        try:
+            owner, repo, commit = materialize_cite_ref(str(ref or "").strip())
+        except ValueError:
+            return (
+                None,
+                "the cite ref is not pinned (a moving ref cannot be trusted)",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        relative = _cited_relative_path(_cite_ref_path(ref))
+        if not relative:
+            return (
+                None,
+                f"the pinned cite ref {str(ref or '')!r} carries no safe persona file path",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        target = self._root / owner / repo / commit / Path(*relative.split("/"))
+        if not self._contained(target):
+            return (
+                None,
+                f"the persona cache target for {relative!r} escapes the cache root",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        if target.is_file():
+            hit, reason = self._verify_cached(target)
+            if hit is not None:
+                return hit, "", ""
+            return None, reason, PERSONA_DIGEST_MISMATCH
+        transport = (
+            self._transport if self._transport is not None else default_cite_transport()
+        )
+        if transport is None:
+            return (
+                None,
+                "no pinned transport is available for the cite source",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        tree_key = (f"{owner}/{repo}", commit)
+        if tree_key not in self._trees:
+            try:
+                fetched_tree = transport.fetch_tree(f"{owner}/{repo}", commit)
+            except Exception as exc:  # noqa: BLE001 - transport faults become diagnostics
+                fetched_tree = ([], f"transport-error ({type(exc).__name__})")
+            self._trees[tree_key] = _tree_once(fetched_tree)
+        entries, error = self._trees[tree_key]
+        if error:
+            return None, error, PERSONA_FETCH_UNAVAILABLE
+        blob_sha = next((blob for entry, blob in entries if entry == relative), "")
+        if not blob_sha:
+            is_directory = any(entry.startswith(relative + "/") for entry, _ in entries)
+            if is_directory:
+                return (
+                    None,
+                    f"pinned path {relative!r} is a directory, not a persona file",
+                    PERSONA_FETCH_UNAVAILABLE,
+                )
+            return (
+                None,
+                f"pinned path {relative!r} is not in commit {commit}",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        try:
+            text, error = transport.fetch_blob(f"{owner}/{repo}", commit, blob_sha)
+        except Exception as exc:  # noqa: BLE001 - transport faults become diagnostics
+            return None, f"transport-error ({type(exc).__name__})", PERSONA_FETCH_UNAVAILABLE
+        if not text:
+            return (
+                None,
+                error or "the pinned persona body could not be fetched",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        body = text.encode("utf-8")
+        if _git_blob_sha1(body) != blob_sha:
+            return (
+                None,
+                "the fetched body does not match the pinned git object id",
+                PERSONA_DIGEST_MISMATCH,
+            )
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # Write the sidecar first: a body without its pinned oid is refused
+            # on the next hit (F9), while an orphan sidecar is simply overwritten.
+            sidecar = self._oid_path(target)
+            sidecar_tmp = sidecar.with_name(sidecar.name + ".part")
+            sidecar_tmp.write_text(blob_sha + "\n", encoding="ascii")
+            os.replace(sidecar_tmp, sidecar)
+            temporary = target.with_name(target.name + ".part")
+            temporary.write_bytes(body)
+            os.replace(temporary, target)
+        except OSError as exc:
+            return (
+                None,
+                f"the persona cache is not writable ({type(exc).__name__})",
+                PERSONA_FETCH_UNAVAILABLE,
+            )
+        return target, "", ""
+
+@dataclass
+class _PersonaSource:
+    """Resolve a persona ref: local source roots first, pinned cite body second.
+
+    Local/bundle rows keep today's behavior exactly (roots-only resolution and
+    the same refusal codes).  Cite rows whose ``description_file`` is empty --
+    or whose ref is not present in a root -- fall back to the persona file path
+    of the pinned ``artifact.ref`` and materialize it through
+    :class:`CitePersonaCache`.  The fallback is never silent: a failed fetch
+    records ``failure`` so the caller can refuse with an actionable diagnostic.
+    """
+
+    roots: Sequence[Path]
+    cite_ref: str = ""
+    cache: CitePersonaCache | None = None
+    failure: str = ""
+    failure_code: str = ""
+
+    @classmethod
+    def for_listing(
+        cls,
+        listing: Listing,
+        roots: Sequence[Path],
+        *,
+        market_dir: Path | None = None,
+        transport: Any = None,
+    ) -> "_PersonaSource":
+        cite_ref = _cite_persona_ref(listing)
+        cache: CitePersonaCache | None = None
+        if cite_ref and market_dir is not None:
+            cache = CitePersonaCache(
+                Path(market_dir) / PERSONA_CACHE_DIRNAME, transport=transport
+            )
+        return cls(roots=tuple(roots), cite_ref=cite_ref, cache=cache)
+
+    @property
+    def cite_root_path(self) -> str:
+        return _cited_relative_path(_cite_ref_path(self.cite_ref))
+
+    def _cite_relative(self, ref: str) -> str:
+        return _cited_relative_path(ref) or self.cite_root_path
+
+    def resolve(self, ref: str) -> Path | None:
+        """Resolve ``ref`` locally, else fetch the pinned cite body to cache."""
+
+        self.failure = ""
+        self.failure_code = ""
+        original = str(ref or "").strip()
+        candidates = [original]
+        if self.cite_ref:
+            candidates.append(self._cite_relative(original))
+        for candidate in candidates:
+            if not candidate:
+                continue
+            found = _resolve_persona_file(self.roots, candidate)
+            if found is not None:
+                return found
+        if not self.cite_ref:
+            return None
+        if self.cache is None:
+            self.failure = "the pinned cite cache is not configured"
+            return None
+        relative = self._cite_relative(original)
+        if not relative:
+            self.failure = (
+                "the listing pins a cite repository without a persona file path"
+            )
+            return None
+        from opensquilla.market.sources.base import materialize_cite_ref
+
+        try:
+            owner, repo, commit = materialize_cite_ref(self.cite_ref)
+        except ValueError:
+            self.failure = "the cite ref is not pinned (a moving ref cannot be trusted)"
+            return None
+        fetched, error, code = self.cache.fetch(
+            f"{owner}/{repo}@{commit}:{relative}"
+        )
+        if fetched is None:
+            self.failure = error
+            self.failure_code = code
+        return fetched
+
+
 def _roster_entries(listing: Listing) -> list[dict[str, Any]]:
     """§3 roster validation over the build-time parsed ``extra.members``."""
 
@@ -786,27 +1143,76 @@ def _plan_persona(
     return plan
 
 
+
+def _persona_source_diagnostic(
+    listing: Listing, ref: str, source: "_PersonaSource"
+) -> ActivationDiagnostic:
+    """Refusal for an unresolvable persona: actionable for cite, legacy text else."""
+
+    if source.cite_ref:
+        pinned = source.cite_root_path or str(ref or "")
+        code = source.failure_code or PERSONA_FETCH_UNAVAILABLE
+        if code == PERSONA_DIGEST_MISMATCH:
+            return ActivationDiagnostic(
+                code=code,
+                message=(
+                    f"Persona body {pinned!r} for {listing.id!r} no longer matches its "
+                    f"pinned git object id ({source.failure or 'unknown mismatch'}); "
+                    "the install is refused instead of trusting a tampered cache."
+                ),
+                phase="fetch",
+                hint=(
+                    "delete the stale persona-cache entry and reactivate from the "
+                    "pinned commit, or re-seed "
+                    "<market dir>/persona-cache/<owner>/<repo>/<commit>/<path> from a "
+                    "trusted checkout"
+                ),
+            )
+        return ActivationDiagnostic(
+            code=code,
+            message=(
+                f"Persona body {pinned!r} for {listing.id!r} could not be materialized "
+                f"from its pinned cite source ({source.failure or 'unknown failure'}); "
+                "the install is refused instead of silently skipped."
+            ),
+            phase="fetch",
+            hint=(
+                "verify network access to the pinned host (offline/rate limit), or "
+                "pre-seed <market dir>/persona-cache/<owner>/<repo>/<commit>/<path>"
+            ),
+        )
+    return ActivationDiagnostic(
+        code=PERSONA_SOURCE_UNAVAILABLE,
+        message=(
+            f"Persona file {str(ref or '')!r} for {listing.id!r} is not present in "
+            "any registered source root."
+        ),
+        phase="source",
+    )
+
+
 def _build_plan(
-    listing: Listing, roots: Sequence[Path], skill_ids: Iterable[str]
+    listing: Listing,
+    roots: Sequence[Path],
+    skill_ids: Iterable[str],
+    *,
+    persona_source: _PersonaSource | None = None,
 ) -> list[_PersonaPlan]:
     """Pure preflight: resolve every persona md, validate the roster and the
-    contract rewrite, and derive all file contents.  No mutations here."""
+    contract rewrite, and derive all file contents.
+
+    Registry/persona-directory mutations stay out of here.  The only writes are
+    commit-addressed cite persona cache bodies (§2.6), which are replayable
+    content, never live agent state.
+    """
 
     skill_ids = set(skill_ids)
+    source = persona_source or _PersonaSource(roots=tuple(roots))
     if listing.kind is ListingKind.EXPERT:
-        md_path = _resolve_persona_file(roots, listing.description_file)
+        md_path = source.resolve(listing.description_file)
         if md_path is None:
             raise _PlanError(
-                [
-                    ActivationDiagnostic(
-                        code=PERSONA_SOURCE_UNAVAILABLE,
-                        message=(
-                            f"Persona file {listing.description_file!r} for "
-                            f"{listing.id!r} is not present in any registered source root."
-                        ),
-                        phase="source",
-                    )
-                ]
+                [_persona_source_diagnostic(listing, listing.description_file, source)]
             )
         _verify_digest(listing, md_path)
         agent_id = persona_agent_id(listing.id)
@@ -835,20 +1241,30 @@ def _build_plan(
         ref = str(entry.get("prompt_file") or "")
         if is_lead and not ref:
             ref = listing.description_file
-        md_path = _resolve_persona_file(roots, ref)
+        md_path = source.resolve(ref)
         if md_path is None:
-            raise _PlanError(
-                [
-                    ActivationDiagnostic(
-                        code=TEAM_MEMBER_BROKEN_LINK,
-                        message=(
-                            f"Team {listing.id!r} member {entry.get('ref')!r} "
-                            f"promptFile {ref!r} does not resolve in any source root."
-                        ),
-                        phase="source",
-                    )
-                ]
-            )
+            if source.cite_ref:
+                # F10: ActivationDiagnostic is frozen -- build a new instance
+                # instead of assigning ``.message`` (FrozenInstanceError would
+                # escape activate_listing and surface as INTERNAL_ERROR).
+                diagnostic = replace(
+                    _persona_source_diagnostic(listing, ref, source),
+                    message=(
+                        f"Team {listing.id!r} member {entry.get('ref')!r} "
+                        f"promptFile {ref!r} could not be materialized from the pinned "
+                        f"cite source ({source.failure or 'unknown failure'})."
+                    ),
+                )
+            else:
+                diagnostic = ActivationDiagnostic(
+                    code=TEAM_MEMBER_BROKEN_LINK,
+                    message=(
+                        f"Team {listing.id!r} member {entry.get('ref')!r} "
+                        f"promptFile {ref!r} does not resolve in any source root."
+                    ),
+                    phase="source",
+                )
+            raise _PlanError([diagnostic])
         resolved.append((entry, md_path))
     lead_md = next(path for entry, path in resolved if entry is lead_entry)
     _verify_digest(listing, lead_md)
@@ -902,24 +1318,42 @@ def _build_plan(
 
 
 def _verify_digest(listing: Listing, md_path: Path) -> None:
+    """Refuse a persona body that does not match the index-time artifact digest.
+
+    Bundle/local rows carry a content ``sha256``.  Cite rows carry the S-A tree
+    digest of the pinned git blob (``sha256(git_blob_oid + "\\n")``), so the
+    same body is verified by recomputing its git object id -- no network round
+    trip and no weaker check for cached bodies.
+    """
+
     artifact = listing.artifact
     if artifact is None or not artifact.sha256:
         return
-    actual = _file_sha256(md_path)
-    if actual != artifact.sha256:
-        raise _PlanError(
-            [
-                ActivationDiagnostic(
-                    code=PERSONA_DIGEST_MISMATCH,
-                    message=(
-                        f"Persona file for {listing.id!r} changed since the index build "
-                        f"(expected {artifact.sha256}, got {actual})."
-                    ),
-                    phase="fetch",
-                    path=str(md_path),
-                )
-            ]
-        )
+    body = md_path.read_bytes()
+    actual = hashlib.sha256(body).hexdigest()
+    if actual == artifact.sha256:
+        return
+    blob_oid = _git_blob_sha1(body)
+    if artifact.mode is ArtifactMode.CITE:
+        from opensquilla.market.sources.base import _tree_digest
+
+        if _tree_digest([blob_oid]) == artifact.sha256:
+            return
+    raise _PlanError(
+        [
+            ActivationDiagnostic(
+                code=PERSONA_DIGEST_MISMATCH,
+                message=(
+                    f"Persona file for {listing.id!r} changed since the index build "
+                    f"(expected {artifact.sha256}, got content sha256 {actual} / "
+                    f"git blob {blob_oid})."
+                ),
+                phase="fetch",
+                path=str(md_path),
+                details={"expected": artifact.sha256, "actual": actual, "blobOid": blob_oid},
+            )
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -977,20 +1411,55 @@ def _persona_dir(market_dir: Path, agent_id: str) -> Path:
     return Path(market_dir) / PERSONAS_DIRNAME / agent_id
 
 
-def _offline_registry() -> Any:
+def _offline_config_path(market_dir: Path, config_path: Path | None) -> Path:
+    """Resolve the gateway ``config.toml`` the offline registry persists into.
+
+    ``config_path`` is the explicit surface: the market service threads down
+    the file the gateway reads (state domain, or the config beside an explicit
+    per-context home).  When omitted (direct callers), classify the market home
+    per the dual-domain law in :mod:`opensquilla.market.home`: the env-resolved
+    market home (``OPEN_SQUILLA_HOME``) never owns the gateway config, so it
+    defers to :func:`opensquilla.market.transaction.gateway_config_target`
+    (the same precedence as :mod:`opensquilla.onboarding.config_store`: an
+    explicit ``OPENSQUILLA_GATEWAY_CONFIG_PATH`` pin wins, otherwise the state
+    home); any other market home is an explicit context and owns
+    ``<market_dir>.parent/config.toml``.
+    """
+
+    if config_path is not None:
+        return Path(config_path)
+    market_dir = Path(market_dir)
+    if market_dir == market_home():
+        return gateway_config_target()
+    return market_dir.parent / "config.toml"
+
+
+def _offline_registry(market_dir: Path, *, config_path: Path | None = None) -> Any:
     """SPEC-008 §9.3: offline CLI activation persists through the public config
     store.  A fresh :class:`AgentRegistry` over the on-disk config is NOT wired
     into any running gateway, so ``create_agent``/``delete_agent`` persist the
     ``[[agents]]`` entries via the public ``persist_config(restart_required=True)``
     without hot-loading; the change takes effect at the next gateway boot.  No
     TOML is hand-written here — the registry's public persistence path is reused.
+
+    The registry is bound to the gateway ``config.toml`` — the STATE-domain file
+    the gateway reads at boot (SPEC-004 §2, ``home.py``), NEVER a market-domain
+    guess such as ``market_dir.parent/config.toml``.  ``config_path`` is the
+    explicit surface threaded down by the market service; when omitted,
+    :func:`_offline_config_path` classifies the market home (env-resolved market
+    home → state home; explicit per-context home → the config beside it).
+    R8-U1: the previous unconditional ``market_dir.parent`` binding wrote the
+    wrong file whenever ``OPEN_SQUILLA_HOME`` and ``OPENSQUILLA_STATE_DIR``
+    pointed at different homes (install entries never reached the gateway and
+    uninstall left a stale ``[[agents]]`` entry behind).
     """
 
     from opensquilla.agents.registry import AgentRegistry
     from opensquilla.onboarding.config_store import load_config
 
-    config = load_config()
-    return AgentRegistry(config, persist_changes=True)
+    target = _offline_config_path(market_dir, config_path)
+    config = load_config(target)
+    return AgentRegistry(config, config_path=target, persist_changes=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1031,9 +1500,12 @@ async def activate_listing(
     *,
     registry: Any,
     market_dir: Path,
+    config_path: Path | None = None,
     skill_ids: Iterable[str] = (),
     actor: str = "",
     source_roots: Sequence[Path] | None = None,
+    persona_source: _PersonaSource | None = None,
+    cite_transport: Any = None,
     offline: bool = False,
 ) -> MarketOperationResult:
     """SPEC-008 install for one expert/team listing (hot, in-process).
@@ -1046,16 +1518,23 @@ async def activate_listing(
     ``offline=True`` (§9.3) is the CLI path: with no wired registry a fresh
     registry over the on-disk config persists ``[[agents]]`` via the public
     config store; the change loads at the next gateway boot, not hot.
+    ``config_path`` is the gateway ``config.toml`` that registry targets
+    (threaded down by :class:`opensquilla.market.transaction.MarketInstallService`);
+    when omitted, :func:`_offline_config_path` classifies ``market_dir``.
     """
 
     market_dir = Path(market_dir)
     if registry is None:
         if not offline:
             return _refused_result("install", listing, listing.id, [registry_unavailable_diagnostic()], actor)
-        registry = _offline_registry()
+        registry = _offline_registry(market_dir, config_path=config_path)
     roots = list(source_roots) if source_roots is not None else _source_roots(market_dir)
+    if persona_source is None:
+        persona_source = _PersonaSource.for_listing(
+            listing, roots, market_dir=market_dir, transport=cite_transport
+        )
     try:
-        plans = _build_plan(listing, roots, skill_ids)
+        plans = _build_plan(listing, roots, skill_ids, persona_source=persona_source)
     except _PlanError as exc:
         return _refused_result("install", listing, listing.id, exc.diagnostics, actor)
 
@@ -1185,6 +1664,7 @@ async def deactivate_listing(
     *,
     registry: Any,
     market_dir: Path,
+    config_path: Path | None = None,
     actor: str = "",
     listing: Listing | None = None,
     offline: bool = False,
@@ -1195,6 +1675,8 @@ async def deactivate_listing(
 
     ``offline=True`` (§9.3) mirrors :func:`activate_listing`: the removal is
     persisted to the config store and takes effect at the next gateway boot.
+    ``config_path`` is the gateway ``config.toml`` the offline registry targets;
+    when omitted, :func:`_offline_config_path` classifies ``market_dir``.
     """
 
     market_dir = Path(market_dir)
@@ -1206,7 +1688,7 @@ async def deactivate_listing(
     if registry is None:
         if not offline:
             return _refused_result("uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor)
-        registry = _offline_registry()
+        registry = _offline_registry(market_dir, config_path=config_path)
 
     agent_ids = [str(aid) for aid in entry.get("agent_ids") or []]
     lead = str(entry.get("lead_agent_id") or "")

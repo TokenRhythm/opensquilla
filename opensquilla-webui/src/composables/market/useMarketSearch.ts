@@ -34,9 +34,54 @@ function asCategoryFacet(value: unknown): MarketCategoryFacet[] {
 }
 
 /**
- * Read-only market queries (SPEC-006 §2): search rows, outdated badges and
- * the sources sidebar. No mutation state lives here — install/uninstall
- * side effects belong to useMarketInstall/useMarketActivation.
+ * One installed marketplace item as reported by the additive `installed`
+ * snapshot on `market.outdated` (SPEC-006 §3 follow-up). Only `listingId` is
+ * mandatory: the snapshot is the registry's own install ledger, so an older
+ * daemon that reports nothing but ids still yields usable lock truth, and
+ * unknown extra fields are ignored instead of failing the whole refresh.
+ */
+export type MarketInstalledRow = {
+  listingId: string
+  kind?: string
+  installId?: string
+  name?: string
+  version?: string
+  digest?: string
+  metadataOnly?: boolean
+}
+
+/**
+ * Junk-tolerant parse of the installed snapshot. Rows without a usable
+ * `listingId` are dropped (they cannot be keyed), and every optional field is
+ * only kept when its wire type matches — a wrong-typed field must not poison
+ * the uninstall path with a non-string installId.
+ */
+function asInstalledRows(value: unknown): MarketInstalledRow[] {
+  if (!Array.isArray(value)) return []
+  const rows: MarketInstalledRow[] = []
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue
+    const record = entry as Record<string, unknown>
+    const listingId = typeof record.listingId === 'string' ? record.listingId.trim() : ''
+    if (!listingId) continue
+    const row: MarketInstalledRow = { listingId }
+    if (typeof record.kind === 'string') row.kind = record.kind
+    if (typeof record.installId === 'string' && record.installId.trim()) {
+      row.installId = record.installId
+    }
+    if (typeof record.name === 'string') row.name = record.name
+    if (typeof record.version === 'string') row.version = record.version
+    if (typeof record.digest === 'string') row.digest = record.digest
+    if (typeof record.metadataOnly === 'boolean') row.metadataOnly = record.metadataOnly
+    rows.push(row)
+  }
+  return rows
+}
+
+/**
+ * Read-only market queries (SPEC-006 §2): search rows, outdated badges, the
+ * installed snapshot and the sources sidebar. No mutation state lives here —
+ * install/uninstall side effects belong to useMarketInstall/useMarketActivation.
  */
 export function useMarketSearch(deps: {
   request: MarketRequest
@@ -100,19 +145,39 @@ export function useMarketSearch(deps: {
     }
   }
 
-  // -- outdated badges -------------------------------------------------------
+  // -- outdated badges + installed snapshot ----------------------------------
+  // Both maps come from the same `market.outdated` envelope: `data.data` keeps
+  // the outdated rows (what the badge/update button shows) and `data.installed`
+  // is the additive lock snapshot (what the registry actually tracks). Keeping
+  // them in one round-trip is what lets the card, the badge and the uninstall
+  // action agree after a single refresh.
   const outdatedByListing = ref<Record<string, MarketOutdatedRow>>({})
+  const installedByListing = ref<Record<string, MarketInstalledRow>>({})
 
   async function refreshOutdated(): Promise<void> {
     if (!supports('market.outdated')) return
     try {
       const envelope = await request<MarketEnvelope>('market.outdated')
-      const list = envelope?.ok ? asRows<MarketOutdatedRow>(envelope.data?.data) : []
+      const data = envelope?.ok ? envelope.data : null
+      const list = data ? asRows<MarketOutdatedRow>(data.data) : []
       const next: Record<string, MarketOutdatedRow> = {}
       for (const row of list) {
         if (row && row.listingId) next[row.listingId] = row
       }
       outdatedByListing.value = next
+      // Only replace the snapshot when the server actually sent one: a daemon
+      // that predates the additive field must not make every installed card
+      // look absent, and a failed call must keep the last known ledger.
+      // Additive field unknown to MarketResultData: read it structurally so the
+      // shared wire type stays untouched until the daemon contract lands.
+      const installedRaw = (data as Record<string, unknown> | null)?.installed
+      if (Array.isArray(installedRaw)) {
+        const installed: Record<string, MarketInstalledRow> = {}
+        for (const row of asInstalledRows(installedRaw)) {
+          installed[row.listingId] = row
+        }
+        installedByListing.value = installed
+      }
     } catch {
       // Badges are decorative; a failed refresh must not block browsing.
     }
@@ -154,6 +219,7 @@ export function useMarketSearch(deps: {
     searchCategories,
     search,
     outdatedByListing,
+    installedByListing,
     refreshOutdated,
     sourceRows,
     indexStamp,

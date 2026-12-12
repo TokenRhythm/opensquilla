@@ -35,6 +35,27 @@ and reported once.  Only a build with zero listings and at least one failure
 marks the source unavailable, so a partial outage never zeroes the catalog
 silently.
 
+Summary enrichment: the list endpoint sometimes only repeats the skill name in
+``summary`` (or publishes a teaser shorter than
+:data:`SHORT_SUMMARY_MAX_CHARS`).  For those rows only, discovery asks the
+public detail endpoint for the richer Chinese text and replaces the summary
+with the first usable candidate in ``summary_zh`` → ``description_zh`` →
+``description`` → ``summary`` order — never with text shorter than the list
+already said.  Enrichment reuses the same injectable HTTPS transport, byte
+gate and timeout as listing, defaults to
+:data:`DEFAULT_MAX_DETAIL_REQUESTS` (200) extra requests, is never allowed
+above :data:`HARD_MAX_DETAIL_REQUESTS` (500), and is attempted at
+most once per slug.  A failed detail fetch keeps the list summary and becomes
+one aggregate ``SKILLHUB_DETAIL_FAILED`` warning, so rate limits can never
+multiply traffic and never degrade the catalog below the list data.
+
+Local denylist: :data:`DEFAULT_HIDDEN_SLUGS` (``{"123"}``, the upstream
+"测试" placeholder skill) drops known junk before it reaches the catalog.
+The registry table may append slugs via ``skillhub.hidden_slugs`` or replace
+the built-in set with ``skillhub.hidden_slugs_mode: "replace"``.  Hidden rows
+never trigger a detail request, are counted in ``audit.skipped`` /
+``audit.hidden`` and are reported once as ``SKILLHUB_HIDDEN_SLUG``.
+
 The SkillHub API publishes no license field today: ``extra.skillhub.license``
 stays empty and the listing flags ``licenseUnknown`` — a package's own LICENSE
 is authoritative, and neither the index nor the CLI may imply an upstream
@@ -69,15 +90,21 @@ from opensquilla.market.sources.skillhub_http import (
     clip,
     default_https_get,
     detail_url,
+    fetch_detail,
     fetch_list_page,
     normalize_row,
 )
 
 __all__ = [
+    "DEFAULT_HIDDEN_SLUGS",
+    "DEFAULT_MAX_DETAIL_REQUESTS",
     "DEFAULT_MAX_PAGES",
     "DEFAULT_PER_CATEGORY",
+    "HARD_MAX_DETAIL_REQUESTS",
     "HARD_MAX_PAGES",
     "HARD_MAX_ROWS_PER_CATEGORY",
+    "HIDDEN_SLUGS_MODES",
+    "SHORT_SUMMARY_MAX_CHARS",
     "SKILLHUB_ADAPTER",
     "SkillHubOptions",
     "SkillHubSource",
@@ -93,6 +120,21 @@ DEFAULT_PER_CATEGORY = 100
 DEFAULT_MAX_PAGES = 1
 HARD_MAX_PAGES = 100
 HARD_MAX_ROWS_PER_CATEGORY = 5000
+
+SHORT_SUMMARY_MAX_CHARS = 12
+"""Summaries at or below this length (or equal to the name) get a detail fetch."""
+
+DEFAULT_MAX_DETAIL_REQUESTS = 200
+"""Default cap for summary-enrichment detail requests (one per short row)."""
+
+HARD_MAX_DETAIL_REQUESTS = 500
+"""Absolute cap for detail requests, even when the registry sets ``0``."""
+
+DEFAULT_HIDDEN_SLUGS: frozenset[str] = frozenset({"123"})
+"""Known upstream junk hidden from the catalog by default ("测试" placeholder)."""
+
+HIDDEN_SLUGS_MODES = ("append", "replace")
+"""How registry ``hidden_slugs`` combines with :data:`DEFAULT_HIDDEN_SLUGS`."""
 
 _SOURCE_FILE = "skillhub@api.skillhub.cn"
 
@@ -121,6 +163,25 @@ def _as_int(value: Any, default: int, *, minimum: int = 0) -> int:
     return parsed if parsed >= minimum else default
 
 
+def _slug_set(value: Any) -> frozenset[str]:
+    """Read a slug list tolerantly: bad entries are dropped, never fatal."""
+
+    if isinstance(value, str):
+        candidates: list[Any] = [value]
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        candidates = list(value)
+    else:
+        return frozenset()
+    slugs: set[str] = set()
+    for item in candidates:
+        if item is None or isinstance(item, bool):
+            continue
+        text = str(item).strip()
+        if text and SLUG_RE.fullmatch(text):
+            slugs.add(text)
+    return frozenset(slugs)
+
+
 @dataclass(frozen=True)
 class SkillHubOptions:
     """Registry-configurable bounds for one index build (all values are safe).
@@ -130,6 +191,14 @@ class SkillHubOptions:
     ``max_pages`` (pages per category) are the three bounds.  ``0`` means "no
     bound from this knob" and is only honoured when written explicitly — the
     module hard caps still apply.
+
+    ``hidden_slugs`` is the local denylist: :data:`DEFAULT_HIDDEN_SLUGS` plus
+    whatever the registry appends with ``skillhub.hidden_slugs``.  An explicit
+    ``skillhub.hidden_slugs_mode: "replace"`` replaces the built-in entries
+    instead of extending them.  ``max_detail_requests`` caps the extra detail
+    calls spent on short list summaries; values above
+    :data:`HARD_MAX_DETAIL_REQUESTS` are clamped to it and ``0`` means the hard
+    cap.
     """
 
     enabled: bool = True
@@ -140,6 +209,8 @@ class SkillHubOptions:
     sort_by: str = DEFAULT_SORT_BY
     categories: tuple[str, ...] = categories.SKILL_CATEGORY_CODES
     base_url: str = BASE_URL
+    hidden_slugs: frozenset[str] = DEFAULT_HIDDEN_SLUGS
+    max_detail_requests: int = DEFAULT_MAX_DETAIL_REQUESTS
 
     @classmethod
     def from_mapping(cls, raw: object) -> SkillHubOptions:
@@ -162,6 +233,15 @@ class SkillHubOptions:
             category_tuple = categories.SKILL_CATEGORY_CODES
         base_url = entry.get("base_url")
         base_text = str(base_url).strip() if isinstance(base_url, str) else ""
+        extra_hidden = _slug_set(entry.get("hidden_slugs"))
+        hidden_mode = str(entry.get("hidden_slugs_mode") or "append").strip().casefold()
+        if hidden_mode not in HIDDEN_SLUGS_MODES:
+            hidden_mode = "append"
+        hidden = (
+            extra_hidden
+            if hidden_mode == "replace"
+            else frozenset(DEFAULT_HIDDEN_SLUGS | extra_hidden)
+        )
         return cls(
             enabled=_as_bool(entry.get("enabled"), True),
             priority=_as_int(entry.get("priority"), DEFAULT_PRIORITY),
@@ -172,6 +252,10 @@ class SkillHubOptions:
             or DEFAULT_SORT_BY,
             categories=category_tuple,
             base_url=base_text or BASE_URL,
+            hidden_slugs=hidden,
+            max_detail_requests=_as_int(
+                entry.get("max_detail_requests"), DEFAULT_MAX_DETAIL_REQUESTS
+            ),
         )
 
 
@@ -250,6 +334,23 @@ class SkillHubSource:
         rows_seen = 0
         invalid_rows = 0
         failures = 0
+        hidden_rows = 0
+        hidden_samples: list[str] = []
+        detail_requests = 0
+        detail_enhanced = 0
+        detail_failures = 0
+        detail_error_codes: dict[str, int] = {}
+        detail_failed_samples: list[str] = []
+        detail_budget_skipped = 0
+        # The registry value is honoured up to the module hard cap: an explicit
+        # ``max_detail_requests`` above 500 must not multiply traffic beyond the
+        # "hard cap" promised by the docs and the SKILLHUB_DETAIL_LIMIT hint.
+        configured_detail_budget = options.max_detail_requests
+        detail_budget = (
+            min(configured_detail_budget, HARD_MAX_DETAIL_REQUESTS)
+            if configured_detail_budget > 0
+            else HARD_MAX_DETAIL_REQUESTS
+        )
         request_page_size = options.page_size if options.page_size > 0 else DEFAULT_PAGE_SIZE
         row_budget = (
             options.per_category if options.per_category > 0 else HARD_MAX_ROWS_PER_CATEGORY
@@ -299,14 +400,44 @@ class SkillHubSource:
                     if category_rows >= row_budget:
                         break
                     rows_seen += 1
-                    payload = self._payload(row, category_key)
-                    if payload is None:
+                    normalized = normalize_row(row)
+                    slug = str(normalized.get("slug") or "").strip()
+                    if not slug or not SLUG_RE.fullmatch(slug):
                         invalid_rows += 1
                         continue
-                    slug = str(payload["extra"]["skillhub"]["slug"])
+                    if slug in options.hidden_slugs:
+                        hidden_rows += 1
+                        if len(hidden_samples) < 5 and slug not in hidden_samples:
+                            hidden_samples.append(slug)
+                        continue
                     if slug in seen:
                         duplicates.append(slug)
                         continue
+                    if self._needs_detail(normalized):
+                        if detail_requests >= detail_budget:
+                            detail_budget_skipped += 1
+                        else:
+                            detail_requests += 1
+                            try:
+                                detail = fetch_detail(
+                                    slug,
+                                    base_url=options.base_url,
+                                    http_get=self._http_get,
+                                )
+                            except SkillHubHttpError as exc:
+                                detail_failures += 1
+                                detail_error_codes[exc.code] = (
+                                    detail_error_codes.get(exc.code, 0) + 1
+                                )
+                                if len(detail_failed_samples) < 5:
+                                    detail_failed_samples.append(slug)
+                            else:
+                                normalized, changed = self._enrich_summary(
+                                    normalized, detail
+                                )
+                                if changed:
+                                    detail_enhanced += 1
+                    payload = self._payload(normalized, category_key)
                     try:
                         listing, _problems = contracts.Listing.try_from_payload(payload)
                     except Exception:  # noqa: BLE001 - one bad row must not fail the source
@@ -345,6 +476,57 @@ class SkillHubSource:
                     details={"count": invalid_rows},
                 )
             )
+        if hidden_rows:
+            notes.append(
+                Diagnostic(
+                    "SKILLHUB_HIDDEN_SLUG",
+                    f"{hidden_rows} SkillHub row(s) were hidden by the local denylist",
+                    severity="info",
+                    phase="SOURCE",
+                    path=_SOURCE_FILE,
+                    blocking=False,
+                    hint="registry `skillhub.hidden_slugs` appends slugs; "
+                    "`hidden_slugs_mode: replace` overrides the built-in list",
+                    details={
+                        "count": hidden_rows,
+                        "samples": hidden_samples,
+                        "slugs": sorted(options.hidden_slugs)[:20],
+                    },
+                )
+            )
+        if detail_failures:
+            notes.append(
+                Diagnostic(
+                    "SKILLHUB_DETAIL_FAILED",
+                    f"{detail_failures} SkillHub detail request(s) failed; "
+                    "the list summaries were kept",
+                    severity="warning",
+                    phase="SOURCE",
+                    path=_SOURCE_FILE,
+                    blocking=False,
+                    hint="retry later; a 429 means the public rate limit was hit",
+                    details={
+                        "count": detail_failures,
+                        "codes": dict(detail_error_codes),
+                        "samples": detail_failed_samples,
+                    },
+                )
+            )
+        if detail_budget_skipped:
+            notes.append(
+                Diagnostic(
+                    "SKILLHUB_DETAIL_LIMIT",
+                    f"{detail_budget_skipped} short SkillHub summary row(s) stayed "
+                    f"unenriched at the detail-request budget ({detail_budget})",
+                    severity="warning",
+                    phase="SOURCE",
+                    path=_SOURCE_FILE,
+                    blocking=False,
+                    hint="raise registry `skillhub.max_detail_requests` "
+                    f"(hard cap {HARD_MAX_DETAIL_REQUESTS})",
+                    details={"count": detail_budget_skipped, "budget": detail_budget},
+                )
+            )
         if duplicates:
             notes.append(
                 Diagnostic(
@@ -381,9 +563,18 @@ class SkillHubSource:
             "pages": pages,
             "rows": rows_seen,
             "listed": len(drafts),
-            "skipped": invalid_rows,
+            # Hidden rows are deliberately not listed, so they are "skipped"
+            # for the same reason unreadable rows are: the audit total must
+            # add up (listed + skipped + duplicates == rows).
+            "skipped": invalid_rows + hidden_rows,
+            "invalid": invalid_rows,
+            "hidden": hidden_rows,
             "duplicates": len(duplicates),
             "failedRequests": failures,
+            "detailRequests": detail_requests,
+            "detailEnhanced": detail_enhanced,
+            "detailFailures": detail_failures,
+            "detailBudget": detail_budget,
             "bounds": {
                 "perCategory": options.per_category,
                 "pageSize": options.page_size,
@@ -407,17 +598,68 @@ class SkillHubSource:
             "downloads a zip"
         )
 
+    # -- summary enrichment -----------------------------------------------
+
+    @staticmethod
+    def _needs_detail(normalized: Mapping[str, Any]) -> bool:
+        """True when the list summary is missing, a name echo, or a teaser."""
+
+        summary = str(normalized.get("summary") or "").strip()
+        name = str(normalized.get("name") or "").strip()
+        if not summary:
+            return True
+        if name and summary == name:
+            return True
+        return len(summary) <= SHORT_SUMMARY_MAX_CHARS
+
+    @staticmethod
+    def _enrich_summary(
+        normalized: Mapping[str, Any], detail: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """Replace a weak list summary with the richest detail candidate.
+
+        Candidate order is ``summary_zh`` → ``description_zh`` →
+        ``description`` → ``summary``.  A candidate only wins when it is not
+        the name and adds information over the list text, so a sparse or
+        malformed detail document can never shorten the catalog summary.
+        """
+
+        merged = dict(normalized)
+        name = str(merged.get("name") or "").strip()
+        current = str(merged.get("summary") or "").strip()
+        chosen = ""
+        chosen_field = ""
+        for field in ("summary_zh", "description_zh", "description", "summary"):
+            text = str(detail.get(field) or "").strip()
+            if not text or text == name:
+                continue
+            if len(text) > len(current) or (current == name and text != name):
+                chosen, chosen_field = text, field
+                break
+        if not chosen_field:
+            return merged, False
+        merged["summary"] = clip(chosen, MAX_SUMMARY)
+        if chosen_field in ("summary_zh", "description_zh"):
+            merged["summary_zh"] = clip(chosen, MAX_SUMMARY)
+            merged["description_zh"] = clip(
+                str(detail.get("description_zh") or chosen), MAX_SUMMARY
+            )
+        # A row may carry a fine English summary but no Chinese one; keep the
+        # detail's Chinese text when it is the richest surface available.
+        for key in ("summary_zh", "description_zh"):
+            text = clip(detail.get(key), MAX_SUMMARY)
+            if text and len(text) > len(str(merged.get(key) or "")):
+                merged[key] = text
+        return merged, True
+
     # -- mapping -----------------------------------------------------------
 
     def _payload(
-        self, row: Mapping[str, Any], category_key: str
-    ) -> dict[str, Any] | None:
-        """Map one API row onto the SPEC-001 listing payload, or ``None``."""
+        self, normalized: Mapping[str, Any], category_key: str
+    ) -> dict[str, Any]:
+        """Build the SPEC-001 payload from a normalized (possibly enriched) row."""
 
-        normalized = normalize_row(row)
         slug = str(normalized.get("slug") or "").strip()
-        if not slug or not SLUG_RE.fullmatch(slug):
-            return None
         name = clip(normalized.get("name"), MAX_NAME) or f"SkillHub skill {slug}"
         summary = (
             clip(normalized.get("summary"), MAX_SUMMARY)
@@ -436,9 +678,15 @@ class SkillHubSource:
             sub_categories=sub_categories,
         )
         i18n: dict[str, dict[str, str]] = {}
-        description_zh = clip(normalized.get("description_zh"), MAX_SUMMARY)
-        if description_zh:
-            i18n["zh-CN"] = {"name": name, "summary": description_zh}
+        # The Chinese card text is the richest surface the row published; an
+        # enriched ``summary_zh`` wins ties with the legacy ``description_zh``.
+        zh_candidates = [
+            clip(normalized.get("summary_zh"), MAX_SUMMARY),
+            clip(normalized.get("description_zh"), MAX_SUMMARY),
+        ]
+        zh_summary = max((text for text in zh_candidates if text), key=len, default="")
+        if zh_summary:
+            i18n["zh-CN"] = {"name": name, "summary": zh_summary}
         i18n.setdefault("zh-CN", {"name": name, "summary": summary})
         i18n.setdefault("en", {"name": name, "summary": summary})
         homepage = detail_url(slug)

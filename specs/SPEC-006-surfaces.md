@@ -36,6 +36,17 @@
 - 本注记取代 `specs/spikes/webui-market-blueprint.md` §3.3 / U1 ①『列表不本地化、仅详情本地化』旧议：采纳 Option B（search row 携带 i18n，0 额外请求），不改 hub/engine、不新增 HTTP 端点或 RPC 方法，仅扩 search row 字段。
 - 内置技能 zh 简介由 bundled 源 overlay 提供（SPEC-002 §1.1）。
 
+### 3.2 `market.outdated` 的安装态快照（t-r3 加性扩展；R3 允许，不新增方法/端点）
+
+背景（m04302 缺陷①根因）：`market.outdated` 只回 overdue 子集，且该子集跳过 up-to-date 条目与 metadata-only（无 artifact）的 SkillHub 条目，于是"安装成功后卡片按钮/徽章不更新"——UI 没有任何权威的"已安装"信号可读。
+
+- **`data` 语义不变**：仍是 overdue 条目列表（旧消费者零改动）。判定仍按 ADR 0006（artifact sha256 变化 ∨ 源侧 revision/时间戳前进），不比较 version 字符串。
+- **新增加性键 `data.installed: list[MarketInstalledRow]`**：lockfile 全量快照，包含 up-to-date、metadata-only（无 artifact）、以及无 `extra.listing_id` 注解的历史条目；干净家目录回 `[]`（outdated 恒带此键），其他操作（install/uninstall/info/search）不含此键。
+- **行字段**（前端 `MarketInstalledRow`，t2 契约）：`listingId`（必需，由锁条目身份派生）、`kind`、`name`、`installId`（hub `entry.install_id`；**历史 v1 条目无此字段时该键不出现**——hub 卸载按 install_id 精确匹配且不回落名称解析，把 storage key 冒充 installId 会得到不可卸载的 id，UI 须回落 listingId 卸载路径）、`version`（锁文件**已安装**版本）、`digest`（已安装摘要 = `extra.pinned_sha256` ∨ `tree_sha256` ∨ `artifact_sha256` ∨ `sha256`）、`metadataOnly`（无 artifact 或源标记 metadataOnly）、`storageKey`（hub 存储键，诊断用）。
+- **身份派生（加性兼容存量条目）**：`extra.listing_id` → `extra.listingId` → `extra.source_package_id` → SkillHub 规范化 `normalize_id("skill", "skillhub-<slug>")`（`skillhub:`/`skillhub-` 前缀去壳；旧式 `find-skill-skillhub` 取 identifier/manifest_name）。候选只在索引**精确命中**时采用；未命中回落 `skill.<name>` 形式并仍出现在快照中，不静默丢弃。
+- **卸载对称**：`market.uninstall skill.skillhub-<slug>` 走同一条派生链命中 hub 存储键（修前 matched 仅看 `extra.listing_id`/`manifest_name`，实测报 `not tracked`）；SkillHub 安装成功时补写 `extra.listing_id`（=catalog listing id）/`extra.kind`，存量条目由派生兜底。
+- **范围边界**：expert/team 的激活态记在 `market/activations.json` ledger，不在 hub lockfile，因此不出现在 `installed`（见 SPEC-008 §9.5）；GUI 需以 activation 作为 persona 的安装态来源。
+
 ## 4. 验收
 
 e2e 脚本 `specs/examples/market-e2e.ps1`（pwsh；CI 中立环境，不依赖本地语料——用 bundled + 合成 fixture 源，ADR 0004）：干净家目录 → 建索引（local+bundled）→ search → info → install（含一次 exit=3）→ 卸载 → 锁文件空。`test_spec_006_*` 覆盖 CLI 解析与 RPC 路由注册（不真联网）。

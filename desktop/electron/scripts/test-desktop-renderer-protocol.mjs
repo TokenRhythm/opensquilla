@@ -51,10 +51,50 @@ assert.equal(isDesktopRendererUrl('opensquilla-app://desktop.evil/chat/new'), fa
 assert.equal(isDesktopRendererUrl('https://desktop/chat/new'), false)
 assert.equal(isDesktopRendererDocumentUrl(DESKTOP_RENDERER_URL), true)
 assert.equal(isDesktopRendererDocumentUrl('opensquilla-app://desktop/settings/runtime'), true)
-assert.equal(isDesktopRendererDocumentUrl('opensquilla-app://desktop/agents'), false)
-assert.equal(isDesktopRendererDocumentUrl('opensquilla-app://desktop/changelog'), false)
-assert.equal(isDesktopRendererDocumentUrl('opensquilla-app://desktop/api/system/status'), false)
-assert.equal(isDesktopRendererDocumentUrl('opensquilla-app://desktop/assets/app.js'), false)
+// Document trust follows the SPA routing decision, so routes added after the
+// old pathname allowlist (notably /market) keep their IPC trust on cold deep
+// links and after SPA navigation.
+for (const path of ['/market', '/agents', '/changelog', '/market/expert/skillhub-001',
+  '/project/abc/thread/42', '/settings/runtime/advanced']) {
+  const url = `opensquilla-app://desktop${path}`
+  assert.equal(routeDesktopRendererRequest(url).kind, 'spa', path)
+  assert.equal(isDesktopRendererDocumentUrl(url), true, path)
+}
+// Routes the protocol answers as resources, files, or Gateway traffic are not
+// renderer documents, even though they share the renderer origin.
+for (const path of ['/api', '/api/system/status', '/static/img/QRcode.png',
+  '/assets/app-123.js', '/static/dist/desktop.html', '/desktop.html',
+  '/opensquilla-mark.png', '/webui-artifact-manifest.json']) {
+  const url = `opensquilla-app://desktop${path}`
+  assert.notEqual(routeDesktopRendererRequest(url).kind, 'spa', path)
+  assert.equal(isDesktopRendererDocumentUrl(url), false, path)
+}
+// Foreign scheme, host, port, credentials, and malformed or traversing URLs
+// stay untrusted regardless of the SPA fallback.
+for (const url of [
+  'opensquilla-app://desktop.evil/market',
+  'opensquilla-app://other/market',
+  'opensquilla-app://desktop:8443/market',
+  'opensquilla-app://user:pass@desktop/market',
+  'https://desktop/market',
+  'file:///tmp/desktop.html',
+  'not a url',
+  'opensquilla-app://desktop/market/%2e%2e/api/system/status',
+  'opensquilla-app://desktop/market\\..\\api',
+]) {
+  assert.equal(isDesktopRendererDocumentUrl(url), false, url)
+}
+// The trust gate and the request router can never disagree about which URLs
+// are renderer documents.
+for (const path of ['/', '/chat/new', '/market', '/usage', '/static/img/QRcode.png',
+  '/api/v1/files', '/assets/app.js']) {
+  const url = `opensquilla-app://desktop${path}`
+  assert.equal(
+    isDesktopRendererDocumentUrl(url),
+    routeDesktopRendererRequest(url).kind === 'spa',
+    path,
+  )
+}
 
 // Legacy diagnostic URLs remain trusted SPA documents long enough for the
 // renderer router to redirect them to Usage or Settings support.
@@ -134,11 +174,15 @@ assert.deepEqual(
   routeDesktopRendererRequest('opensquilla-app://desktop/opensquilla-mark.png'),
   { kind: 'file', relativePath: 'opensquilla-mark.png' },
 )
-// Retired routes can show the SPA's Not Found page without gaining document trust.
-assert.deepEqual(
-  routeDesktopRendererRequest('opensquilla-app://desktop/agents'),
-  { kind: 'spa', relativePath: 'desktop.html' },
-)
+// Routes retired from the SPA (and routes added after the old allowlist) render
+// the SPA's Not Found page and therefore carry the same document trust.
+for (const path of ['/agents', '/changelog', '/market']) {
+  assert.deepEqual(
+    routeDesktopRendererRequest(`opensquilla-app://desktop${path}`),
+    { kind: 'spa', relativePath: 'desktop.html' },
+    path,
+  )
+}
 assert.deepEqual(
   routeDesktopRendererRequest('opensquilla-app://desktop/assets/%00secret'),
   { kind: 'reject' },
@@ -193,6 +237,55 @@ for (const [config, expectedBasePath] of [
   gatewayState.owned = false
   assert.equal(Object.hasOwn(context.snapshot(), 'controlUiBasePath'), false,
     'an external Gateway must not inherit a previous owned profile mount prefix')
+}
+// Root-cause regression for the D6 cold deep link: the main-window IPC trust
+// gate must accept every URL the protocol serves as the SPA (notably /market)
+// while keeping sender identity, resource, and foreign-origin checks intact.
+const trustedIpc = parsed.statements.find(node => ts.isFunctionDeclaration(node)
+  && node.name?.text === 'trustedMainWindowControlIpc')
+assert.ok(trustedIpc, 'test the production main-window IPC trust gate')
+const compiledTrust = ts.transpileModule(`${trustedIpc.getText(parsed)}\nglobalThis.trustedIpc = trustedMainWindowControlIpc`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+}).outputText
+function ipcTrustEvent(frameUrl, { otherSender = false, subFrame = false } = {}) {
+  const mainFrame = { url: frameUrl }
+  const webContents = { mainFrame, url: frameUrl }
+  return {
+    event: {
+      sender: otherSender ? { mainFrame: { url: frameUrl } } : webContents,
+      senderFrame: subFrame ? { url: frameUrl } : mainFrame,
+    },
+    webContents,
+  }
+}
+for (const { frameUrl, gatewayUrl = null, expected, otherSender, subFrame } of [
+  { frameUrl: 'opensquilla-app://desktop/chat/new', expected: true },
+  { frameUrl: 'opensquilla-app://desktop/market', expected: true },
+  { frameUrl: 'opensquilla-app://desktop/market/expert/skillhub-001', expected: true },
+  { frameUrl: 'opensquilla-app://desktop/api/system/status', expected: false },
+  { frameUrl: 'opensquilla-app://desktop/static/img/QRcode.png', expected: false },
+  { frameUrl: 'opensquilla-app://desktop/assets/app.js', expected: false },
+  { frameUrl: 'https://desktop/market', expected: false },
+  { frameUrl: 'opensquilla-app://desktop.evil/market', expected: false },
+  { frameUrl: 'opensquilla-app://desktop/market', expected: false, subFrame: true },
+  { frameUrl: 'opensquilla-app://desktop/market', expected: false, otherSender: true },
+  { frameUrl: 'http://127.0.0.1:8765/control/market', gatewayUrl: 'http://127.0.0.1:8765', expected: true },
+  { frameUrl: 'http://127.0.0.1:8765/api/system/status', gatewayUrl: 'http://127.0.0.1:8765', expected: false },
+]) {
+  const { event, webContents } = ipcTrustEvent(frameUrl, { otherSender, subFrame })
+  const window = { webContents: otherSender ? { mainFrame: null } : webContents }
+  const context = vm.createContext({
+    URL,
+    currentMainWindow: () => window,
+    gatewayState: { url: gatewayUrl },
+    isDesktopRendererDocumentUrl,
+  })
+  vm.runInContext(compiledTrust, context)
+  assert.equal(
+    context.trustedIpc(event),
+    expected,
+    `${frameUrl} (gateway ${gatewayUrl}, sender ${otherSender ? 'foreign' : 'main'}, frame ${subFrame ? 'sub' : 'main'})`,
+  )
 }
 const handler = parsed.statements.find(node => ts.isFunctionDeclaration(node)
   && node.name?.text === 'handleDesktopRendererRequest')

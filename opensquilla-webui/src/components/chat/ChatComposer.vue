@@ -284,9 +284,27 @@
               />
             </div>
             <!-- Mounted expert persona (profession title) next to the run-mode
-                 control; hidden when the session runs the implicit main agent. -->
+                 control; hidden when the session runs the implicit main agent.
+                 On a surface that lets the user pick an expert the chip IS the
+                 entry, so the landing chooser below only renders while no
+                 expert is mounted: exactly one expert entry, never two. On a
+                 conversation the chip is the only one there is, which is why it
+                 has to be clickable. -->
+            <button
+              v-if="mountedExpertLabel && canChooseExpert"
+              type="button"
+              class="chat-mounted-expert chat-mounted-expert--action"
+              :title="t('chat.composer.mountedExpertTip', { name: mountedExpertLabel })"
+              :aria-label="t('chat.composer.chooseExpertTip')"
+              data-testid="composer-mounted-expert"
+              @click="requestExpertPicker"
+            >
+              <Icon name="sparkles" :size="14" aria-hidden="true" />
+              <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
+              <Icon class="chat-mounted-expert__chevron" name="chevronDown" :size="12" aria-hidden="true" />
+            </button>
             <span
-              v-if="mountedExpertLabel"
+              v-else-if="mountedExpertLabel"
               class="chat-mounted-expert"
               :title="t('chat.composer.mountedExpertTip', { name: mountedExpertLabel })"
               :aria-label="`${t('chat.composer.mountedExpert')}: ${mountedExpertLabel}`"
@@ -295,14 +313,17 @@
               <Icon name="sparkles" :size="14" aria-hidden="true" />
               <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
             </span>
+            <!-- Landing-only chooser, and only while nothing is mounted: the
+                 mounted chip above doubles as the same entry (same emit, same
+                 aria-label), so rendering both would be a duplicate entry. -->
             <button
-              v-if="canChooseExpert && isNewLanding"
+              v-if="canChooseExpert && isNewLanding && !mountedExpertLabel"
               type="button"
               class="chat-expert-choose"
               :aria-label="t('chat.composer.chooseExpert')"
               :title="t('chat.composer.chooseExpertTip')"
               data-testid="composer-choose-expert"
-              @click="emit('chooseExpert')"
+              @click="requestExpertPicker"
             >
               <Icon name="sparkles" :size="15" />
               <span class="chat-expert-choose__label">{{ t('chat.composer.chooseExpert') }}</span>
@@ -683,7 +704,9 @@ const emit = defineEmits<{
   stop: []
   chooseProject: []
   closeProject: []
-  chooseExpert: []
+  /** Ask for the expert picker; carries the clicked affordance so the popover
+   *  can anchor its panel to that button instead of centering a modal. */
+  chooseExpert: [anchor: HTMLElement | null]
   updatePromptAnnotation: [annotationId: string, body: string]
   discardPromptAnnotation: [annotationId: string]
   jumpPromptAnnotation: [annotationId: string]
@@ -692,6 +715,16 @@ const emit = defineEmits<{
   /** Request the parent to restore the full (expanded) composer. */
   expand: []
 }>()
+
+/**
+ * Both expert affordances (mounted chip and landing chooser) open the same
+ * picker; passing the clicked button lets the popover anchor its panel to the
+ * exact affordance the user pressed.
+ */
+function requestExpertPicker(event: MouseEvent): void {
+  const target = event.currentTarget
+  emit('chooseExpert', target instanceof HTMLElement ? target : null)
+}
 
 const { t } = useI18n()
 const composerId = useId()
@@ -1947,9 +1980,36 @@ button.attachment-chip__primary:focus-visible {
   white-space: nowrap;
 }
 
+/* Clickable variant (.chat-mounted-expert--action): the same pill, but it is a
+   real <button> that opens the expert picker, so it needs a pointer cursor, a
+   hover/focus tint and the chevron affordance the landing chooser already has. */
+.chat-mounted-expert--action {
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.chat-mounted-expert--action:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.chat-mounted-expert--action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .chat-mounted-expert > .icon {
   flex: 0 0 auto;
   color: var(--accent);
+}
+
+.chat-mounted-expert__chevron {
+  flex: 0 0 auto;
+  opacity: 0.72;
 }
 
 .chat-mounted-expert__label {

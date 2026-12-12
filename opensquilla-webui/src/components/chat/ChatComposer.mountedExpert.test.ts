@@ -117,4 +117,62 @@ describe('ChatComposer mounted expert hint', () => {
 
     expect(chip(host)?.getAttribute('title')).toBe('Aktiver Experte: 产品设计师')
   })
+
+  // 缺陷②回归 (m04302): on a non-landing session the chip was a dead <span>
+  // while the landing chooser button is not rendered at all, so the composer
+  // had no clickable expert entry (user screenshot m04300).
+  it('is a real button that opens the picker when the surface can choose an expert', async () => {
+    const chooseExpert = vi.fn()
+    const { host } = await mount({
+      mountedExpertLabel: 'Product Designer',
+      canChooseExpert: true,
+      onChooseExpert: chooseExpert,
+    })
+
+    const hint = chip(host)
+    expect(hint?.tagName).toBe('BUTTON')
+    expect(hint?.classList.contains('chat-mounted-expert--action')).toBe(true)
+    expect(hint?.getAttribute('aria-label')).toBe('Pick an expert or team to start chatting')
+    expect(hint?.getAttribute('title')).toContain('Product Designer')
+    // Chevron affordance mirrors the landing chooser.
+    expect(hint?.querySelector('.chat-mounted-expert__chevron')).not.toBeNull()
+
+    hint!.click()
+    expect(chooseExpert).toHaveBeenCalledOnce()
+  })
+
+  it('stays a non-interactive span when the surface cannot choose an expert', async () => {
+    // Guest / read-only / embedded surfaces pass canChooseExpert=false; the
+    // label must remain visible but must not become a dead clickable target.
+    const chooseExpert = vi.fn()
+    const { host } = await mount({
+      mountedExpertLabel: 'Product Designer',
+      canChooseExpert: false,
+      onChooseExpert: chooseExpert,
+    })
+
+    const hint = chip(host)
+    expect(hint?.tagName).toBe('SPAN')
+    expect(hint?.classList.contains('chat-mounted-expert--action')).toBe(false)
+    expect(hint?.querySelector('.chat-mounted-expert__chevron')).toBeNull()
+
+    hint!.click()
+    expect(chooseExpert).not.toHaveBeenCalled()
+  })
+
+  it('flips between span and button when canChooseExpert changes', async () => {
+    // Declare canChooseExpert up front: the prop key must exist when the
+    // component instance is created, otherwise Vue resolves the default and
+    // a later raw-prop mutation is not observed.
+    const { host, props } = await mount({ mountedExpertLabel: 'Marketer', canChooseExpert: false })
+    expect(chip(host)?.tagName).toBe('SPAN')
+
+    props.canChooseExpert = true
+    await nextTick()
+    expect(chip(host)?.tagName).toBe('BUTTON')
+
+    props.canChooseExpert = false
+    await nextTick()
+    expect(chip(host)?.tagName).toBe('SPAN')
+  })
 })

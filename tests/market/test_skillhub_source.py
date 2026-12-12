@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import pytest
 
@@ -23,10 +24,16 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import skill_listing  # noqa: E402
+
 from opensquilla.market import categories, contracts, read_surface  # noqa: E402
-from opensquilla.market.sources import skillhub, skillhub_http  # noqa: E402
+from opensquilla.market.sources import skillhub_http  # noqa: E402
 from opensquilla.market.sources.skillhub import (  # noqa: E402
+    DEFAULT_HIDDEN_SLUGS,
+    DEFAULT_MAX_DETAIL_REQUESTS,
+    HARD_MAX_DETAIL_REQUESTS,
     HARD_MAX_PAGES,
+    SHORT_SUMMARY_MAX_CHARS,
     SkillHubOptions,
     SkillHubSource,
 )
@@ -45,8 +52,6 @@ from opensquilla.market.sources.skillhub_http import (  # noqa: E402
     normalize_row,
     parse_list_page,
 )
-
-from test_spec_004 import skill_listing  # noqa: E402
 
 OFFICIAL = categories.SKILL_CATEGORY_CODES
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -77,14 +82,43 @@ def _page(rows: list[Mapping[str, Any]], total: int | None = None) -> bytes:
     return json.dumps(payload).encode("utf-8")
 
 
-class _Transport:
-    """Records every URL and answers pages from a ``(category, page)`` map."""
+def _detail(slug: str, **fields: Any) -> bytes:
+    """One detail document in the live flat shape (with a nested ``skill``)."""
 
-    def __init__(self, pages: Mapping[tuple[str, int], Any]) -> None:
+    payload: dict[str, Any] = {"slug": slug, **fields}
+    payload.setdefault("skill", {"slug": slug})
+    return json.dumps(payload).encode("utf-8")
+
+
+class _Transport:
+    """Records every URL and answers pages from a ``(category, page)`` map.
+
+    Detail URLs (``/api/v1/skills/<slug>``) are answered from ``details``;
+    an unlisted slug is a missing detail (404) so the suite exercises the
+    fallback path by default and opts in to enrichment explicitly.
+    """
+
+    def __init__(
+        self,
+        pages: Mapping[tuple[str, int], Any],
+        *,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         self.pages = dict(pages)
+        self.details = dict(details or {})
         self.urls: list[str] = []
+        self.detail_urls: list[str] = []
 
     def __call__(self, url: str) -> tuple[bytes, str]:
+        if "/api/v1/skills/" in url:
+            self.detail_urls.append(url)
+            slug = url.rsplit("/", 1)[-1]
+            answer = self.details.get(slug, (b"", "http-404 (not found)"))
+            if isinstance(answer, tuple):
+                return answer
+            if callable(answer):
+                return answer(slug)
+            return (answer if isinstance(answer, bytes) else _detail(slug, **answer)), ""
         self.urls.append(url)
         query = url.split("?", 1)[1] if "?" in url else ""
         params = dict(part.split("=", 1) for part in query.split("&") if "=" in part)
@@ -517,6 +551,350 @@ def test_materialize_refuses_to_download_at_index_time() -> None:
     with pytest.raises(ValueError) as caught:
         source.materialize(draft)
     assert "install-skillhub" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# short-summary enrichment (detail document) and the local denylist
+# ---------------------------------------------------------------------------
+
+
+def test_short_list_summaries_are_enriched_from_the_detail_document() -> None:
+    transport = _Transport(
+        {
+            ("office-efficiency", 1): _page(
+                [
+                    _row("named-only", displayName="Named Only", summary="Named Only"),
+                    _row("teaser", displayName="Teaser", summary="表格"),
+                    _row(
+                        "already-rich",
+                        displayName="Already Rich",
+                        summary="already a long enough market summary",
+                    ),
+                ]
+            )
+        },
+        details={
+            "named-only": _detail(
+                "named-only", summary_zh="生成与整理表格，支持批量排版与导出报告"
+            ),
+            "teaser": _detail("teaser", description_zh="按需生成表格并整理成可交付的报表"),
+        },
+    )
+    result = _source(transport, categories=("office-efficiency",)).discover_result()
+    by_id = {draft.listing.source.identifier: draft.listing for draft in result.drafts}
+    assert by_id["skillhub:named-only"].summary == (
+        "生成与整理表格，支持批量排版与导出报告"
+    )
+    assert by_id["skillhub:teaser"].summary == "按需生成表格并整理成可交付的报表"
+    # A summary that is already rich enough never pays for a detail request.
+    assert by_id["skillhub:already-rich"].summary == "already a long enough market summary"
+    assert [url.rsplit("/", 1)[-1] for url in transport.detail_urls] == [
+        "named-only",
+        "teaser",
+    ]
+    assert result.audit["detailRequests"] == 2
+    assert result.audit["detailEnhanced"] == 2
+    assert result.audit["detailFailures"] == 0
+    # The Chinese card surface follows the enriched summary.
+    assert by_id["skillhub:named-only"].i18n["zh-CN"]["summary"] == (
+        "生成与整理表格，支持批量排版与导出报告"
+    )
+
+
+def test_detail_fields_are_tried_in_the_documented_summary_priority() -> None:
+    transport = _Transport(
+        {
+            ("data-analysis", 1): _page(
+                [
+                    _row("zh-summary", summary="短摘要"),
+                    _row("zh-description", summary="短摘要"),
+                    _row("en-description", summary="short"),
+                    _row("en-summary", summary="short"),
+                ]
+            )
+        },
+        details={
+            "zh-summary": _detail(
+                "zh-summary",
+                summary_zh="中文摘要优先",
+                description_zh="中文描述兜底",
+                description="english description",
+            ),
+            "zh-description": _detail(
+                "zh-description",
+                description_zh="中文描述兜底",
+                description="english description",
+            ),
+            "en-description": _detail(
+                "en-description", description="a longer English description from detail"
+            ),
+            "en-summary": _detail(
+                "en-summary", summary="a longer summary from the detail document"
+            ),
+        },
+    )
+    result = _source(transport, categories=("data-analysis",)).discover_result()
+    by_id = {draft.listing.source.identifier: draft.listing for draft in result.drafts}
+    assert by_id["skillhub:zh-summary"].summary == "中文摘要优先"
+    assert by_id["skillhub:zh-description"].summary == "中文描述兜底"
+    assert by_id["skillhub:en-description"].summary == (
+        "a longer English description from detail"
+    )
+    assert by_id["skillhub:en-summary"].summary == (
+        "a longer summary from the detail document"
+    )
+    assert result.audit["detailEnhanced"] == 4
+
+
+def test_detail_failures_keep_the_list_summary_and_never_retry() -> None:
+    transport = _Transport(
+        {
+            ("ai-agent", 1): _page(
+                [
+                    _row("gone", displayName="Gone", summary="Gone"),
+                    _row("slow", displayName="Slow", summary="Slow"),
+                    _row("mangled", displayName="Mangled", summary="Mangled"),
+                ]
+            )
+        },
+        details={
+            "gone": (b"", "http-404 (not found)"),
+            "slow": (b"", "timeout"),
+            "mangled": b"<html>not json</html>",
+        },
+    )
+    result = _source(transport, categories=("ai-agent",)).discover_result()
+    assert result.ok is True and result.partial is False
+    assert [draft.listing.summary for draft in result.drafts] == [
+        "Gone",
+        "Slow",
+        "Mangled",
+    ]
+    # One attempt per row: a failure never multiplies the request count.
+    assert len(transport.detail_urls) == 3
+    assert len(set(transport.detail_urls)) == 3
+    assert result.audit["detailRequests"] == 3
+    assert result.audit["detailFailures"] == 3
+    assert result.audit["detailEnhanced"] == 0
+    failed = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_DETAIL_FAILED"
+    )
+    assert failed.severity == "warning" and failed.blocking is False
+    assert failed.details["count"] == 3
+    assert failed.details["codes"] == {
+        "http-error": 1,
+        "timeout": 1,
+        "invalid-json": 1,
+    }
+    assert [note for note in result.diagnostics if note.blocking] == []
+
+
+def test_a_sparse_detail_document_does_not_degrade_the_list_summary() -> None:
+    transport = _Transport(
+        {
+            ("education", 1): _page(
+                [_row("sparse", displayName="Sparse", summary="Sparse")]
+            )
+        },
+        details={"sparse": _detail("sparse")},
+    )
+    result = _source(transport, categories=("education",)).discover_result()
+    assert result.drafts[0].listing.summary == "Sparse"
+    assert result.audit["detailRequests"] == 1
+    assert result.audit["detailEnhanced"] == 0
+    assert result.audit["detailFailures"] == 0
+
+
+def test_a_duplicated_short_row_is_enriched_once_across_categories() -> None:
+    transport = _Transport(
+        {
+            ("ai-agent", 1): _page([_row("short-one", summary="短")]),
+            ("education", 1): _page([_row("short-one", summary="短")]),
+        },
+        details={"short-one": _detail("short-one", summary_zh="一份跨分类的富摘要")},
+    )
+    result = _source(transport, categories=("ai-agent", "education")).discover_result()
+    assert len(result.drafts) == 1
+    assert result.drafts[0].listing.summary == "一份跨分类的富摘要"
+    assert len(transport.detail_urls) == 1
+    assert result.audit["detailRequests"] == 1 and result.audit["duplicates"] == 1
+
+
+def test_detail_requests_are_capped_and_audited() -> None:
+    rows = [_row(f"short-{i}", summary=f"short {i}") for i in range(6)]
+    transport = _Transport(
+        {("engineering", 1): _page(rows)},
+        details={f"short-{i}": (b"", "http-429 (slow down)") for i in range(6)},
+    )
+    result = _source(
+        transport, categories=("engineering",), max_detail_requests=3
+    ).discover_result()
+    assert len(result.drafts) == 6
+    assert len(transport.detail_urls) == 3
+    assert result.audit["detailRequests"] == 3
+    assert result.audit["detailFailures"] == 3
+    assert result.audit["detailBudget"] == 3
+    limit = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_DETAIL_LIMIT"
+    )
+    assert limit.details == {"count": 3, "budget": 3}
+
+
+def test_a_failed_list_page_makes_no_detail_requests() -> None:
+    transport = _Transport({("pay-skill", 1): (b"", "http-429 (slow down)")})
+    result = _source(transport, categories=("pay-skill",)).discover_result()
+    assert result.ok is False
+    assert transport.detail_urls == []
+    assert result.audit["detailRequests"] == 0
+
+
+def test_detail_budget_defaults_are_bounded() -> None:
+    assert DEFAULT_MAX_DETAIL_REQUESTS == 200
+    assert HARD_MAX_DETAIL_REQUESTS == 500
+    assert HARD_MAX_DETAIL_REQUESTS > DEFAULT_MAX_DETAIL_REQUESTS
+    assert SHORT_SUMMARY_MAX_CHARS == 12
+    options = SkillHubOptions()
+    assert options.max_detail_requests == DEFAULT_MAX_DETAIL_REQUESTS
+    assert SkillHubOptions.from_mapping({"max_detail_requests": "12"}).max_detail_requests == 12
+    # ``0`` means "no knob" and falls back to the hard cap, never unbounded.
+    zero = SkillHubOptions.from_mapping({"max_detail_requests": 0})
+    assert zero.max_detail_requests == 0
+    assert SkillHubOptions.from_mapping({"max_detail_requests": -1}).max_detail_requests == 200
+
+
+def test_a_registry_detail_budget_above_the_hard_cap_is_clamped() -> None:
+    row_count = HARD_MAX_DETAIL_REQUESTS + 5
+    rows = [
+        _row(f"short-{i:03d}", displayName=f"Skill {i}", summary=f"t{i}")
+        for i in range(row_count)
+    ]
+    transport = _Transport(
+        {("education", 1): _page(rows)},
+        details={
+            f"short-{i:03d}": _detail(
+                f"short-{i:03d}", summary_zh=f"一段更完整的技能摘要 {i}"
+            )
+            for i in range(row_count)
+        },
+    )
+    options = SkillHubOptions.from_mapping(
+        {
+            "categories": ["education"],
+            "per_category": 0,
+            "page_size": 1000,
+            "max_pages": 1,
+            "max_detail_requests": 550,
+        }
+    )
+    # The registry value is parsed as written; the hard cap is enforced when the
+    # discovery loop spends it, so a stray 550 can never multiply traffic.
+    assert options.max_detail_requests == 550
+    result = SkillHubSource(options, http_get=transport).discover_result()
+    assert result.ok is True
+    assert len(result.drafts) == row_count
+    assert result.audit["detailBudget"] == HARD_MAX_DETAIL_REQUESTS
+    assert result.audit["detailRequests"] == HARD_MAX_DETAIL_REQUESTS
+    assert result.audit["detailEnhanced"] == HARD_MAX_DETAIL_REQUESTS
+    assert len(transport.detail_urls) == HARD_MAX_DETAIL_REQUESTS
+    limit = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_DETAIL_LIMIT"
+    )
+    assert limit.details == {"count": 5, "budget": HARD_MAX_DETAIL_REQUESTS}
+
+
+def test_the_placeholder_skill_is_hidden_by_default_and_never_listed() -> None:
+    assert DEFAULT_HIDDEN_SLUGS == frozenset({"123"})
+    assert SkillHubOptions().hidden_slugs == DEFAULT_HIDDEN_SLUGS
+    transport = _Transport(
+        {
+            ("life-service", 1): _page(
+                [
+                    _row("123", displayName="测试", summary="测试"),
+                    _row("real-skill"),
+                ]
+            )
+        }
+    )
+    result = _source(transport, categories=("life-service",)).discover_result()
+    assert [draft.listing.source.identifier for draft in result.drafts] == [
+        "skillhub:real-skill"
+    ]
+    # Neither the catalog nor the detail budget is spent on a hidden row.
+    assert transport.detail_urls == []
+    hidden = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_HIDDEN_SLUG"
+    )
+    assert hidden.severity == "info" and hidden.blocking is False
+    assert hidden.details["count"] == 1 and hidden.details["samples"] == ["123"]
+    assert result.audit["hidden"] == 1 and result.audit["skipped"] == 1
+    assert result.audit["rows"] == 2
+    assert (
+        result.audit["listed"] + result.audit["skipped"] + result.audit["duplicates"]
+        == result.audit["rows"]
+    )
+
+
+def test_registry_hidden_slugs_append_or_replace_the_default() -> None:
+    appended = SkillHubOptions.from_mapping(
+        {"hidden_slugs": ["trash-1", " 456 ", "bad slug", 789]}
+    )
+    assert appended.hidden_slugs == frozenset({"123", "trash-1", "456", "789"})
+    single = SkillHubOptions.from_mapping({"hidden_slugs": "single-slug"})
+    assert single.hidden_slugs == frozenset({"123", "single-slug"})
+    malformed = SkillHubOptions.from_mapping({"hidden_slugs": "not a list"})
+    assert malformed.hidden_slugs == DEFAULT_HIDDEN_SLUGS
+    replaced = SkillHubOptions.from_mapping(
+        {"hidden_slugs": ["junk"], "hidden_slugs_mode": "replace"}
+    )
+    assert replaced.hidden_slugs == frozenset({"junk"})
+    assert SkillHubOptions.from_mapping(
+        {"hidden_slugs": ["junk"], "hidden_slugs_mode": "REPLACE"}
+    ).hidden_slugs == frozenset({"junk"})
+    # An unknown mode is not guessed: it falls back to the protective default.
+    unknown = SkillHubOptions.from_mapping(
+        {"hidden_slugs": ["junk"], "hidden_slugs_mode": "sometimes"}
+    )
+    assert unknown.hidden_slugs == frozenset({"123", "junk"})
+    # The built-in entry survives the default (append) mode even when the
+    # registry config is otherwise unrelated.
+    assert SkillHubOptions.from_mapping({"enabled": True}).hidden_slugs == frozenset({"123"})
+
+
+def test_configured_hidden_slugs_filter_rows_and_are_audited() -> None:
+    transport = _Transport(
+        {
+            ("ai-agent", 1): _page(
+                [_row("trash-1"), _row("123"), _row("keeper")]
+            )
+        }
+    )
+    source = _source(
+        transport,
+        categories=("ai-agent",),
+        hidden_slugs=frozenset({"123", "trash-1"}),
+    )
+    result = source.discover_result()
+    assert [draft.listing.source.identifier for draft in result.drafts] == [
+        "skillhub:keeper"
+    ]
+    assert result.audit["hidden"] == 2 and result.audit["skipped"] == 2
+    assert result.audit["invalid"] == 0
+    hidden = next(
+        note for note in result.diagnostics if note.code == "SKILLHUB_HIDDEN_SLUG"
+    )
+    assert hidden.details["count"] == 2
+
+
+def test_normalize_detail_keeps_summary_zh_as_its_own_field() -> None:
+    detail = normalize_detail(
+        {"slug": "dev-god", "summary_zh": "中文摘要", "description_zh": "中文描述"}
+    )
+    assert detail["summary_zh"] == "中文摘要"
+    assert detail["description_zh"] == "中文描述"
+    # A detail that only publishes summary_zh still fills the legacy zh field.
+    only_zh = normalize_detail({"data": {"skill": {"slug": "x", "summary_zh": "只有摘要"}}})
+    assert only_zh["summary_zh"] == "只有摘要"
+    assert only_zh["description_zh"] == "只有摘要"
 
 
 # ---------------------------------------------------------------------------

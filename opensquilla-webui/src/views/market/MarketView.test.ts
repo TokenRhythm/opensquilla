@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => ({
   pushToast: vi.fn(),
   owner: { value: true },
   routerPush: vi.fn(async (_location: unknown) => undefined),
+  // Board deep links (`/market?kind=…`) are read through `useRoute`; tests set
+  // this object to simulate a hand-off from the chat expert picker.
+  routeQuery: {} as Record<string, string>,
   agents: { value: [] as Array<{ id: string }> },
   agentListCalls: { value: 0 },
   sessionCreate: vi.fn(async (_request: unknown) => ({
@@ -59,6 +62,7 @@ vi.mock('@/composables/useToasts', () => ({
 // real router, so the composition seam is mocked (same pattern as ChannelsView).
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mocks.routerPush }),
+  useRoute: () => ({ query: mocks.routeQuery }),
 }))
 
 const agentCatalog = {
@@ -186,6 +190,7 @@ beforeEach(() => {
   mocks.pushToast.mockReset()
   mocks.routerPush.mockReset()
   mocks.routerPush.mockImplementation(async () => undefined)
+  mocks.routeQuery = {}
   mocks.agents.value = []
   mocks.agentListCalls.value = 0
   mocks.sessionCreate.mockReset()
@@ -895,6 +900,120 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
     expect(mocks.calls.some(entry => entry.method === 'market.uninstall')).toBe(false)
   })
 
+  // 缺陷①回归 (m04302): after a skill install the card kept showing "Install"
+  // and no badge/uninstall control — the installed predicate gated on kind
+  // before the session signal, and uninstall took its installId only from
+  // market.outdated (which never lists an up-to-date install).
+  it('surfaces the installed badge and uninstall control right after a skill install', async () => {
+    const root = mountView()
+    await settle()
+    expect(root.querySelector('.mk-card__installed')).toBeNull()
+    expect(root.querySelector('.mk-card__uninstall')).toBeNull()
+
+    click(root.querySelector('.mk-card__install'))
+    await settle()
+
+    // Scope to the alpha card: the beta plugin row keeps its own Install
+    // button, so a document-wide query would match the wrong card.
+    const alphaCard = root.querySelectorAll('.mk-card')[0]
+    expect(alphaCard?.querySelector('.mk-card__installed')?.textContent).toContain('Installed')
+    expect(alphaCard?.querySelector('.mk-card__uninstall')).not.toBeNull()
+    expect(alphaCard?.querySelector('.mk-card__install')).toBeNull()
+  })
+
+  it('uninstalls an up-to-date skill with the installId from the lock snapshot', async () => {
+    let installed: Array<Record<string, unknown>> = [
+      { listingId: 'demo.alpha', kind: 'skill', installId: 'inst-alpha' },
+    ]
+    mocks.handler = (method, params) => {
+      if (method === 'market.outdated') {
+        return { ok: true, data: { success: true, data: [], installed } }
+      }
+      if (method === 'market.uninstall') installed = []
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    const alphaCard = root.querySelectorAll('.mk-card')[0]
+    expect(alphaCard?.querySelector('.mk-card__installed')).not.toBeNull()
+    expect(alphaCard?.querySelector('.mk-card__install')).toBeNull()
+
+    click(alphaCard?.querySelector('.mk-card__uninstall'))
+    await settle()
+
+    const call = mocks.calls.find(entry => entry.method === 'market.uninstall')
+    expect(call?.params).toMatchObject({ listingId: 'demo.alpha', installId: 'inst-alpha' })
+    // The post-uninstall refresh drops the listing from the snapshot, so the
+    // card returns to the installable state in the same tick.
+    const afterUninstall = root.querySelectorAll('.mk-card')[0]
+    expect(afterUninstall?.querySelector('.mk-card__installed')).toBeNull()
+    expect(afterUninstall?.querySelector('.mk-card__uninstall')).toBeNull()
+    expect(afterUninstall?.querySelector('.mk-card__install')).not.toBeNull()
+  })
+
+  it('badges a metadata-only install reported only by the lock snapshot', async () => {
+    mocks.handler = (method, params) => {
+      if (method === 'market.outdated') {
+        return {
+          ok: true,
+          data: {
+            success: true,
+            data: [],
+            installed: [{
+              listingId: 'demo.alpha',
+              kind: 'skill',
+              installId: 'inst-meta',
+              metadataOnly: true,
+            }],
+          },
+        }
+      }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    const alphaCard = root.querySelectorAll('.mk-card')[0]
+    expect(alphaCard?.querySelector('.mk-card__installed')?.textContent).toContain('Installed')
+    expect(alphaCard?.querySelector('.mk-card__uninstall')).not.toBeNull()
+    expect(alphaCard?.querySelector('.mk-card__install')).toBeNull()
+  })
+
+  it('falls back to the outdated-row installId when the daemon has no snapshot', async () => {
+    mocks.agents.value = [{ id: 'demo-code-reviewer' }]
+    mocks.handler = (method, params) => {
+      if (method === 'market.search') return rowsEnvelope([expertRow])
+      if (method === 'market.outdated') {
+        return {
+          ok: true,
+          data: {
+            success: true,
+            data: [{
+              listingId: 'expert.demo.code-reviewer',
+              kind: 'expert',
+              name: 'Code Reviewer',
+              installId: 'inst-legacy',
+              reason: 'pin-moved',
+            }],
+          },
+        }
+      }
+      return defaultHandler(method, params)
+    }
+    const root = mountView()
+    await settle()
+
+    click(root.querySelector('.mk-card__uninstall'))
+    await settle()
+
+    const call = mocks.calls.find(entry => entry.method === 'market.uninstall')
+    expect(call?.params).toMatchObject({
+      listingId: 'expert.demo.code-reviewer',
+      installId: 'inst-legacy',
+    })
+  })
+
   it('renders a bundled skill as built in, with details as its only action', async () => {
     const bundledSkill: MarketSearchRow = {
       id: 'skill.browser-use',
@@ -1596,5 +1715,38 @@ describe('MarketView local expert select-to-activate (Q1)', () => {
 
     expect(mocks.sessionCreate).not.toHaveBeenCalled()
     expect(mocks.routerPush).not.toHaveBeenCalled()
+  })
+})
+
+// The chat expert picker's "summon more experts" footer entry routes here with
+// `?kind=expert`; the board must be preselected from the query instead of always
+// opening on the default board.
+describe('MarketView board deep link (?kind=)', () => {
+  const kindLabels = en.market.kind as Record<string, string>
+
+  function activeTab(root: HTMLElement): string {
+    const selected = Array.from(root.querySelectorAll('.mk-kind-tabs__tab[aria-selected="true"]'))
+    expect(selected).toHaveLength(1)
+    return selected[0]?.textContent?.trim() ?? ''
+  }
+
+  it('opens the board named by ?kind= and scopes the first search to it', async () => {
+    mocks.routeQuery = { kind: 'team' }
+    const root = mountView()
+    await settle()
+
+    expect(activeTab(root)).toBe(kindLabels.team)
+    const first = mocks.calls.find(entry => entry.method === 'market.search')
+    expect(first?.params).toMatchObject({ query: '', kind: 'team' })
+  })
+
+  it('ignores an unknown ?kind= and keeps the default expert board', async () => {
+    mocks.routeQuery = { kind: 'bogus' }
+    const root = mountView()
+    await settle()
+
+    expect(activeTab(root)).toBe(kindLabels.expert)
+    const first = mocks.calls.find(entry => entry.method === 'market.search')
+    expect(first?.params).toMatchObject({ query: '', kind: 'expert' })
   })
 })

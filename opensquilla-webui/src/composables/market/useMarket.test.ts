@@ -603,6 +603,141 @@ describe('useMarket SPEC-008 activation surface', () => {
   })
 })
 
+// 缺陷①回归 (m04302): a skill install used to render no badge and no uninstall
+// control because the installed predicate gated on kind BEFORE every signal.
+// The registry lock snapshot (`market.outdated.installed`) is kind-agnostic and
+// is the daemon's own install ledger, so it must badge skill rows too.
+describe('useMarket installed snapshot (market.outdated.installed)', () => {
+  const SKILL_ROW: MarketSearchRow = {
+    ...EXPERT_ROW,
+    id: 'demo.alpha',
+    kind: 'skill',
+    name: 'Demo Alpha',
+  }
+
+  function snapshotHandler(installed: unknown, outdated: unknown[] = []) {
+    return (method: string) => {
+      if (method === 'market.outdated') {
+        return { ok: true, data: { success: true, data: outdated, installed } }
+      }
+      return { ok: true, data: { success: true } }
+    }
+  }
+
+  beforeEach(() => {
+    mocks.calls = []
+    mocks.methods = [...MARKET_METHODS]
+    mocks.handler = snapshotHandler([])
+    agentMocks.agents = []
+    agentMocks.listCalls = 0
+    sessionMocks.calls = []
+    sessionMocks.error = null
+    localStorage.clear()
+  })
+
+  it('badges a skill row from the lock snapshot alone (no agent roster)', async () => {
+    mocks.handler = snapshotHandler([
+      { listingId: 'demo.alpha', kind: 'skill', installId: 'inst-1', name: 'Demo Alpha' },
+    ])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(false)
+
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+    expect(market.installedByListing.value['demo.alpha']?.installId).toBe('inst-1')
+  })
+
+  it('retires the badge + installId when the snapshot drops the listing', async () => {
+    mocks.handler = snapshotHandler([{ listingId: 'demo.alpha', installId: 'inst-1' }])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await market.refreshOutdated()
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+
+    // Uninstall (here or in another client) rewrites the registry ledger.
+    mocks.handler = snapshotHandler([])
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(false)
+    expect(market.installedByListing.value['demo.alpha']).toBeUndefined()
+  })
+
+  it('keeps a metadata-only install badged (no files, still locked)', async () => {
+    mocks.handler = snapshotHandler([
+      { listingId: 'demo.alpha', kind: 'skill', installId: 'inst-1', metadataOnly: true },
+    ])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+    expect(market.installedByListing.value['demo.alpha']?.metadataOnly).toBe(true)
+  })
+
+  it('short-circuits a fresh session install even when the snapshot lags', async () => {
+    // Install succeeds but the follow-up market.outdated still predates it.
+    mocks.handler = snapshotHandler([])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+
+    const result = await market.attemptInstall('demo.alpha', false)
+
+    expect(result?.success).toBe(true)
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+  })
+
+  it('forgets the badge after a successful uninstall without a snapshot refresh', async () => {
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await market.attemptInstall('demo.alpha', false)
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+
+    await market.attemptUninstall('demo.alpha', 'inst-1')
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(false)
+  })
+
+  it('prefers the lock snapshot over a partial expert/team roster', async () => {
+    mocks.handler = snapshotHandler([{ listingId: TEAM_ROW.id, kind: 'team' }])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    // Roster proof is incomplete: only the lead is registered.
+    agentMocks.agents = [{ id: 'demo-lead' }]
+    await market.refreshAgents()
+    expect(market.isListingInstalled(TEAM_ROW)).toBe(false)
+
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(TEAM_ROW)).toBe(true)
+  })
+
+  it('never invents a badge when the daemon predates the snapshot field', async () => {
+    // Legacy envelope: no `installed` key at all -> skill rows stay unbadged,
+    // the expert/team roster proof keeps working exactly as before.
+    mocks.handler = (method: string) => {
+      if (method === 'market.outdated') return { ok: true, data: { success: true, data: [] } }
+      return { ok: true, data: { success: true } }
+    }
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    agentMocks.agents = [{ id: 'demo-code-reviewer' }]
+    await market.refreshAgents()
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(false)
+    expect(market.isListingInstalled(EXPERT_ROW)).toBe(true)
+    expect(market.installedByListing.value).toEqual({})
+  })
+
+  it('keeps the last known ledger when the refresh fails', async () => {
+    mocks.handler = snapshotHandler([{ listingId: 'demo.alpha', installId: 'inst-1' }])
+    const market = useMarket(marketCatalog, fakeAgentCatalog, fakeSessionLifecycle)
+    await market.refreshOutdated()
+
+    mocks.handler = () => {
+      throw new Error('gateway down')
+    }
+    await market.refreshOutdated()
+
+    expect(market.isListingInstalled(SKILL_ROW)).toBe(true)
+  })
+})
+
 // The team roster/lead must survive a page reload. The slim search row
 // carries no extra.members and the info cache is lazy, so the activation map is
 // persisted to localStorage and re-hydrated by a fresh composable instance. The

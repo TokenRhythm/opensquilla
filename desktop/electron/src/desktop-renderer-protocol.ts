@@ -6,24 +6,6 @@ export const DESKTOP_RENDERER_ORIGIN = `${DESKTOP_RENDERER_SCHEME}://${DESKTOP_R
 export const DESKTOP_RENDERER_URL = `${DESKTOP_RENDERER_ORIGIN}/chat/new`
 export const DESKTOP_RENDERER_ENTRY = 'desktop.html'
 
-const DESKTOP_RENDERER_DOCUMENT_PATHS = new Set([
-  '/',
-  '/approvals',
-  '/channels',
-  '/chat',
-  '/chat/new',
-  '/config',
-  '/cron',
-  '/health',
-  '/logs',
-  '/overview',
-  '/sessions',
-  '/settings',
-  '/setup',
-  '/skills',
-  '/usage',
-])
-
 export type DesktopRendererRequestRoute =
   | { kind: 'gateway'; pathAndQuery: string }
   | { kind: 'file'; relativePath: string }
@@ -51,14 +33,13 @@ export function isDesktopRendererUrl(rawUrl: string): boolean {
 }
 
 export function isDesktopRendererDocumentUrl(rawUrl: string): boolean {
-  try {
-    const url = new URL(rawUrl)
-    if (!isDesktopRendererLocation(url)) return false
-    if (DESKTOP_RENDERER_DOCUMENT_PATHS.has(url.pathname)) return true
-    return /^\/settings\/[^/]+\/?$/.test(url.pathname)
-  } catch {
-    return false
-  }
+  // Document trust has a single source of truth: the same router that decides
+  // what the protocol serves. Every same-origin path routed to the SPA entry is
+  // a renderer document, so a newly added route cannot drift out of a second
+  // allowlist and silently lose its IPC trust. Resource and Gateway routes
+  // (`/api/`, `/static/img/`, `/assets/`, `/static/dist/`, the entry document
+  // itself) are never renderer documents.
+  return routeDesktopRendererRequest(rawUrl).kind === 'spa'
 }
 
 export function routeDesktopRendererRequest(

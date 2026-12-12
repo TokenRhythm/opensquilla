@@ -24,11 +24,13 @@ created here, and nothing in this module registers itself with
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import PurePosixPath
-from typing import Any, Callable
+from typing import Any
 
 from opensquilla.market import contracts
 from opensquilla.market.contracts import Diagnostic
+from opensquilla.market.persona_zh import persona_zh
 from opensquilla.market.sources.base import (
     DiscoveryResult,
     DraftRecord,
@@ -372,6 +374,12 @@ class AgencyAgentsSource(TapSource):
             extra["members"] = members
             extra["member_count"] = len(members)
         payload["extra"] = extra
+        # Data-level i18n (ADR 0005): the curated zh table is keyed by the
+        # listing id, so an untranslated persona simply keeps the upstream
+        # English name/summary via ``Listing.localized`` fallback.
+        zh_i18n = persona_zh(payload["id"])
+        if zh_i18n:
+            payload["i18n"] = zh_i18n
         listing, _notes = contracts.Listing.try_from_payload(payload)
         if listing is None:
             return None

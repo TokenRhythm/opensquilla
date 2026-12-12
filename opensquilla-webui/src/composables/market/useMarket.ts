@@ -25,7 +25,7 @@ import { useMarketInstall } from './useMarketInstall'
  *   useMarketInstall     mutation transport: busy flags + install/uninstall
  *                        RPC + result normalization
  *                        (market.install / market.uninstall)
- *   useMarketActivation  installed-state machine: the three signals below,
+ *   useMarketActivation  installed-state machine: the four signals below,
  *                        badge/chat/missing-skill derivation, activation
  *                        persistence, agents.list refresh
  *                        (agents.list / sessions.create seams)
@@ -35,12 +35,16 @@ import { useMarketInstall } from './useMarketInstall'
  * invalidator plus activation's after-success effects. The facade owns no
  * business state.
  *
- * Three "installed" signals (SPEC-008 §9) — one badge, three sources:
+ * Four "installed" signals (SPEC-008 §9) — one badge, four sources:
  *
  *   signal             lifetime           writer                     reader
- *   sessionInstalls    this page session  install/uninstall success  badge short-circuit;
- *                      (memory only)      (useMarketActivation)      hasSessionInstalls
+ *   sessionInstalls    this page session  install/uninstall success  badge short-circuit
+ *                      (memory only)      (useMarketActivation)      (any kind);
+ *                                                                   hasSessionInstalls
  *                                                                   empty-state hint
+ *   installedByListing across a refresh  market.outdated refresh     badge/inline
+ *                      of market.outdated  (useMarketSearch)          controls (any kind);
+ *                                                                   uninstall installId
  *   activations        across reloads     install success records    team expected roster
  *                      (localStorage)     activationOf(result);      + lead + missing
  *                                         uninstall forgets          skills
@@ -49,19 +53,25 @@ import { useMarketInstall } from './useMarketInstall'
  *
  *   install success ─► invalidate detail cache ─► mark session install
  *                    ─► record + persist activation ─► refreshAgents()
+ *                    ─► refreshSidebar() re-reads market.outdated (lock snapshot)
  *   uninstall success► invalidate detail cache ─► unmark session install
  *                    ─► forget + persist activation ─► refreshAgents()
+ *                    ─► refreshSidebar() drops the listing from the snapshot
  *   page reload      ─► sessionInstalls = {} (gone)
  *                    ─► activations hydrated from localStorage (re-validated)
+ *                    ─► installedByListing re-read on mount (authoritative)
  *                    ─► installedAgentIds = {} until refreshAgents() resolves
  *
- * Badge truth table — isListingInstalled(row):
- *   kind ∉ {expert, team} → false (no agents to match; skill/plugin session
- *                           marks feed the empty-state hint only)
- *   sessionInstalls[row.id] → true (just installed; agents.list may lag)
+ * Badge truth table — isListingInstalled(row), in order:
+ *   sessionInstalls[row.id] → true (just installed here; agents.list may lag)
+ *   installedByListing[row.id] present → true (the registry's own lock ledger;
+ *                           the only truth a skill/plugin row can have)
+ *   kind ∉ {expert, team} → false (no agents to match)
  *   expected = activations[row.id].agentIds ?? info-cache roster ?? []
  *   expected ≠ [] ∧ expected ⊆ installedAgentIds → true
  *   otherwise → false (an unknown roster never claims "installed")
+ * The kind gate sits after the kind-agnostic signals: gating on kind first is
+ * what left freshly installed skill cards unbadged and un-uninstallable.
  *
  * The info cache is a plain Map outside Vue's reactivity; its `version` tick
  * is the reactive dependency the badge/lead/missing-skill readers register,
@@ -187,6 +197,9 @@ export function useMarket(
     agentCatalog,
     sessionLifecycle,
     info: info.cache,
+    // Same `market.outdated` round-trip as the badges: the lock snapshot is
+    // what makes a skill/plugin install visible without a session mark.
+    installed: search.installedByListing,
   })
   const install = useMarketInstall({
     request,
@@ -208,6 +221,7 @@ export function useMarket(
     searchCategories: search.searchCategories,
     search: search.search,
     outdatedByListing: search.outdatedByListing,
+    installedByListing: search.installedByListing,
     refreshOutdated: search.refreshOutdated,
     sourceRows: search.sourceRows,
     indexStamp: search.indexStamp,

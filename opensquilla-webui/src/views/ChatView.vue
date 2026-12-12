@@ -723,8 +723,10 @@
       v-if="canChooseExpert"
       :open="expertPickerOpen"
       :enabled="canChooseExpert"
+      :anchor="expertPickerAnchor"
       @close="expertPickerOpen = false"
       @choose="chooseExpertAgent"
+      @browse="browseExpertMarket"
     />
     </div>
 
@@ -1250,6 +1252,9 @@ const gatewayAccess = injectedGatewayAccess
 const marketCatalog = inject(MARKET_CATALOG_KEY, null)
 const canChooseExpert = computed(() => Boolean(marketCatalog?.supports('market.search')) && !props.embedded)
 const expertPickerOpen = ref(false)
+// The composer affordance the picker popover anchors to (the landing chooser or
+// the mounted-expert chip); null only when opened without a trigger element.
+const expertPickerAnchor = ref<HTMLElement | null>(null)
 const deliveryIdentity = computed(() => gatewayAccess.deliveryIdentity)
 const gatewayConnectionState = computed(() => {
   if (gatewayAccess.availability === 'available') {
@@ -7658,20 +7663,54 @@ function openProjectPicker() {
   projectPickerOpen.value = true
 }
 
-// Q1 select-to-activate entry. The composer button only renders on the new-task
-// landing, so opening the picker is already scoped to a fresh draft surface.
-function openExpertPicker() {
-  if (!canChooseExpert.value) return
+// Expert/team entry. Two affordances land here: the landing chooser and the
+// clickable mounted-expert chip, so the picker is reachable from an existing
+// conversation as well. Choosing then opens a new draft instead of rewriting the
+// current history entry (see chooseExpertAgent).
+//
+// The clicked affordance travels with the emit so the picker can anchor its
+// popover to that exact button rather than centering a modal.
+function openExpertPicker(anchor: HTMLElement | null = null) {
+  if (!canChooseExpert.value) {
+    // The capability is negotiated asynchronously and drops while the gateway
+    // reconnects; a click in that window used to do nothing at all. Always say
+    // why the picker did not open instead of returning silently, and never open
+    // the dialog while its load path cannot work.
+    pushToast(t('chat.expertPicker.gatewayConnecting'), { tone: 'info' })
+    return
+  }
+  expertPickerAnchor.value = anchor
   expertPickerOpen.value = true
 }
+
+// Footer hand-off from the picker: the full catalog lives on the market's expert
+// board, so close the popover and route there with the board preselected.
+function browseExpertMarket() {
+  expertPickerOpen.value = false
+  void Promise.resolve(router.push({ path: '/market', query: { kind: 'expert' } })).catch(() => {})
+}
+
+// The dialog is v-if'd on the same capability: if it disappears while open (the
+// gateway dropped its methods mid-flight) the user sees the reason instead of a
+// modal that vanishes on its own.
+watch(canChooseExpert, available => {
+  if (available || !expertPickerOpen.value) return
+  expertPickerOpen.value = false
+  pushToast(t('chat.expertPicker.gatewayConnecting'), { tone: 'info' })
+})
 
 // The picker emits the resolved agent id (already activated, or activated on
 // demand through the existing market.install). Switch the draft to it and refresh
 // the mounted-expert roster so the profession title reflects a just-activated agent.
+//
+// Replace only on the draft route itself, where there is no conversation to lose.
+// From a mounted conversation the switch pushes a new draft on top of the history
+// so Back returns to the session the picker was opened from; replacing there used
+// to swallow that history entry.
 async function chooseExpertAgent(agentId: string) {
   expertPickerOpen.value = false
   if (!agentId) return
-  goToDraft({ agentId, replace: true })
+  goToDraft({ agentId, replace: isDraftRoute() })
   await mountedExpert.refresh()
 }
 

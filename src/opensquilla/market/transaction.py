@@ -73,6 +73,7 @@ from opensquilla.market.plugin_contract import (
     PluginManifest,
     validate_manifest,
 )
+from opensquilla.market.sources.base import normalize_id
 from opensquilla.market.sources.skillhub_http import SLUG_RE as SKILLHUB_SLUG_RE
 from opensquilla.paths import default_opensquilla_home
 from opensquilla.skills.hub.archive import normalize_relative_path
@@ -168,10 +169,36 @@ def market_audit_path() -> Path:
 # offline install simply skips them -- documented, not a defect.
 
 
+def gateway_config_target() -> Path:
+    """The gateway ``config.toml`` write target for offline persona persistence.
+
+    :func:`gateway_config_path` is the read-side probe (``None`` while the file
+    is absent); the offline agent registry needs a stable target so the first
+    install lands on the config the gateway reads at its next boot (SPEC-004 §2
+    dual-domain law: the gateway config belongs to the STATE domain).  Mirrors
+    the two authoritative surfaces of
+    :mod:`opensquilla.onboarding.config_store`: an explicit
+    ``OPENSQUILLA_GATEWAY_CONFIG_PATH`` pin wins, otherwise the state home.  The
+    working-directory ``opensquilla.toml`` probe is intentionally skipped -- a
+    CLI started from an unrelated directory must not persist personas into
+    that directory.
+
+    R8-U1: never derive this from the market domain (``OPEN_SQUILLA_HOME``);
+    the market home owns personas, ledger and audit, not the gateway config.
+    """
+
+    explicit = os.environ.get("OPENSQUILLA_GATEWAY_CONFIG_PATH", "").strip()
+    if explicit:
+        # ``~`` is expanded so a pinned home (``~/gateway.toml``) still points
+        # at the real file the read-side probe (``gateway_config_path``) tests.
+        return Path(explicit).expanduser()
+    return default_opensquilla_home() / "config.toml"
+
+
 def gateway_config_path() -> Path | None:
     """Where the gateway persists ``config.toml`` (None when unresolvable)."""
 
-    candidate = default_opensquilla_home() / "config.toml"
+    candidate = gateway_config_target()
     return candidate if candidate.exists() else None
 
 
@@ -544,8 +571,13 @@ class MarketOperationResult:
     diagnostics: list[SkillDiagnostic] = field(default_factory=list)
     #: The audit line written for this operation (empty for read-only ops).
     audit: dict[str, Any] = field(default_factory=dict)
-    #: List payload for read operations (outdated).
+    #: List payload for read operations (outdated).  For ``outdated`` this is
+    #: the *overdue* subset, unchanged for older consumers.
     data: list[dict[str, Any]] = field(default_factory=list)
+    #: Additive full lockfile snapshot for ``outdated`` (SPEC-006 §outdated):
+    #: every market/hub install, including up-to-date and metadata-only rows.
+    #: ``None`` means "not a snapshot-carrying operation" and is not emitted.
+    installed: list[dict[str, Any]] | None = None
     #: The hub InstallResult when one ran.
     hub_result: Any = None
     #: SPEC-008 §9 activation block for expert/team installs/uninstalls
@@ -571,6 +603,8 @@ class MarketOperationResult:
             "audit": dict(self.audit),
             "data": list(self.data),
         }
+        if self.installed is not None:
+            payload["installed"] = [dict(row) for row in self.installed]
         if self.activation:
             payload["activation"] = dict(self.activation)
         return payload
@@ -1015,6 +1049,21 @@ class MarketInstallService:
             return Path(self.market_home_override)
         return market_home()
 
+    def _agent_config_path(self) -> Path:
+        """The gateway ``config.toml`` offline persona persistence targets.
+
+        R8-U1: the state domain owns the gateway config (``home.py``), so the
+        env-resolved market home must never supply it.  An explicit per-context
+        home (``market_home_override`` set by the desktop/RPC surface) owns the
+        config beside it; otherwise :func:`gateway_config_target` resolves the
+        state-domain pin.  The offline registry must never write
+        ``<market_dir>/config.toml``.
+        """
+
+        if self.market_home_override is not None:
+            return Path(self.market_home_override).parent / "config.toml"
+        return gateway_config_target()
+
     def catalog_skill_ids(self) -> set[str]:
         """SPEC-008 §5: ids of every ``kind=skill`` listing in the index.
 
@@ -1075,6 +1124,171 @@ class MarketInstallService:
                 blocking=True,
             )
         ]
+
+    # -- installed snapshot (SPEC-006 §outdated / SPEC-008 §9) -------------------
+
+    def _catalog_index(self) -> tuple[dict[str, Listing], list[SkillDiagnostic]]:
+        """One-shot catalog read for the installed snapshot (inline + shards).
+
+        :meth:`find_listing` parses the whole index per call, while the
+        snapshot needs a row for *every* lock entry; hoisting the read keeps
+        ``market.outdated`` at a single catalog load.  Failure policy mirrors
+        ``find_listing`` so behaviour without an index is unchanged.
+        """
+
+        if self._catalog_path is None or not self._catalog_path.is_file():
+            return {}, [
+                _diagnostic(
+                    MARKET_UNAVAILABLE_CODE,
+                    "No market index is present; build one or add a source first.",
+                    phase=DiagnosticPhase.CATALOG,
+                    blocking=True,
+                    hint="sq market index build",
+                )
+            ]
+        try:
+            listings = Catalog.load_listings(self._catalog_path)
+        except Exception as exc:
+            return {}, [
+                _diagnostic(
+                    "MARKET_INDEX_INVALID",
+                    f"Market index failed SPEC-001 parsing: {exc}",
+                    phase=DiagnosticPhase.CATALOG,
+                    blocking=True,
+                )
+            ]
+        return {listing.id: listing for listing in listings}, []
+
+    @staticmethod
+    def _missing_listing_diagnostic(listing_id: str) -> SkillDiagnostic:
+        return _diagnostic(
+            "LISTING_NOT_FOUND",
+            f"No listing {listing_id!r} in the market index.",
+            phase=DiagnosticPhase.CATALOG,
+            blocking=True,
+        )
+
+    @classmethod
+    def _lock_entry_listing_candidates(cls, entry: LockEntry) -> list[str]:
+        """Catalog ids this lock entry may name, best first.
+
+        Market installs stamp ``extra.listing_id``.  SkillHub slug installs and
+        hub-native installs written before that annotation existed carry only
+        ``source_package_id`` / ``source``+``identifier`` / ``manifest_name``;
+        SkillHub catalog ids are exactly ``normalize_id("skill",
+        f"skillhub-{slug}")``, so the install can still be named instead of
+        being silently dropped from the snapshot (and from uninstall).
+        Candidates are only honoured when they resolve in the catalog index.
+        """
+
+        extras = entry.extra if isinstance(entry.extra, Mapping) else {}
+        candidates: list[str] = []
+
+        def add(value: Any) -> None:
+            text = str(value or "").strip()
+            if text and text not in candidates:
+                candidates.append(text)
+
+        add(extras.get("listing_id"))
+        add(extras.get("listingId"))
+        package_id = str(extras.get("source_package_id") or "")
+        add(package_id)
+        source = str(entry.source or "").strip().lower()
+        for raw in (package_id, str(entry.identifier or ""), str(entry.manifest_name or "")):
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            if source != "skillhub" and not text.lower().startswith("skillhub:"):
+                continue
+            slug = text.lower()
+            if slug.startswith("skillhub:"):
+                slug = slug[len("skillhub:") :]
+            if slug.startswith("skillhub-"):
+                slug = slug[len("skillhub-") :]
+            if slug:
+                add(normalize_id("skill", f"skillhub-{slug}"))
+        return candidates
+
+    @classmethod
+    def _fallback_lock_listing_id(cls, storage_key: str, entry: LockEntry) -> str:
+        """Stable id for a lock entry that has no resolvable catalog row."""
+
+        extras = entry.extra if isinstance(entry.extra, Mapping) else {}
+        annotated = str(extras.get("listing_id") or "").strip()
+        if annotated:
+            return annotated
+        source = str(entry.source or "").strip().lower()
+        if source == "skillhub":
+            slug = str(entry.identifier or entry.manifest_name or storage_key)
+            if slug.lower().startswith("skillhub:"):
+                slug = slug[len("skillhub:") :]
+            return normalize_id("skill", f"skillhub-{slug}")
+        return normalize_id(
+            "skill",
+            str(entry.manifest_name or entry.identifier or storage_key or "unknown"),
+        )
+
+    @classmethod
+    def _resolve_lock_listing(
+        cls, storage_key: str, entry: LockEntry, index: Mapping[str, Listing]
+    ) -> tuple[str, Listing | None]:
+        """Resolve one lock entry to ``(catalog listing id, listing | None)``."""
+
+        for candidate in cls._lock_entry_listing_candidates(entry):
+            listing = index.get(candidate)
+            if listing is not None:
+                return listing.id, listing
+        return cls._fallback_lock_listing_id(storage_key, entry), None
+
+    @classmethod
+    def _installed_row(
+        cls, storage_key: str, entry: LockEntry, index: Mapping[str, Listing]
+    ) -> dict[str, Any]:
+        """One row of the additive ``installed`` lockfile snapshot.
+
+        Emitted for every lock entry -- up-to-date installs, metadata-only
+        (cite) installs and hub-native installs -- because the UI needs one
+        authoritative "what is installed" list, not only the overdue subset.
+        """
+
+        listing_id, listing = cls._resolve_lock_listing(storage_key, entry, index)
+        extras = entry.extra if isinstance(entry.extra, Mapping) else {}
+        if listing is not None:
+            kind = listing.kind.value
+            name = listing.name
+            metadata_only = listing.artifact is None or bool(
+                dict(listing.source.extra or {}).get("metadataOnly")
+            )
+        else:
+            kind = str(extras.get("kind") or ListingKind.SKILL.value)
+            name = str(entry.manifest_name or entry.identifier or storage_key)
+            metadata_only = not bool(entry.artifact_sha256 or entry.tree_sha256)
+        row = {
+            "listingId": listing_id,
+            "kind": kind,
+            "name": name,
+            "version": str(entry.version or ""),
+            "digest": str(
+                extras.get("pinned_sha256")
+                or entry.tree_sha256
+                or entry.artifact_sha256
+                or entry.sha256
+                or ""
+            ),
+            "metadataOnly": metadata_only,
+            "storageKey": storage_key,
+        }
+        # ``installId`` must be the HUB identity, never the storage key: the
+        # hub's uninstall path (find_by_install_id) matches entry.install_id
+        # exactly and, when an install_id is supplied, does not fall back to
+        # name resolution. A pre-v2 entry has no install_id, so advertising
+        # its storage key here would hand the UI an id that can never be
+        # uninstalled. The row still carries listingId (and storageKey for
+        # diagnostics), which the uninstall-by-listing-id path resolves
+        # through the lock-entry identity derivation.
+        if entry.install_id:
+            row["installId"] = str(entry.install_id)
+        return row
 
     def _hub_lock_entry(self, hub_result: Any) -> Any:
         """Find the lock entry the hub just wrote for a SkillHub install.
@@ -1137,6 +1351,7 @@ class MarketInstallService:
                 listing,
                 registry=self._agent_registry,
                 market_dir=self._market_dir(),
+                config_path=self._agent_config_path(),
                 skill_ids=self.catalog_skill_ids(),
                 actor=self._actor,
                 offline=self._offline,
@@ -1161,6 +1376,7 @@ class MarketInstallService:
                 listing_id,
                 registry=self._agent_registry,
                 market_dir=self._market_dir(),
+                config_path=self._agent_config_path(),
                 actor=self._actor,
                 listing=listing,
                 offline=self._offline,
@@ -1938,6 +2154,18 @@ class MarketInstallService:
             if tree_sha:
                 resolution_map["treeDigest"] = tree_sha
 
+        # The lock entry must be nameable by listing id.  SkillHub rows are
+        # metadata-only, so they never pass through _install_hub_listing /
+        # _annotate_lock_entry; without this stamp ``outdated``/``installed``
+        # and uninstall-by-listing-id could not see the install at all.
+        hub_diags.extend(
+            self._stamp_lock_identity(
+                hub_result=hub_result,
+                listing_id=listing_id,
+                kind=ListingKind.SKILL.value,
+            )
+        )
+
         result = MarketOperationResult(
             success=True,
             operation=operation,
@@ -2285,10 +2513,14 @@ class MarketInstallService:
             if found is not None:
                 storage_key, entry = found
         if entry is None and listing_id and not lockfile.mutation_blocked:
+            index, _index_diags = self._catalog_index()
             for key, candidate in lockfile.installed.items():
                 if (
                     str(candidate.extra.get("listing_id") or "") == listing_id
                     or candidate.manifest_name == listing_id
+                    or listing_id
+                    in self._lock_entry_listing_candidates(candidate)
+                    or self._resolve_lock_listing(key, candidate, index)[0] == listing_id
                 ):
                     storage_key, entry = key, candidate
                     break
@@ -2415,11 +2647,54 @@ class MarketInstallService:
             )
         notes: list[SkillDiagnostic] = []
         entries: list[dict[str, Any]] = []
+        # One catalog read serves both outputs: the installed snapshot needs
+        # every lock entry resolved, and re-parsing the index per entry was
+        # O(n) full-catalog loads.  ``index_diags`` keeps the legacy
+        # per-entry diagnostic behaviour when the index is absent/invalid.
+        index, index_diags = self._catalog_index()
+        # F4: two lock entries can resolve to the same listingId (a moved hub
+        # install, or two storage keys annotated with one listing).  The
+        # snapshot is consumed keyed by listingId, so it keeps the newest entry
+        # (``installed_at``, then storage key) -- last install wins, which is
+        # what the uninstall side observes when it removes one of them.
+        row_entries: list[tuple[str, str, dict[str, Any]]] = [
+            (
+                str(getattr(entry, "installed_at", "") or ""),
+                storage_key,
+                self._installed_row(storage_key, entry, index),
+            )
+            for storage_key, entry in lockfile.installed.items()
+        ]
+        newest: dict[str, tuple[str, str, dict[str, Any]]] = {}
+        for candidate in row_entries:
+            row_listing_id = str(candidate[2]["listingId"])
+            current = newest.get(row_listing_id)
+            if current is None or (candidate[0], candidate[1]) > (
+                current[0],
+                current[1],
+            ):
+                newest[row_listing_id] = candidate
+        installed_rows = sorted(
+            (candidate[2] for candidate in newest.values()),
+            key=lambda row: (str(row["listingId"]), str(row["storageKey"])),
+        )
+        seen_overdue: set[str] = set()
         for storage_key, entry in sorted(lockfile.installed.items()):
-            listing_id = str(entry.extra.get("listing_id") or "")
-            if not listing_id:
+            listing_id, resolved = self._resolve_lock_listing(storage_key, entry, index)
+            annotated = str(
+                (entry.extra if isinstance(entry.extra, Mapping) else {}).get("listing_id")
+                or ""
+            )
+            if not annotated and resolved is None:
                 continue  # hub-native install; not the market's to judge
-            listing, diags = self.find_listing(listing_id)
+            if index_diags:
+                listing, diags = self.find_listing(listing_id)
+            else:
+                listing, diags = resolved, (
+                    []
+                    if resolved is not None
+                    else [self._missing_listing_diagnostic(listing_id)]
+                )
             if listing is None:
                 notes.extend(
                     item
@@ -2459,6 +2734,9 @@ class MarketInstallService:
             )
             if not (digest_changed or revision_advanced):
                 continue
+            if listing_id in seen_overdue:
+                continue  # two lock keys resolving to the same listing: report once
+            seen_overdue.add(listing_id)
             reason = "digest-changed" if digest_changed else "revision-advanced"
             entries.append(
                 {
@@ -2480,6 +2758,7 @@ class MarketInstallService:
             operation="outdated",
             diagnostics=notes,
             data=entries,
+            installed=installed_rows,
             message=f"{len(entries)} market install(s) outdated.",
         )
 
@@ -2980,6 +3259,101 @@ class MarketInstallService:
                 return []
 
         return _run_coroutine_sync(annotate())
+
+
+    def _stamp_lock_identity(
+        self,
+        *,
+        hub_result: Any,
+        listing_id: str,
+        kind: str,
+        pinned_sha256: str = "",
+    ) -> list[SkillDiagnostic]:
+        """Stamp ``extra.listing_id``/``extra.kind`` on a committed install.
+
+        Same loss-aware, no-schema-bump annotation as
+        :meth:`_annotate_lock_entry`, but callable from install paths that
+        carry no catalog ``Listing`` object (the SkillHub slug path).  A
+        skipped annotation is a diagnostic, never an install failure: the
+        bytes are already committed and ``reconcile_lockfile()`` converges it
+        later.
+        """
+
+        install_id = str(getattr(hub_result, "install_id", "") or "")
+        name = str(getattr(hub_result, "name", "") or "")
+
+        async def annotate() -> list[SkillDiagnostic]:
+            # The real hub seam always carries the mutation lock; a minimal
+            # management seam used by embedders/tests may not, and the market
+            # layer must never crash merely because this is the first step to
+            # touch it. Without a lock the save is still journal-free and
+            # atomic per Lockfile.save; with one it serialises against the hub.
+            lock = getattr(self._management, "_mutation_lock", None)
+            if lock is None:
+                return await self._stamp_locked(hub_result, listing_id, kind, pinned_sha256)
+            async with lock:
+                return await self._stamp_locked(hub_result, listing_id, kind, pinned_sha256)
+
+        return _run_coroutine_sync(annotate())
+
+    async def _stamp_locked(
+        self,
+        hub_result: Any,
+        listing_id: str,
+        kind: str,
+        pinned_sha256: str,
+    ) -> list[SkillDiagnostic]:
+        """Body of :meth:`_stamp_lock_identity`; caller holds the mutation lock."""
+
+        install_id = str(getattr(hub_result, "install_id", "") or "")
+        name = str(getattr(hub_result, "name", "") or "")
+        lockfile = Lockfile.load(self.lockfile_path)
+        if lockfile.mutation_blocked:
+            return [
+                _diagnostic(
+                    "LOCKFILE_MUTATION_BLOCKED",
+                    "Cannot annotate the lockfile: the hub reports it "
+                    "mutation-blocked; run reconcile_lockfile() after repairing it.",
+                    phase=DiagnosticPhase.LOCK,
+                    blocking=True,
+                )
+            ]
+        key = ""
+        if install_id:
+            found = lockfile.find_by_install_id(install_id)
+            if found is not None:
+                key = found[0]
+        if not key and name:
+            key = lockfile.resolve_key(name) or ""
+        entry = lockfile.get(key) if key else None
+        if entry is None:
+            return [
+                _diagnostic(
+                    "LOCK_ANNOTATION_SKIPPED",
+                    f"No lock entry matched installId {install_id!r} / name {name!r}; "
+                    "reconcile_lockfile() re-converges this after the next hub op.",
+                    phase=DiagnosticPhase.LOCK,
+                )
+            ]
+        extras = entry.extra
+        changed = False
+
+        def put(field_name: str, value: Any) -> None:
+            nonlocal changed
+            if extras.get(field_name) != value:
+                extras[field_name] = value
+                changed = True
+
+        if listing_id:
+            put("listing_id", listing_id)
+        if kind:
+            put("kind", kind)
+        if pinned_sha256:
+            put("pinned_sha256", pinned_sha256)
+        if changed:
+            lockfile.save(self.lockfile_path)
+        return []
+
 
 
 def _manifest_entry_value(manifest: PluginManifest) -> dict[str, Any]:

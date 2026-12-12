@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import type { AgentCatalog } from '@/modules/agentCatalog'
 import {
   SessionLifecycleError,
@@ -14,15 +14,24 @@ import {
   parseTeamMembers,
   teamLead,
 } from './activation'
+import type { MarketInstalledRow } from './useMarketSearch'
 import type { MarketInfoCache } from './useMarketInfo'
 
 /**
- * Installed-state machine (SPEC-008 §9): owns the three "installed" signals
- * and everything derived from them — the installed badge, the chat entry and
- * the missing-skill marks. The state diagram combining the three signals
- * lives in the facade header (useMarket.ts). Mutation transport lives in
- * useMarketInstall; this module only applies the after-success effects it is
- * handed, so every write to the signals stays in one file.
+ * Installed-state machine (SPEC-008 §9): owns the "installed" signals and
+ * everything derived from them — the installed badge, the chat entry and the
+ * missing-skill marks. The state diagram combining the signals lives in the
+ * facade header (useMarket.ts). Mutation transport lives in useMarketInstall;
+ * this module only applies the after-success effects it is handed, so every
+ * write to the signals stays in one file.
+ *
+ * The signals, in the order `isListingInstalled` consults them:
+ *   1. session install marks — this page installed the listing (any kind);
+ *   2. registry lock snapshot — `market.outdated.installed`, the daemon's own
+ *      install ledger; authoritative across reloads and for every kind;
+ *   3. live agent roster — `agents.list` proves expert/team registration;
+ *   4. persisted activation blocks — supply the expected team roster when the
+ *      slim search row and the info cache cannot.
  */
 
 /** Outcome of a "start chat" attempt: a session key, or a semantic failure. */
@@ -85,8 +94,15 @@ export function useMarketActivation(deps: {
   agentCatalog: AgentCatalog | null
   sessionLifecycle: Pick<SessionLifecycle, 'create'> | null
   info: MarketInfoCache
+  /**
+   * Registry lock snapshot keyed by listing id (`market.outdated.installed`).
+   * Optional so the composable keeps working without a market daemon that
+   * reports it; when absent the predicate degrades to the legacy agent-roster
+   * proof.
+   */
+  installed?: Ref<Record<string, MarketInstalledRow>>
 }) {
-  const { agentCatalog, sessionLifecycle, info } = deps
+  const { agentCatalog, sessionLifecycle, info, installed } = deps
 
   // -- signal 1: session install marks ---------------------------------------
   /**
@@ -161,17 +177,28 @@ export function useMarketActivation(deps: {
     return []
   }
 
+  /** Registry lock snapshot membership: the daemon tracks this listing id. */
+  function isLockedInstall(row: MarketRowRef): boolean {
+    const snapshot = installed?.value
+    return snapshot ? Boolean(snapshot[row.id]) : false
+  }
+
   /**
-   * Installed badge for expert/team cards. True when this session installed
-   * the listing, or when every agent id it should register is present in
-   * `agents.list`. Skill/plugin rows never show the badge: they register no
-   * agents, so there is nothing to match (the early return below). Their
-   * session install mark still feeds `hasSessionInstalls` for the up-to-date
-   * empty state, but never renders a badge.
+   * Installed badge for every card kind, in signal order:
+   *   1. the session install mark (any kind — a skill install is an install);
+   *   2. the registry lock snapshot (any kind — survives reloads and is the
+   *      only truth a skill/plugin row can ever have, since those register no
+   *      agents and therefore can never satisfy the roster proof);
+   *   3. expert/team roster proof: every agent id the listing should register
+   *      is present in the live `agents.list`, which covers installs made by
+   *      another client that the local snapshot has not seen yet.
+   * The kind gate sits *after* the kind-agnostic signals on purpose: gating
+   * first is what left freshly installed skill cards unbadged.
    */
   function isListingInstalled(row: MarketRowRef): boolean {
-    if (row.kind !== 'expert' && row.kind !== 'team') return false
     if (sessionInstalls.value[row.id]) return true
+    if (isLockedInstall(row)) return true
+    if (row.kind !== 'expert' && row.kind !== 'team') return false
     const expected = expectedAgentIds(row)
     if (!expected.length) return false
     return expected.every(id => installedAgentIds.value.has(id))

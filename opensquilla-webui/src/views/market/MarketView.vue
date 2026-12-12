@@ -94,8 +94,22 @@
       </p>
     </header>
 
-    <div v-if="!market.searchSupported.value" class="mk-notice" role="status">
+    <!-- Three states, not two: a deep link mounts this view before the Gateway
+         hello lands, and `supports()` answers false for both "not negotiated
+         yet" and "no market surface". The spinner holds the first case; the
+         notice is reserved for a connected Gateway that really lacks it. -->
+    <div v-if="searchUnsupported" class="mk-notice" role="status">
       {{ t('market.view.unsupported') }}
+    </div>
+
+    <div
+      v-else-if="searchNegotiating"
+      class="mk-loading"
+      role="status"
+      aria-live="polite"
+      data-testid="market-negotiating"
+    >
+      <LoadingSpinner />
     </div>
 
     <div v-else class="mk-body">
@@ -199,9 +213,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, inject, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
@@ -217,6 +231,7 @@ import {
 } from '@/composables/market/useMarketCategories'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToasts } from '@/composables/useToasts'
+import { GATEWAY_ACCESS_KEY } from '@/modules/gatewayAccess'
 import type { MarketListingKind } from '@/types/market'
 
 // Market panel: browse / search / detail / install / risk-confirm over the
@@ -229,6 +244,31 @@ const market = useMarket()
 const { confirm } = useConfirm()
 const { pushToast } = useToasts()
 const router = useRouter()
+const route = useRoute()
+
+// The Gateway hello is what decides whether `market.search` exists. A deep link
+// (direct navigation / reload on /market) renders this view before that
+// handshake finishes, so `searchSupported` starts false for two very different
+// reasons: "not negotiated yet — wait" and "this Gateway has no market.* surface
+// — say so". The market Adapter seam carries no readiness flag of its own, so
+// the app-level Gateway projection is the readiness authority: only a connected
+// transport can answer `supports()` definitively. A host that does not provide
+// the projection (tests, embedded surfaces) is treated as already settled, so
+// `supports()` stays the single answer there.
+const gatewayAccess = inject(GATEWAY_ACCESS_KEY, null)
+const capabilitiesSettled = ref(
+  gatewayAccess === null || gatewayAccess.availability === 'available',
+)
+
+/** Connected, still no `market.search`: the only case that may claim "unsupported". */
+const searchUnsupported = computed(
+  () => capabilitiesSettled.value && !market.searchSupported.value && !market.searched.value,
+)
+
+/** Handshake in flight: a spinner, never the misleading unsupported notice. */
+const searchNegotiating = computed(
+  () => !capabilitiesSettled.value && !market.searchSupported.value,
+)
 
 const query = ref('')
 // Board-first information architecture: the market has exactly four boards,
@@ -247,6 +287,24 @@ const kindOptions = [
   { value: 'skill', labelKey: 'market.kind.skill' },
   { value: 'plugin', labelKey: 'market.kind.plugin' },
 ] as const satisfies ReadonlyArray<{ value: MarketListingKind, labelKey: string }>
+
+const boardKinds = new Set<MarketListingKind>(kindOptions.map(option => option.value))
+
+/**
+ * Board deep link: `/market?kind=team` preselects a board. The chat expert
+ * picker's "summon more experts" footer entry routes to `/market?kind=expert`,
+ * so the full catalogue opens on the right board instead of always on the
+ * default one. Unknown/absent values keep the default board.
+ */
+function routeBoardKind(): MarketListingKind | null {
+  const raw = route.query.kind
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (!value || !boardKinds.has(value as MarketListingKind)) return null
+  return value as MarketListingKind
+}
+
+const requestedBoard = routeBoardKind()
+if (requestedBoard) kind.value = requestedBoard
 
 /** Localized board name for the search-scope hint and screen readers. */
 const activeKindLabel = computed(() => {
@@ -351,6 +409,47 @@ async function refreshSidebar(): Promise<void> {
   await Promise.all([market.refreshSources(), market.refreshOutdated()])
 }
 
+// One idempotent first load. Both entry points — the mount fast path and the
+// capability watcher below — funnel here, so a handshake that flips
+// `searchSupported` and Gateway availability in the same flush still searches
+// exactly once instead of double-fetching or (the old bug) never fetching.
+//
+// The latch records a *successful* load. It used to be set before the request,
+// so a first load that failed left the board empty until the user found the
+// manual retry (a dead end on the deep-link path, where nothing re-fires). One
+// transient failure now retries itself once, and a failure that survives both
+// attempts releases the latch, so the error state's retry — or the next
+// capability signal — can search again.
+const searchBootstrapped = ref(false)
+async function bootstrapSearch(): Promise<void> {
+  if (searchBootstrapped.value || !market.searchSupported.value) return
+  searchBootstrapped.value = true
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await Promise.all([runSearch(), refreshSidebar()])
+    if (!market.searchError.value) return
+  }
+  searchBootstrapped.value = false
+}
+
+watch(
+  () => [market.searchSupported.value, gatewayAccess?.availability] as const,
+  async ([supported, availability]) => {
+    if (supported) {
+      capabilitiesSettled.value = true
+      await bootstrapSearch()
+      return
+    }
+    // Still connecting: the handshake has not answered yet, keep the spinner.
+    if (gatewayAccess !== null && availability !== 'available') return
+    // Capabilities land with the same hello that flips availability to
+    // `available`; give that batch one tick before declaring the method absent
+    // for good, so a supported Gateway never flashes the unsupported notice.
+    await nextTick()
+    if (!market.searchSupported.value) capabilitiesSettled.value = true
+  },
+  { immediate: true, flush: 'post' },
+)
+
 onMounted(async () => {
   // The installed-badge cross-check reads the live agents.list roster, which
   // is a general gateway capability independent of the market.* surface. Refresh
@@ -360,8 +459,30 @@ onMounted(async () => {
   // rpc readiness internally, so calling it before the guard is safe.
   void market.refreshAgents()
   if (!market.searchSupported.value) return
-  await Promise.all([runSearch(), refreshSidebar()])
+  await bootstrapSearch()
 })
+
+/**
+ * Apply a board deep link to an already-mounted view. `/market` is keep-alive,
+ * so navigating back to it with a different `?kind=` must retarget the board
+ * rather than keep whatever the user left selected. Before the first successful
+ * load the board is adopted without a search (the pending bootstrap will run it
+ * once); afterwards `selectKind` re-runs the search in the new scope and stays a
+ * no-op when the board already matches, so activation never double-fetches.
+ */
+function applyRouteBoard(): void {
+  const requested = routeBoardKind()
+  if (!requested || requested === kind.value) return
+  if (!searchBootstrapped.value) {
+    kind.value = requested
+    activeCategory.value = MARKET_CATEGORY_ALL
+    return
+  }
+  selectKind(requested)
+}
+
+watch(() => route.query.kind, applyRouteBoard)
+onActivated(applyRouteBoard)
 
 function openDetails(listingId: string): void {
   selectedId.value = listingId
@@ -379,16 +500,18 @@ function riskLines(listingId: string): string[] {
   })
 }
 
-/** Installed state of a card/drawer row.
-
-Expert/team activations are proven by the live roster; a row listed by
-market.outdated is installed by definition (that is what "outdated" means),
-even when its kind registers no agent (skill/plugin). An uninstalled row never
-shows uninstall — the state machine the panel offers is derived here.
-*/
+/**
+ * Installed state of a card/drawer row. The activation machine already owns
+ * every kind-agnostic signal (session mark + registry lock snapshot) plus the
+ * expert/team roster proof; this wrapper only keeps the legacy fallback for a
+ * daemon that reports `market.outdated` rows without the `installed` snapshot
+ * — an outdated row is installed by definition (that is what "outdated"
+ * means). Uninstall availability derives from this single predicate, so a
+ * snapshot-backed skill/plugin install is un-installable too.
+ */
 function isRowInstalled(row: { id: string, kind: string }): boolean {
   if (market.isListingInstalled(row)) return true
-  return Boolean(market.outdatedByListing.value[row.id])
+  return Boolean(market.installedByListing.value[row.id] ?? market.outdatedByListing.value[row.id])
 }
 
 function displayName(listingId: string, fallback: string): string {
@@ -453,7 +576,13 @@ async function uninstallListing(listingId: string): Promise<void> {
     primaryLabel: t('market.confirm.uninstallAccept'),
   })
   if (!accepted) return
-  const installId = market.outdatedByListing.value[listingId]?.installId ?? ''
+  // The registry key is an installId, not the listing id: an up-to-date install
+  // is absent from market.outdated, so the lock snapshot is the only place its
+  // installId can come from. Only an outdated row still carries one as a
+  // fallback for daemons that predate the snapshot.
+  const installId = market.installedByListing.value[listingId]?.installId
+    ?? market.outdatedByListing.value[listingId]?.installId
+    ?? ''
   const result = await market.attemptUninstall(listingId, installId)
   if (!result) return
   if (result.success) {

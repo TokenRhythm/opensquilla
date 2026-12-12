@@ -72,6 +72,26 @@
 
 **写入机制**：安装期一次性写入——market 自有目录内 tmp→`os.replace` 原子写（SPEC-001 I5 同风格），不经引擎内部。安装后更新路径见 §6（必须走 `agents.files.set`）。`registry.set_agent_file`（`registry.py:123-141`）为进程内等价写入口（扩展名白名单 `.md/.txt/.yaml/.yml/.j2`、防穿越、O_NOFOLLOW、禁 symlink/hardlink；文件名集 `registry.py:20-25` = 核心 bootstrap + memory.md）。
 
+
+### 2.1 persona 文件来源解析：本地源根优先 + pinned cite 兜底（t-r3 修复）
+
+**缺陷背景**：agency-agents 等 cite 源行（`source.adapter="tap"`，live index 284 条 expert）以 `artifact.ref=owner/repo@commit:path` 钉住人格 md，`description_file` 为空；旧实现只按 roots 解析 `description_file` ⇒ `_resolve_persona_file(roots,"")=None` ⇒ 每次激活都以 `PERSONA_SOURCE_UNAVAILABLE` 拒装（「Persona file '' ...」），行可激活但点击必失败。
+
+**解析顺序（确定性，本地行为不变）**：
+
+1. `description_file` 原值优先，其次 `artifact.ref` 的 path 分量（`ref.partition(":")[2]`，仅 `artifact.mode="cite"` 的行）；任取一个 repo 相对路径后**先在本地 source roots 里按原序解析**——命中即返回，**不触网**（本地源行的行为、优先级、错误码 `PERSONA_SOURCE_UNAVAILABLE` 全部保持不变）。
+2. roots 未命中且该行是 pinned cite 行 ⇒ 经**既有** `GitHubTransport`（agency/tap 适配器同一 seam：`fetch_tree`/`fetch_blob`，`sources/github_transport.py`；不新增 HTTP 客户端）按 pinned `owner/repo@commit` 取 tree → 定位 path → 取 blob 正文，写入 market 自有缓存 `<market dir>/persona-cache/<owner>/<repo>/<commit>/<path>`（tmp→`os.replace` 原子写）。pinned commit 不可变，缓存无需失效；缓存命中后复激活**完全离线**。
+3. team 的 lead 与每个成员 `extra.members[].prompt_file` 走同一规则（成员 prompt_file 视为 repo 相对路径）；lead 的 `prompt_file` 为空时回落 listing 的 cite path，与 expert 同。
+4. 失败一律**拒装零变更**并给可操作诊断：`PERSONA_FETCH_UNAVAILABLE`（blocking，phase=`fetch`，message 带底层失败标签如 `network-error (URLError)`/`http-404`，hint 指向「检查网络/限流或预置 persona-cache 路径」）；team 成员失败同码并在 message 点名成员。**不静默跳过、不伪造正文**；cite ref 未 pin（无 40-hex commit）同样拒装。
+
+**摘要校验（强制，无网络）**：本地/bundle 行比内容 `sha256`；cite 行比 S-A 摘要——由正文重算 git blob oid（`sha1("blob <len>\0"+body)`）再取 `_tree_digest([oid])`（`sources/base.py:745-750`），与 `artifact.sha256` 比对 ⇒ 缓存正文与直接取用同样被钉死。团队成员的正文不在 team listing 摘要覆盖范围（team digest 只钉 lead md），其完整性由 pinned commit + tree 返回的 blob oid 内容寻址保证（取回正文重算 git sha1 必须等于 tree 中的 oid，`CitePersonaCache.fetch` 内校验）。任一不符 ⇒ `PERSONA_DIGEST_MISMATCH` 拒装。
+
+**缓存完整性与路径围栏（r1 修复，F9/F8）**：缓存命中不是信任边界——每条正文旁写 pinned oid sidecar（`<path>.oid`，内容为该 git blob oid），**每次激活读缓存都重算正文 git blob sha1 与 sidecar 比对**；sidecar 缺失/不符 ⇒ `PERSONA_DIGEST_MISMATCH` 拒装（离线复激活同样生效，lead 与成员同口径）。cite 相对路径先过 `contracts.normalize_relative_posix_path`（拒盘符 `^[A-Za-z]:`、绝对路径、`..` 段），`CitePersonaCache.path_for` 对不安全路径抛 `ValueError`，`fetch` 写盘前断言 `target.is_relative_to(root)`（resolve 后判定，跨盘/`..` 逃逸一律拒）⇒ 缓存不会写出 `<market dir>/persona-cache` 之外；违规一律 `PERSONA_FETCH_UNAVAILABLE` 拒装零变更。
+
+**实现锚点**：`agent_install.py` `_cite_persona_ref`(:673)、`CitePersonaCache`(:714)、`_PersonaSource`(:794)、`_persona_source_diagnostic`(:1019)、`_verify_digest`(:1170)、`activate_listing(..., persona_source=, cite_transport=)`(:1313)；默认传输 seam `default_cite_transport`(:647) 供测试 monkeypatch。
+
+**验收**：`tests/market/test_agent_install_cite_persona.py`——①agency expert 由 pin 激活成功且缓存落盘、二次激活零传输；②agency team lead+成员由 pin 激活（成员先注册、lead 最后、名册节生成）；③树不可达 ⇒ `PERSONA_FETCH_UNAVAILABLE` + hint + 零变更；④摘要篡改 ⇒ `PERSONA_DIGEST_MISMATCH`；⑤本地源根命中优先且零 fetch；⑥经 `market.install`（offline CLI 语义）端到端激活 cite expert 并写 audit；⑦cite team 成员 prompt_file 断链 ⇒ `ok:false` + `PERSONA_FETCH_UNAVAILABLE` 点名成员、零注册（不经 INTERNAL_ERROR）；⑧篡改成员缓存正文后离线复激活 ⇒ `PERSONA_DIGEST_MISMATCH` 零注册；⑨盘符/绝对/`..` 段 cite 路径 ⇒ `PERSONA_FETCH_UNAVAILABLE`，persona-cache 与目标目录零写出。
+
 ## 3. 团队安装 = lead + 全体成员 + 团队契约
 
 - **members 列解析（确定性）**：按 ` ;; ` 分隔；每段正则 `^(\S+)\[(lead|member)\]\s+(.*)$`，余部按 `|` 拆 `name_zh|name_en|role_zh|promptFile|avatar`。校验：`[lead]` 恰 1 个（0 或 >1 ⇒ 拒装 `TEAM_LEAD_INVALID`）；解析条数 == `memberCount`（不等 ⇒ SOURCE 诊断拒装）；每个 member promptFile 必须命中（断链 ⇒ 按 SPEC-002 §2.6 L-BROKEN 同风格拒装该团队）。
@@ -311,6 +331,23 @@
 - **GUI 数据源**：安装前徽标/预览读 `info.data[0].activationPreview`（missingSkills/idCollisionWith 徽标）；安装后读 `data.activation`（§9.1）。两者键风格一致，前端可复用渲染。
 - **验收**：`test_spec008_info_activation_preview`——expert/team info 含 activationPreview（agentIds 静态推导正确、team lead/member 拆分、missingSkills/idCollisionWith 取自 extra）；skill/plugin info 无 activationPreview；离线（无 registry）可算。
 
+### 9.5 `market.outdated` 的 `installed` 快照 × persona 安装态（t-r3 加性，详见 SPEC-006 §3.2）
+
+**真值表**（同一响应：`data` = overdue 子集，`data.installed` = hub lockfile 全量快照）：
+
+| 场景 | lockfile | `data`（overdue） | `data.installed` |
+|---|---|---|---|
+| 已装 up-to-date skill/plugin | 有条目（含注解） | 不出现 | **出现**（`metadataOnly=false`，digest=已装摘要） |
+| 已装 SkillHub metadata-only skill | 有条目（无 artifact） | 恒不出现（无 pin 可比） | **出现**（`metadataOnly=true`） |
+| 已装条目且索引 pin/revision 变化 | 有条目 | 出现（`digest-changed`/`revision-advanced`） | 同时出现（digest 仍为**已装**值） |
+| 卸载成功 | 条目消失 | 消失 | **消失** |
+| 已激活 expert/team | **无条目**（activation ledger `market/activations.json`） | 不出现 | **不出现** |
+
+- **语义边界**：`installed` 只表达"hub lockfile 里有安装记录"，不表达 persona 激活态。expert/team 的安装态唯一真相仍为 activation ledger 与 install 响应的 `data.activation`（§9.1）；GUI 的按钮/徽章对 persona 读 activation，对 skill/plugin 读 `installed`。
+- **卸载入口**：skill/plugin 的 `installId` 取自 `installed[].installId`；历史 v1 条目无 hub install_id 时该键不出现，UI 回落 listingId（market 层按锁条目身份派生链解析到 hub 存储键）。persona 卸载用 listing id 走 activation 路径（§7）。
+- **同一 listingId 多条目（r1 修复，F4）**：锁文件可能残留同一 listing 的两条安装记录（重装/迁移遗留）。快照按 `(installed_at, storageKey)` 取最新一条发布（**last install wins**），保证 `installed` 每个 `listingId` 至多一行；卸载最新条目后旧条目按同一规则接替，徽章与快照保持一致。
+- **验收**：`test_market_outdated_installed`（tests/market）覆盖表内前四行（up-to-date、metadata-only、overdue 并存、卸载消失，含"空 lock ⇒ installed==[]"）；persona 行由 `test_spec_008_activation` 既有断言"persona 安装后 `skills-lock.json` 不存在"（`:615-616,642`）+ 空 lock 快照为空共同钉死；快照**不按 kind 过滤**：凡 hub lockfile 有记录即出现（服务端全 kind 读），expert/team 不出现仅因其安装态不写 lockfile（走 activation ledger）；前端按 `kind` 自行决定用 `installed` 还是 `activation`。
+
 ## 10. 可判定验收（逐条；测试中立 fixture，语料实例断言仅 fork-local）
 
 | # | 验收 | 证据/方法 |
@@ -335,6 +372,7 @@
 | A18 | R3 消歧（G）：正例（指导行整行替换）/反例（字面量行落 R4）/混合行（prose 保留+字面量改写，禁整行替换）逐字节断言 + 幂等 | §4.1；agent_install.py:112-114,297-334 |
 | A19 | CLI 离线语义（H）：离线 install expert/team⇒config.toml [[agents]]+人格目录+restart 注记（禁「(hot,no restart)」）+activations.json；uninstall 对称；在线 RPC registry=None⇒AGENT_REGISTRY_UNAVAILABLE；info activationPreview 离线可算 | §9.3,§9.4；transaction.py:1190-1196；config_store.py:910-1039；agent_install.py:174-182；read_surface.py:442-474 |
 | A20 | L-CURATED（B）：sources.json 源级 exclude_ids 构建期剔除、reason=curated、excluded.curated 独立计数、管线末位；机制通用 demo id 不入仓具体清单 | SPEC-007 §8（t8 新增） |
+| A21 | cite persona 解析（t-r3）：agency expert/team 由 pinned cite ref 激活成功（缓存后离线可复激活）；不可达/摘要不符拒装零变更并给可操作诊断；本地源根命中优先、行为不变 | §2.1；agent_install.py:647,673,714,794,1019,1170,1313；tests/market/test_agent_install_cite_persona.py |
 
 测试命名 `test_spec008_*`（映射/人格分层/团队/改写/missing_skills/热语义/卸载/冲突/surfaces）；中立 fixture 示例：expert `demo.code-reviewer`、team `demo-squad`（lead `demo-lead` + 成员 `demo-dev`/`demo-qa`）。语料实例（software-company、AiShifu 对）断言只在 fork-local 审计复跑执行，不进上游 PR（ADR 0004 / SPEC-007 PR 中立注先例）。
 

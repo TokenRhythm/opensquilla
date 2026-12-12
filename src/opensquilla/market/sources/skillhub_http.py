@@ -530,6 +530,15 @@ def normalize_row(row: Mapping[str, Any]) -> dict[str, Any]:
             row.get("description") or row.get("content") or row.get("summary"),
             MAX_DESCRIPTION,
         ),
+        # ``summary_zh`` stays a field of its own: the list endpoint normally
+        # only exposes the (often English) ``summary``, while the detail
+        # endpoint publishes the richer Chinese text the catalog card wants.
+        # Falling back to ``summary`` here would make "is a Chinese summary
+        # available?" unanswerable for callers, so only explicit keys count.
+        "summary_zh": clip(
+            row.get("summaryZh") or row.get("summary_zh") or row.get("zhSummary"),
+            MAX_SUMMARY,
+        ),
         "description_zh": clip(
             row.get("descriptionZh")
             or row.get("description_zh")
@@ -574,7 +583,15 @@ def normalize_detail(payload: Any) -> dict[str, Any]:
         document.update(_mapping(data.get("skill")))
     normalized = normalize_row(document)
     fallback_source = payload
-    for key in ("slug", "name", "summary", "description", "version", "description_zh"):
+    for key in (
+        "slug",
+        "name",
+        "summary",
+        "description",
+        "version",
+        "summary_zh",
+        "description_zh",
+    ):
         if normalized.get(key):
             continue
         fallback = _text(fallback_source.get(key))

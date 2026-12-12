@@ -82,6 +82,8 @@ vi.mock('@/composables/useToasts', () => ({
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mocks.routerPush }),
+  // The view reads `?kind=` for board deep links (the chat picker's hand-off).
+  useRoute: () => ({ query: {} }),
 }))
 
 const agentCatalog = {
