@@ -15,24 +15,27 @@
         :style="panelStyle"
         @click.stop
       >
-        <div class="expert-picker__search">
-          <Icon class="expert-picker__search-icon" name="search" :size="14" aria-hidden="true" />
-          <input
-            ref="searchInputRef"
-            v-model="query"
-            type="text"
-            :aria-label="t('chat.expertPicker.searchPlaceholder')"
-            :placeholder="t('chat.expertPicker.searchPlaceholder')"
-            autocomplete="off"
-            @keydown.enter.prevent="loadRows"
-          />
+        <div class="expert-picker__searchrow">
+          <div class="expert-picker__search">
+            <Icon class="expert-picker__search-icon" name="search" :size="14" aria-hidden="true" />
+            <input
+              ref="searchInputRef"
+              v-model="query"
+              type="text"
+              :aria-label="t('chat.expertPicker.searchPlaceholder')"
+              :placeholder="t('chat.expertPicker.searchPlaceholder')"
+              autocomplete="off"
+              @keydown.enter.prevent="searchNow"
+            />
+          </div>
           <button
             type="button"
-            class="btn btn--ghost"
-            :disabled="loading"
-            @click="loadRows"
+            class="btn btn--ghost expert-picker__browse"
+            data-testid="expert-picker-browse-more"
+            @click="browseMore"
           >
-            {{ t('chat.expertPicker.searchAction') }}
+            <Icon name="store" :size="14" aria-hidden="true" />
+            {{ t('chat.expertPicker.browseMore') }}
           </button>
         </div>
 
@@ -43,7 +46,7 @@
             type="button"
             class="btn btn--ghost"
             data-testid="expert-picker-retry"
-            @click="loadAll"
+            @click="searchNow"
           >
             {{ t('chat.expertPicker.retry') }}
           </button>
@@ -88,37 +91,23 @@
               class="expert-picker__empty"
               data-testid="expert-picker-empty"
             >
-              {{ t(hasRows ? 'chat.expertPicker.noMatches' : 'chat.expertPicker.empty') }}
+              {{ t(emptyMessageKey) }}
             </p>
           </template>
         </div>
-
-        <footer class="expert-picker__footer">
-          <button
-            type="button"
-            class="btn btn--ghost expert-picker__browse"
-            data-testid="expert-picker-browse-more"
-            @click="browseMore"
-          >
-            <Icon name="store" :size="14" aria-hidden="true" />
-            {{ t('chat.expertPicker.browseMore') }}
-          </button>
-          <button type="button" class="btn btn--ghost" @click="closeDialog">
-            {{ t('common.cancel') }}
-          </button>
-        </footer>
       </section>
     </div>
   </Teleport>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/Icon.vue'
 import LoadingSpinner from '@/components/LoadingSpinner.vue'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useToasts } from '@/composables/useToasts'
+import { useExpertRecentSummons } from '@/composables/chat/useExpertRecentSummons'
 import {
   localizedListingField,
   localizedListingTitle,
@@ -138,23 +127,32 @@ import {
  * Expert picker for the new-task composer (Q1 select-to-activate).
  *
  * Presentation: an anchored, viewport-fixed popover attached to the composer's
- * "choose expert" affordance (product reference figure 2) — search box on top,
- * one row per expert/team (icon + localized title + one-line localized summary),
- * and a "summon more experts" footer entry that hands off to the market's expert
- * board. It is not a centered modal: the panel is positioned from the trigger's
- * rect, stays inside the viewport, flips above the composer when the space below
- * is too tight, and keeps its own scoped surface (opaque `--bg-surface` + a
- * light elevation shadow) so it can never fall back to static document flow.
+ * "choose expert" affordance (product reference figure 2). It is not a centered
+ * modal: the panel is positioned from the trigger's rect, stays inside the
+ * viewport, flips above the composer when the space below is too tight, and
+ * keeps its own scoped surface (opaque `--bg-surface` + a light elevation
+ * shadow) so it can never fall back to static document flow. The r9 pass packs
+ * the search field and the "summon more experts" hand-off onto one row and drops
+ * the redundant cancel button (Escape/outside click still close), so the same
+ * outer panel height shows noticeably more rows.
  *
- * Behaviour stays unchanged: data comes only from the existing `market.search`
- * (expert + team boards) and `agents.list` (the live activated roster) — no new
- * RPC method or HTTP endpoint. Choosing an already-activated expert emits its
- * agent id so the composer switches the draft straight away. Choosing an
+ * Data: with an empty query the popover shows only the caller's recent summons
+ * (up to six, newest first, experts and teams interleaved) and issues no
+ * marketplace search at all. A fresh profile gets an explicit empty state with
+ * zero rows instead of the whole catalog. Typing switches back to the existing
+ * `market.search` path (expert + team boards, debounce or Enter, 8s hard
+ * deadline with a visible retry); clearing the field returns to the recency
+ * list. `agents.list` (the live activated roster) is still refreshed on open —
+ * that is not catalog data — so activation badges stay truthful.
+ *
+ * Choosing an already-activated expert emits its agent id so the composer
+ * switches the draft straight away and records the summon. Choosing an
  * unactivated local expert/team runs the existing `market.install` activation
  * through the shared risk gate first (the ConfirmModal layer stays above this
- * popover), then emits the resulting agent id; a refusal/failure surfaces a
- * toast and leaves the popover usable. Guests/read-only principals never get an
- * activation entry: they only see already-activated experts plus the note.
+ * popover), then emits the resulting agent id and records the summon. A
+ * refusal/failure surfaces a toast and leaves the popover usable. Guests/read-only
+ * principals never get an activation entry: they only see already-activated
+ * experts plus the note.
  */
 const props = withDefaults(defineProps<{
   open: boolean
@@ -175,6 +173,7 @@ const emit = defineEmits<{
 const { t, te, locale } = useI18n()
 const { pushToast } = useToasts()
 const market = useMarket()
+const { recents, recordSummon } = useExpertRecentSummons()
 
 const dialogRef = ref<HTMLElement | null>(null)
 const searchInputRef = ref<HTMLInputElement | null>(null)
@@ -274,7 +273,7 @@ function stateClass(row: MarketSearchRow): string {
   return 'is-unavailable'
 }
 
-/** Live client-side narrowing of the already-loaded rows (the search box). */
+/** Live client-side narrowing of the already-loaded search rows. */
 function matchesQuery(row: MarketSearchRow): boolean {
   const needle = query.value.trim().toLocaleLowerCase()
   if (!needle) return true
@@ -284,17 +283,48 @@ function matchesQuery(row: MarketSearchRow): boolean {
   return haystack.includes(needle)
 }
 
+/** Durable recency roster, projected onto the row shape the entry renders. */
+const recentRows = computed<MarketSearchRow[]>(() => recents.value.map(entry => ({
+  id: entry.id,
+  kind: entry.kind,
+  name: entry.name,
+  summary: entry.summary,
+  tags: [],
+  version: '',
+  adapter: '',
+  installable: entry.installable,
+  ...(entry.i18n ? { i18n: entry.i18n } : {}),
+})))
+
+/**
+ * Conversation agents recorded at summon time. A team's lead otherwise only
+ * survives in the market activation record, so this keeps the recency list
+ * actionable after the activation record is gone.
+ */
+const recentAgentIds = computed<Record<string, string>>(() => Object.fromEntries(
+  recents.value.map(entry => [entry.id, entry.agentId]),
+))
+
+const searching = computed(() => query.value.trim().length > 0)
 const visibleExperts = computed(() => expertRows.value.filter(matchesQuery))
 const visibleTeams = computed(() => teamRows.value.filter(matchesQuery))
-const hasRows = computed(() => expertRows.value.length > 0 || teamRows.value.length > 0)
-const noResults = computed(
-  () => !loadError.value && visibleExperts.value.length === 0 && visibleTeams.value.length === 0,
-)
 
-const visibleGroups = computed(() => [
-  { key: 'experts', labelKey: 'chat.expertPicker.expertsGroup', icon: 'sparkles' as const, rows: visibleExperts.value },
-  { key: 'teams', labelKey: 'chat.expertPicker.teamsGroup', icon: 'user' as const, rows: visibleTeams.value },
-].filter(group => group.rows.length > 0))
+const visibleGroups = computed<Array<{ key: string; labelKey: string; icon: 'clock' | 'sparkles' | 'user'; rows: MarketSearchRow[] }>>(() => {
+  if (!searching.value) {
+    return recentRows.value.length
+      ? [{ key: 'recent', labelKey: 'chat.expertPicker.recentGroup', icon: 'clock' as const, rows: recentRows.value }]
+      : []
+  }
+  return [
+    { key: 'experts', labelKey: 'chat.expertPicker.expertsGroup', icon: 'sparkles' as const, rows: visibleExperts.value },
+    { key: 'teams', labelKey: 'chat.expertPicker.teamsGroup', icon: 'user' as const, rows: visibleTeams.value },
+  ].filter(group => group.rows.length > 0)
+})
+
+const noResults = computed(() => !loadError.value && visibleGroups.value.length === 0)
+const emptyMessageKey = computed(
+  () => (searching.value ? 'chat.expertPicker.noMatches' : 'chat.expertPicker.empty'),
+)
 
 /** Localized risk-marker lines for the exit-3 confirmation (mirrors MarketView). */
 function riskLinesOf(listingId: string): string[] {
@@ -313,7 +343,8 @@ function nameOf(listingId: string): string {
     const localized = localizedListingTitle(listing, String(locale.value))
     if (localized) return localized
   }
-  const row = [...expertRows.value, ...teamRows.value].find(candidate => candidate.id === listingId)
+  const row = [...expertRows.value, ...teamRows.value, ...recentRows.value]
+    .find(candidate => candidate.id === listingId)
   return row ? rowName(row) : listingId
 }
 
@@ -325,21 +356,29 @@ const { installWithGate } = useMarketInstallGate({
 })
 
 /**
- * Load both boards. `market.search` overwrites the single `rows` ref per call, so
- * each kind's rows are captured immediately after its own search. agents.list is
- * refreshed alongside so the activated badge reflects the live roster.
+ * Load both boards for the current non-empty query. `market.search` overwrites
+ * the single `rows` ref per call, so each kind's rows are captured immediately
+ * after its own search.
  *
- * One open/refresh may queue behind the session-stream ready gate (about 7s at
- * launch plus the 2s recovery retry) before `market.search` is even dispatched.
- * A search that never settles must become a visible, retryable error instead of
- * an endless spinner over an empty list, so every load gets a hard deadline.
+ * One search may queue behind the session-stream ready gate (about 7s at launch
+ * plus the 2s recovery retry) before `market.search` is even dispatched. A search
+ * that never settles must become a visible, retryable error instead of an endless
+ * spinner over an empty list, so every load gets a hard deadline.
  */
 const LOAD_TIMEOUT_MS = 8_000
+const SEARCH_DEBOUNCE_MS = 300
 
 // A timed-out attempt cannot be cancelled here (the RPC client exposes no
 // per-call abort); bumping the generation makes the abandoned attempt discard
 // whatever it eventually returns so it cannot clobber a newer retry.
 let loadGeneration = 0
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+function cancelPendingSearch(): void {
+  if (searchTimer === null) return
+  clearTimeout(searchTimer)
+  searchTimer = null
+}
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -392,24 +431,42 @@ async function loadRows(): Promise<void> {
   await runLoad(generation => fetchBoards(generation))
 }
 
-async function loadAll(): Promise<void> {
-  await runLoad(generation => Promise.all([market.refreshAgents(), fetchBoards(generation)]))
+/** Enter / retry: skip the debounce and search the current query now. */
+async function searchNow(): Promise<void> {
+  if (!query.value.trim()) return
+  cancelPendingSearch()
+  await loadRows()
+}
+
+function resetSearchState(): void {
+  cancelPendingSearch()
+  // Discard any in-flight search so its rows cannot repopulate the recency view.
+  loadGeneration += 1
+  loading.value = false
+  loadError.value = false
+  expertRows.value = []
+  teamRows.value = []
 }
 
 function closeDialog(): void {
   emit('close')
 }
 
-/** Footer entry: hand off to the market's expert board (owner: ChatView route). */
+/** The merged row's trailing entry: hand off to the market's expert board. */
 function browseMore(): void {
   emit('browse')
+}
+
+function resolvedAgentId(row: MarketSearchRow): string {
+  return market.conversationAgentId(row) || recentAgentIds.value[row.id] || ''
 }
 
 async function chooseRow(row: MarketSearchRow): Promise<void> {
   if (busyId.value) return
   if (isActivated(row)) {
-    const target = market.conversationAgentId(row)
+    const target = resolvedAgentId(row)
     if (target) {
+      recordSummon(row, target)
       emit('choose', target)
       return
     }
@@ -424,24 +481,48 @@ async function chooseRow(row: MarketSearchRow): Promise<void> {
   try {
     const activated = await installWithGate(row.id)
     if (!activated) return // gate already surfaced the refusal/failure toast
-    const target = market.conversationAgentId(row)
-    if (target) emit('choose', target)
-    else pushToast(t('market.chat.error.invalid'), { tone: 'danger' })
+    const target = resolvedAgentId(row)
+    if (target) {
+      recordSummon(row, target)
+      emit('choose', target)
+    } else {
+      pushToast(t('market.chat.error.invalid'), { tone: 'danger' })
+    }
   } finally {
     busyId.value = ''
   }
 }
 
+// Empty query = recency list only (no catalog round trip); a non-empty query
+// debounces into the existing search path, and clearing it returns to recents.
+watch(query, value => {
+  if (!isOpen.value) return
+  if (!value.trim()) {
+    resetSearchState()
+    void nextTick(() => positionPanel())
+    return
+  }
+  cancelPendingSearch()
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    void loadRows()
+  }, SEARCH_DEBOUNCE_MS)
+})
+
 watch(isOpen, open => {
   if (open) {
     query.value = ''
     busyId.value = ''
+    resetSearchState()
+    // agents.list is the live activated roster (not catalog data): refresh it so
+    // the recency rows show truthful "chat" vs "activate" states.
+    void market.refreshAgents()
     positionPanel()
     addLayoutListeners()
-    void loadAll()
     void nextTick(() => positionPanel())
     return
   }
+  cancelPendingSearch()
   removeLayoutListeners()
 }, { immediate: true })
 
@@ -454,6 +535,11 @@ watch(() => props.anchor, () => {
 
 watch(() => props.enabled, enabled => {
   if (!enabled) removeLayoutListeners()
+})
+
+onUnmounted(() => {
+  cancelPendingSearch()
+  removeLayoutListeners()
 })
 </script>
 
@@ -477,7 +563,7 @@ watch(() => props.enabled, enabled => {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   max-width: calc(100vw - 2 * var(--sp-2));
   padding: var(--sp-4);
   border: 1px solid var(--border);
@@ -488,8 +574,18 @@ watch(() => props.enabled, enabled => {
   overflow: hidden;
 }
 
+/* One row: search field + the market hand-off. Merging these reclaims the
+   footer strip for the row list without growing the panel. */
+.expert-picker__searchrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 .expert-picker__search {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: var(--sp-2);
   padding: 0 var(--sp-2);
@@ -515,6 +611,14 @@ watch(() => props.enabled, enabled => {
   outline: none;
 }
 
+.expert-picker__browse {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 var(--sp-2);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
 .expert-picker__note {
   margin: 0;
   font-size: var(--fs-xs);
@@ -537,13 +641,13 @@ watch(() => props.enabled, enabled => {
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  gap: var(--sp-2);
 }
 
 .expert-picker__group {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 0;
 }
 
 .expert-picker__group-title {
@@ -555,12 +659,14 @@ watch(() => props.enabled, enabled => {
   color: var(--text-muted);
 }
 
+/* Compact rows: 4px vertical padding + a 24px avatar fit ~6 recent summons in
+   the same panel height the catalog list used to spend on two or three. */
 .expert-picker__entry {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   width: 100%;
-  padding: var(--sp-2) var(--sp-2);
+  padding: 4px var(--sp-2);
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
@@ -586,10 +692,10 @@ watch(() => props.enabled, enabled => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
   color: var(--accent);
 }
@@ -599,7 +705,7 @@ watch(() => props.enabled, enabled => {
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
 }
 
 .expert-picker__entry-name {
@@ -609,6 +715,7 @@ watch(() => props.enabled, enabled => {
   white-space: nowrap;
   font-size: var(--fs-sm);
   font-weight: 500;
+  line-height: 1.3;
 }
 
 .expert-picker__entry-summary {
@@ -617,6 +724,7 @@ watch(() => props.enabled, enabled => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-xs);
+  line-height: 1.25;
   color: var(--text-muted);
 }
 
@@ -644,18 +752,5 @@ watch(() => props.enabled, enabled => {
   text-align: center;
   font-size: var(--fs-sm);
   color: var(--text-dim);
-}
-
-.expert-picker__footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  padding-top: var(--sp-2);
-  border-top: 1px solid var(--border);
-}
-
-.expert-picker__browse {
-  color: var(--accent);
 }
 </style>

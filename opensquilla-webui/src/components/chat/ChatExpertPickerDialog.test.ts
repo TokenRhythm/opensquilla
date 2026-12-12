@@ -4,17 +4,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ChatExpertPickerDialog from '@/components/chat/ChatExpertPickerDialog.vue'
 import dialogSource from '@/components/chat/ChatExpertPickerDialog.vue?raw'
+import {
+  MAX_RECENT_SUMMONS,
+  RECENT_SUMMONS_STORAGE_KEY,
+  type RecentSummon,
+} from '@/composables/chat/useExpertRecentSummons'
 import type { MarketSearchRow } from '@/types/market'
 
-// Q1 expert picker: data comes only from market.search (expert + team) and
-// agents.list; choosing an activated expert emits its agent id, choosing an
-// unactivated local expert/team runs the shared install gate first. A refusal
-// leaves the popover open and never emits. No new RPC method is introduced.
+// Q1/r9 expert picker. Default (empty query) = the caller's recent summons only,
+// no marketplace round trip; a fresh profile shows an explicit empty state with
+// zero rows. A non-empty query switches to the existing market.search path
+// (expert + team boards, debounce or Enter, 8s deadline with a visible retry)
+// and clearing the field returns to the recency list. Choosing an activated
+// expert emits its agent id and records the summon; choosing an unactivated
+// local expert/team runs the shared install gate first. No new RPC method.
 //
-// Presentation is an anchored popover (product figure 2), not a centered modal:
-// the panel is positioned from the trigger's viewport rect, carries an opaque
-// surface and a light shadow, and offers search + one-line summaries plus a
-// "summon more experts" hand-off to the market's expert board.
+// Presentation is an anchored popover (product figure 2), not a centered modal.
+// r9 merges the search field and the "summon more experts" hand-off into one row,
+// drops the redundant cancel button and tightens the row rhythm, so the same
+// outer panel shows more rows.
 
 const state = vi.hoisted(() => ({
   market: null as any,
@@ -83,11 +91,30 @@ const teamRow: MarketSearchRow = {
   summary: 'demo', tags: [], version: '1.0.0', adapter: 'local', installable: true,
 }
 
+const expertRecent: RecentSummon = {
+  id: expertRow.id, kind: 'expert', name: expertRow.name, summary: expertRow.summary,
+  installable: true, agentId: 'agent-code-reviewer',
+}
+const teamRecent: RecentSummon = {
+  id: teamRow.id, kind: 'team', name: teamRow.name, summary: teamRow.summary,
+  installable: true, agentId: 'agent-team-lead',
+}
+
 let host: HTMLDivElement | null = null
 let app: ReturnType<typeof createApp> | null = null
 let chosen: string[] = []
 let closed = 0
 let browsed = 0
+
+/** Seed the durable recency roster exactly as a previous session would have. */
+function seedRecents(entries: RecentSummon[]): void {
+  localStorage.setItem(RECENT_SUMMONS_STORAGE_KEY, JSON.stringify(entries))
+}
+
+function storedRecents(): RecentSummon[] {
+  const raw = localStorage.getItem(RECENT_SUMMONS_STORAGE_KEY)
+  return raw ? JSON.parse(raw) as RecentSummon[] : []
+}
 
 async function mountDialog(props: Record<string, unknown> = {}): Promise<HTMLDivElement> {
   host = document.createElement('div')
@@ -106,6 +133,14 @@ async function mountDialog(props: Record<string, unknown> = {}): Promise<HTMLDiv
   return host
 }
 
+async function unmountDialog(): Promise<void> {
+  app?.unmount()
+  app = null
+  host?.remove()
+  host = null
+  document.body.innerHTML = ''
+}
+
 async function settle(): Promise<void> {
   for (let i = 0; i < 4; i++) {
     // Timeout tests run on fake timers; a real setTimeout(0) would never fire.
@@ -122,6 +157,14 @@ function click(el: Element): void {
 function type(input: Element, value: string): void {
   (input as HTMLInputElement).value = value
   input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+function pressEnter(input: Element): void {
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+}
+
+function searchInput(): Element {
+  return document.body.querySelector('.expert-picker__search input')!
 }
 
 /** Fixed-rect stub: happy-dom has no layout, so the anchor rect is injected. */
@@ -148,10 +191,16 @@ function entryNames(): string[] {
     .map(node => node.textContent?.trim() ?? '')
 }
 
+function entryStates(): string[] {
+  return Array.from(document.body.querySelectorAll('.expert-picker__entry-state'))
+    .map(node => node.textContent?.trim() ?? '')
+}
+
 beforeEach(() => {
   chosen = []
   closed = 0
   browsed = 0
+  localStorage.clear()
   state.rowsByKind = { expert: [expertRow], team: [teamRow] }
   state.installWithGate.mockReset()
   state.pushToast.mockReset()
@@ -165,176 +214,317 @@ beforeEach(() => {
   state.locale.value = 'en'
 })
 
-afterEach(() => {
-  app?.unmount()
-  app = null
-  host?.remove()
-  host = null
-  document.body.innerHTML = ''
+afterEach(async () => {
+  await unmountDialog()
+  localStorage.clear()
+  vi.useRealTimers()
 })
 
-describe('ChatExpertPickerDialog data source', () => {
-  it('loads both boards via market.search and refreshes agents.list on open', async () => {
+describe('ChatExpertPickerDialog default recency view', () => {
+  it('opens on the recent summons and never searches the catalog', async () => {
+    seedRecents([teamRecent, expertRecent])
     await mountDialog()
-    expect(state.market.search).toHaveBeenCalledWith('', 'expert')
-    expect(state.market.search).toHaveBeenCalledWith('', 'team')
+
+    expect(state.market.search).not.toHaveBeenCalled()
     expect(state.market.refreshAgents).toHaveBeenCalled()
-    expect(document.body.textContent).toContain('Code Reviewer')
-    expect(document.body.textContent).toContain('Demo Squad')
+    // Recency order wins: experts and teams are interleaved by summon time, and
+    // the empty query never reintroduces the full directory.
+    expect(entryNames()).toEqual(['Demo Squad', 'Code Reviewer'])
+    expect(document.body.querySelector('.expert-picker__group-title')?.textContent)
+      .toContain('chat.expertPicker.recentGroup')
   })
 
-  it('shows the empty state when neither board returns rows', async () => {
-    state.rowsByKind = { expert: [], team: [] }
+  it('shows an explicit empty state with zero rows for a fresh profile', async () => {
     await mountDialog()
-    expect(document.body.querySelector('.expert-picker__empty')?.textContent).toContain('chat.expertPicker.empty')
+
+    expect(document.body.querySelector('.expert-picker__empty')?.textContent)
+      .toContain('chat.expertPicker.empty')
+    expect(entryNames()).toEqual([])
+    expect(state.market.search).not.toHaveBeenCalled()
+  })
+
+  it('degrades a corrupted roster to the empty state instead of crashing', async () => {
+    localStorage.setItem(RECENT_SUMMONS_STORAGE_KEY, '{not json')
+    await mountDialog()
+
+    expect(document.body.querySelector('.expert-picker')?.textContent).toContain('chat.expertPicker.empty')
+    expect(entryNames()).toEqual([])
+    expect(state.market.search).not.toHaveBeenCalled()
   })
 
   it('renders nothing unless it is both open and enabled', async () => {
     await mountDialog({ open: false })
     expect(document.body.querySelector('.expert-picker')).toBeNull()
-    app?.unmount()
-    app = null
+    await unmountDialog()
     await mountDialog({ open: true, enabled: false })
     expect(document.body.querySelector('.expert-picker')).toBeNull()
   })
 })
 
-describe('ChatExpertPickerDialog choose flow', () => {
-  it('emits the agent id directly for an already-activated expert', async () => {
+describe('ChatExpertPickerDialog choose flow from the recency list', () => {
+  it('emits the agent id directly for an already-activated expert and records it', async () => {
+    seedRecents([teamRecent, expertRecent])
     state.market.isListingInstalled.mockReturnValue(true)
     state.market.conversationAgentId.mockReturnValue('agent-activated')
     await mountDialog()
-    click(document.body.querySelector('.expert-picker__entry')!)
+
+    click(document.body.querySelectorAll('.expert-picker__entry')[1]!)
     await settle()
+
     expect(chosen).toEqual(['agent-activated'])
     expect(state.installWithGate).not.toHaveBeenCalled()
+    const stored = storedRecents()
+    expect(stored[0]?.id).toBe(expertRow.id)
+    expect(stored[0]?.agentId).toBe('agent-activated')
+    expect(stored).toHaveLength(2)
   })
 
-  it('activates an unactivated local expert through the gate, then emits', async () => {
+  it('activates an unactivated local expert through the gate, then emits and records', async () => {
+    seedRecents([expertRecent])
     state.market.isListingInstalled.mockReturnValue(false)
     state.installWithGate.mockResolvedValue(true)
     state.market.conversationAgentId.mockReturnValue('agent-new')
     await mountDialog()
+
     click(document.body.querySelector('.expert-picker__entry')!)
     await settle()
-    expect(state.installWithGate).toHaveBeenCalledWith('expert.demo.code-reviewer')
+
+    expect(state.installWithGate).toHaveBeenCalledWith(expertRow.id)
     expect(chosen).toEqual(['agent-new'])
+    expect(storedRecents()[0]).toMatchObject({ id: expertRow.id, agentId: 'agent-new' })
   })
 
-  it('keeps the popover open and emits nothing when activation fails', async () => {
+  it('keeps the popover open, emits nothing and records nothing when activation fails', async () => {
+    seedRecents([expertRecent])
     state.market.isListingInstalled.mockReturnValue(false)
     state.installWithGate.mockResolvedValue(false)
     await mountDialog()
+    const before = localStorage.getItem(RECENT_SUMMONS_STORAGE_KEY)
+
     click(document.body.querySelector('.expert-picker__entry')!)
     await settle()
+
     expect(chosen).toEqual([])
     expect(document.body.querySelector('.expert-picker')).toBeTruthy()
+    expect(localStorage.getItem(RECENT_SUMMONS_STORAGE_KEY)).toBe(before)
   })
 
   it('does not activate for a guest; surfaces the unavailable note instead', async () => {
+    seedRecents([expertRecent])
     state.market.isLocalOwner.value = false
     state.market.isListingInstalled.mockReturnValue(false)
     await mountDialog()
+
     click(document.body.querySelector('.expert-picker__entry')!)
     await settle()
+
     expect(state.installWithGate).not.toHaveBeenCalled()
     expect(chosen).toEqual([])
     expect(state.pushToast).toHaveBeenCalledWith('chat.expertPicker.unavailable', { tone: 'info' })
   })
 
   it('still lets a guest switch to an already-activated expert', async () => {
+    seedRecents([expertRecent])
     state.market.isLocalOwner.value = false
     state.market.isListingInstalled.mockReturnValue(true)
     state.market.conversationAgentId.mockReturnValue('agent-activated')
     await mountDialog()
+
     click(document.body.querySelector('.expert-picker__entry')!)
     await settle()
+
     expect(chosen).toEqual(['agent-activated'])
   })
 
   it('never offers an activation entry to a read-only guest', async () => {
+    seedRecents([teamRecent, expertRecent])
     state.market.isLocalOwner.value = false
     state.market.installSupported.value = false
     await mountDialog()
-    const states = Array.from(document.body.querySelectorAll('.expert-picker__entry-state'))
-      .map(node => node.textContent?.trim())
-    expect(states).toEqual(['chat.expertPicker.unavailable', 'chat.expertPicker.unavailable'])
+
+    expect(entryStates()).toEqual(['chat.expertPicker.unavailable', 'chat.expertPicker.unavailable'])
     expect(document.body.querySelector('.expert-picker__note')?.textContent)
       .toContain('chat.expertPicker.guestNote')
   })
+
+  it('re-opens on a team recency entry through the agent id recorded at summon time', async () => {
+    // A team's lead only survives in the market activation record; the recency
+    // entry keeps its own copy so the list stays actionable after a reload.
+    seedRecents([teamRecent])
+    state.market.isListingInstalled.mockReturnValue(true)
+    state.market.conversationAgentId.mockReturnValue('')
+    await mountDialog()
+
+    click(document.body.querySelector('.expert-picker__entry')!)
+    await settle()
+
+    expect(chosen).toEqual(['agent-team-lead'])
+  })
+
+  it('reorders the open list and survives a remount (cross-refresh persistence)', async () => {
+    seedRecents([expertRecent, teamRecent])
+    state.market.isListingInstalled.mockReturnValue(true)
+    state.market.conversationAgentId.mockReturnValue('agent-activated')
+    await mountDialog()
+    expect(entryNames()).toEqual(['Code Reviewer', 'Demo Squad'])
+
+    click(document.body.querySelectorAll('.expert-picker__entry')[1]!)
+    await settle()
+    expect(entryNames()).toEqual(['Demo Squad', 'Code Reviewer'])
+
+    await unmountDialog()
+    await mountDialog()
+    expect(entryNames()).toEqual(['Demo Squad', 'Code Reviewer'])
+    expect(storedRecents()[0]?.id).toBe(teamRow.id)
+  })
 })
 
-// Launch-window regression: market.search queues behind the session-stream ready
-// gate (7s) plus the recovery retry (2s). The popover must never sit on an endless
-// spinner over an empty list — a load that fails or never settles becomes a
-// visible, retryable error.
-describe('ChatExpertPickerDialog load failure visibility', () => {
-  function loadErrorBanner(): Element | null {
-    return document.body.querySelector('.expert-picker__error')
-  }
+describe('ChatExpertPickerDialog search path', () => {
+  it('debounces a non-empty query into both market.search boards', async () => {
+    vi.useFakeTimers()
+    seedRecents([expertRecent])
+    await mountDialog()
 
-  it('shows the retryable error when the search reports a failure instead of an empty list', async () => {
+    type(searchInput(), 'squad')
+    await settle()
+    await vi.advanceTimersByTimeAsync(299)
+    await settle()
+    expect(state.market.search).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    await settle()
+    expect(state.market.search).toHaveBeenCalledWith('squad', 'expert')
+    expect(state.market.search).toHaveBeenCalledWith('squad', 'team')
+    // Server rows are still narrowed locally, so a stale board cannot leak rows.
+    expect(entryNames()).toEqual(['Demo Squad'])
+  })
+
+  it('searches immediately on Enter without waiting for the debounce', async () => {
+    vi.useFakeTimers()
+    seedRecents([expertRecent])
+    await mountDialog()
+
+    type(searchInput(), 'code')
+    pressEnter(searchInput())
+    await settle()
+
+    expect(state.market.search).toHaveBeenCalledWith('code', 'expert')
+    expect(state.market.search).toHaveBeenCalledWith('code', 'team')
+    expect(entryNames()).toEqual(['Code Reviewer'])
+  })
+
+  it('returns to the recency list when the query is cleared and drops pending work', async () => {
+    vi.useFakeTimers()
+    seedRecents([teamRecent, expertRecent])
+    await mountDialog()
+
+    type(searchInput(), 'code')
+    await settle()
+    expect(entryNames()).toEqual([])
+
+    type(searchInput(), '')
+    await settle()
+    await vi.advanceTimersByTimeAsync(5_000)
+    await settle()
+
+    expect(state.market.search).not.toHaveBeenCalled()
+    expect(entryNames()).toEqual(['Demo Squad', 'Code Reviewer'])
+    expect(document.body.querySelector('.expert-picker__group-title')?.textContent)
+      .toContain('chat.expertPicker.recentGroup')
+  })
+
+  it('shows the retryable error when the search reports a failure', async () => {
+    vi.useFakeTimers()
+    seedRecents([expertRecent])
     state.market.search.mockImplementation(async (_q: string, kind: string) => {
       state.market.rows.value = []
       state.market.searchError.value = kind === 'expert' ? 'gateway offline' : null
     })
     await mountDialog()
-    expect(loadErrorBanner()?.textContent).toContain('chat.expertPicker.loadError')
+
+    type(searchInput(), 'x')
+    await settle()
+    await vi.advanceTimersByTimeAsync(300)
+    await settle()
+
+    expect(document.body.querySelector('.expert-picker__error')?.textContent)
+      .toContain('chat.expertPicker.loadError')
     expect(document.body.querySelector('[data-testid="expert-picker-retry"]')?.textContent)
       .toContain('chat.expertPicker.retry')
     expect(document.body.querySelector('.expert-picker__empty')).toBeFalsy()
   })
 
-  it('turns a load that never settles into a visible error after the deadline', async () => {
+  it('turns a search that never settles into a visible error after the deadline, then retries', async () => {
     vi.useFakeTimers()
-    try {
-      state.market.search.mockImplementation(() => new Promise(() => {}))
-      state.market.refreshAgents.mockImplementation(() => new Promise(() => {}))
-      await mountDialog()
-      expect(loadErrorBanner()).toBeFalsy()
-      expect(document.body.querySelector('.expert-picker__body')?.getAttribute('aria-busy')).toBe('true')
+    seedRecents([expertRecent])
+    state.market.search.mockImplementation(() => new Promise(() => {}))
+    await mountDialog()
 
-      await vi.advanceTimersByTimeAsync(8_000)
-      await nextTick()
+    type(searchInput(), 'slow')
+    await settle()
+    await vi.advanceTimersByTimeAsync(300)
+    await settle()
+    expect(document.body.querySelector('.expert-picker__body')?.getAttribute('aria-busy')).toBe('true')
+    expect(document.body.querySelector('.expert-picker__error')).toBeFalsy()
 
-      expect(loadErrorBanner()?.textContent).toContain('chat.expertPicker.loadError')
-      expect(document.body.querySelector('[data-testid="expert-picker-retry"]')).toBeTruthy()
-      expect(document.body.querySelector('.expert-picker__empty')).toBeFalsy()
-      expect(document.body.querySelector('.expert-picker__body')?.getAttribute('aria-busy')).toBe('false')
-    } finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(8_000)
+    await settle()
+    expect(document.body.querySelector('.expert-picker__error')?.textContent)
+      .toContain('chat.expertPicker.loadError')
+    expect(document.body.querySelector('.expert-picker__body')?.getAttribute('aria-busy')).toBe('false')
+
+    // The retried board returns rows that actually match the still-active query.
+    state.market.search.mockImplementation(async (_q: string, kind: string) => {
+      state.market.rows.value = kind === 'expert'
+        ? [{ ...expertRow, name: 'Slow Reviewer', summary: 'slow match' }]
+        : []
+      state.market.searchError.value = null
+    })
+    click(document.body.querySelector('[data-testid="expert-picker-retry"]')!)
+    await settle()
+
+    expect(document.body.querySelector('.expert-picker__error')).toBeFalsy()
+    expect(entryNames()).toEqual(['Slow Reviewer'])
+    const expertSearches = state.market.search.mock.calls.filter(
+      (call: unknown[]) => call[1] === 'expert',
+    )
+    expect(expertSearches).toHaveLength(2)
+  })
+})
+
+// r9 layout: one row carries the search field and the market hand-off, the
+// redundant cancel button is gone (Escape/outside click still close), and the
+// row rhythm is tighter so the same panel shows more entries.
+describe('ChatExpertPickerDialog compact single-row layout', () => {
+  it('merges the search field and the "summon more experts" hand-off into one row', async () => {
+    seedRecents([expertRecent])
+    await mountDialog()
+
+    const row = document.body.querySelector('.expert-picker__searchrow')
+    expect(row).toBeTruthy()
+    expect(row?.querySelector('input')).toBeTruthy()
+    const browse = row?.querySelector('[data-testid="expert-picker-browse-more"]')
+    expect(browse?.textContent).toContain('chat.expertPicker.browseMore')
+    expect(document.body.querySelector('.expert-picker__footer')).toBeNull()
+    expect(dialogSource).not.toContain("t('common.cancel')")
   })
 
-  it('reloads both boards when retry is clicked after a timed-out load', async () => {
-    vi.useFakeTimers()
-    try {
-      state.market.search.mockImplementation(() => new Promise(() => {}))
-      state.market.refreshAgents.mockImplementation(() => new Promise(() => {}))
-      await mountDialog()
-      await vi.advanceTimersByTimeAsync(8_000)
-      await nextTick()
-      expect(loadErrorBanner()).toBeTruthy()
+  it('emits browse for the merged hand-off without choosing a row', async () => {
+    seedRecents([expertRecent])
+    await mountDialog()
+    click(document.body.querySelector('[data-testid="expert-picker-browse-more"]')!)
+    await settle()
+    expect(browsed).toBe(1)
+    expect(chosen).toEqual([])
+  })
 
-      state.market.search.mockImplementation(async (_q: string, kind: string) => {
-        state.market.rows.value = (state.rowsByKind as any)[kind] ?? []
-        state.market.searchError.value = null
-      })
-      state.market.refreshAgents.mockImplementation(async () => {})
-
-      click(document.body.querySelector('[data-testid="expert-picker-retry"]')!)
-      await settle()
-
-      expect(loadErrorBanner()).toBeFalsy()
-      expect(document.body.textContent).toContain('Code Reviewer')
-      expect(document.body.textContent).toContain('Demo Squad')
-      const expertSearches = state.market.search.mock.calls.filter(
-        (call: unknown[]) => call[1] === 'expert',
-      )
-      expect(expertSearches).toHaveLength(2)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('keeps the compact row rhythm in its scoped styles', () => {
+    const styleBlock = dialogSource.match(/<style scoped>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    const entryRule = styleBlock.match(/\.expert-picker__entry\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(entryRule).toContain('padding: 4px var(--sp-2)')
+    const searchRowRule = styleBlock.match(/\.expert-picker__searchrow\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(searchRowRule).toContain('display: flex')
+    expect(styleBlock).not.toContain('.expert-picker__footer')
   })
 })
 
@@ -344,6 +534,7 @@ describe('ChatExpertPickerDialog load failure visibility', () => {
 // never fall back into static document flow.
 describe('ChatExpertPickerDialog anchored popover geometry', () => {
   it('positions the fixed panel from the trigger rect and keeps it inside the viewport', async () => {
+    seedRecents([expertRecent])
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const anchor = stubAnchor({ top: Math.round(viewport.height * 0.6), left: 24, width: 120, height: 36 })
     await mountDialog({ anchor })
@@ -370,6 +561,7 @@ describe('ChatExpertPickerDialog anchored popover geometry', () => {
   })
 
   it('flips above the trigger when the space below is too tight', async () => {
+    seedRecents([expertRecent])
     const viewport = { width: window.innerWidth, height: window.innerHeight }
     const anchorTop = Math.round(viewport.height * 0.75)
     const anchor = stubAnchor({ top: anchorTop, left: 40, width: 120, height: 36 })
@@ -395,6 +587,7 @@ describe('ChatExpertPickerDialog anchored popover geometry', () => {
 
   it('keeps the teleport → layer → panel hierarchy without a modal overlay', async () => {
     expect(dialogSource).toContain('<Teleport to="body">')
+    seedRecents([expertRecent])
     await mountDialog()
     const layer = document.body.querySelector('.expert-picker-layer')
     expect(layer).toBeTruthy()
@@ -404,11 +597,12 @@ describe('ChatExpertPickerDialog anchored popover geometry', () => {
     expect(el.getAttribute('role')).toBe('dialog')
     // Non-modal popover: it is not a modal surface and must not claim to be.
     expect(el.getAttribute('aria-modal')).toBe('false')
-    // Figure-2 layout: the search field is the top row of the panel.
-    expect(el.firstElementChild?.classList.contains('expert-picker__search')).toBe(true)
+    // Figure-2 layout: the single search/hand-off row is the top row of the panel.
+    expect(el.firstElementChild?.classList.contains('expert-picker__searchrow')).toBe(true)
   })
 
   it('closes on an outside click but not on a click inside the panel', async () => {
+    seedRecents([expertRecent])
     await mountDialog()
     click(panel())
     await settle()
@@ -419,49 +613,14 @@ describe('ChatExpertPickerDialog anchored popover geometry', () => {
   })
 })
 
-describe('ChatExpertPickerDialog search and footer hand-off', () => {
-  it('filters the loaded rows locally by localized title and summary', async () => {
-    state.rowsByKind = {
-      expert: [{ ...expertRow, i18n: zhI18n('代码审查员', '按团队规范审查代码') }],
-      team: [teamRow],
-    }
-    state.locale.value = 'zh-Hans'
-    await mountDialog()
-    expect(entryNames()).toEqual(['代码审查员', 'Demo Squad'])
-
-    type(document.body.querySelector('.expert-picker__search input')!, 'squad')
-    await settle()
-    expect(entryNames()).toEqual(['Demo Squad'])
-
-    type(document.body.querySelector('.expert-picker__search input')!, '代码审查')
-    await settle()
-    expect(entryNames()).toEqual(['代码审查员'])
-
-    type(document.body.querySelector('.expert-picker__search input')!, 'zzz')
-    await settle()
-    expect(document.body.querySelector('.expert-picker__empty')?.textContent)
-      .toContain('chat.expertPicker.noMatches')
-  })
-
-  it('emits browse for the "summon more experts" footer entry', async () => {
-    await mountDialog()
-    const browse = document.body.querySelector('[data-testid="expert-picker-browse-more"]')
-    expect(browse?.textContent).toContain('chat.expertPicker.browseMore')
-    click(browse!)
-    await settle()
-    expect(browsed).toBe(1)
-    expect(chosen).toEqual([])
-  })
-})
-
 describe('ChatExpertPickerDialog localized rendering (ADR 0005)', () => {
-  const zhRow: MarketSearchRow = {
-    ...expertRow,
-    i18n: { zh: { name: '代码审查员', summary: '按团队规范审查代码' } },
+  const zhRecent: RecentSummon = {
+    ...expertRecent,
+    i18n: zhI18n('代码审查员', '按团队规范审查代码'),
   }
 
-  it('renders the curated Chinese name and one-line summary under zh', async () => {
-    state.rowsByKind = { expert: [zhRow], team: [] }
+  it('renders the curated Chinese name and one-line summary for a recency entry under zh', async () => {
+    seedRecents([zhRecent])
     state.locale.value = 'zh-Hans'
     await mountDialog()
 
@@ -471,7 +630,7 @@ describe('ChatExpertPickerDialog localized rendering (ADR 0005)', () => {
   })
 
   it('falls back to the base name/summary for non-zh locales', async () => {
-    state.rowsByKind = { expert: [zhRow], team: [] }
+    seedRecents([zhRecent])
     state.locale.value = 'en'
     await mountDialog()
 
@@ -529,5 +688,10 @@ describe('ChatExpertPickerDialog scoped popover styles', () => {
     expect(dialogSource).toContain('role="listbox"')
     expect(dialogSource).toContain('role="option"')
     expect(dialogSource).toContain('data-testid="expert-picker-browse-more"')
+  })
+
+  it('keeps the recent-summons cap small enough for the panel to show them all', () => {
+    expect(MAX_RECENT_SUMMONS).toBeLessThanOrEqual(6)
+    expect(dialogSource).toContain('useExpertRecentSummons')
   })
 })
