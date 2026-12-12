@@ -332,7 +332,7 @@ describe('App automatic RPC lifecycle with the real directory adapter', () => {
     await vi.advanceTimersByTimeAsync(150)
     expect(app.ready).toHaveBeenCalledOnce()
     expect(app.request).toHaveBeenCalledExactlyOnceWith('sessions.list', {
-      limit: 200, view: 'session-list-v1',
+      limit: 200, view: 'session-list-v1', includeTasks: false,
     }, expect.objectContaining({ timeoutMs: 10_000, timeoutAction: 'reject', abortAction: 'reject' }))
     expect(app.sessions.sessionsList.value[0]?.title).toBe('Current')
     expect(app.loadAgents).toHaveBeenCalledOnce()
@@ -600,7 +600,7 @@ describe('App automatic RPC lifecycle with the real directory adapter', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(app.request).toHaveBeenCalledTimes(5)
     expect(app.request).toHaveBeenLastCalledWith('sessions.list', {
-      limit: 200, view: 'session-list-v1',
+      limit: 200, view: 'session-list-v1', includeTasks: false,
     }, expect.objectContaining({ timeoutAction: 'reject' }))
     expect(app.sessions.sessionsList.value.map(({ key, title }) => ({ key, title }))).toEqual([
       { key: 'agent:main:webchat:one', title: 'Confirmed rename' },

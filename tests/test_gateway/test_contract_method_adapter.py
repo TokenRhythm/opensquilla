@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -19,7 +20,9 @@ from opensquilla.gateway.adapters.contract_method import (
     GatewayContractBinding,
     register_gateway_contract_method,
 )
-from opensquilla.gateway.rpc import RpcContext, RpcHandlerError, RpcRegistry
+from opensquilla.gateway.auth import Principal
+from opensquilla.gateway.rpc import RpcContext, RpcHandlerError, RpcRegistry, get_dispatcher
+from opensquilla.session.storage import SessionStorage
 
 
 @pytest.mark.asyncio
@@ -81,7 +84,7 @@ def _descriptor(
     guest_allowed: bool = False,
     errors: Any = ({"code": "INTERNAL_ERROR"},),
 ) -> Any:
-    """F1-compatible shape: the registration seam uses only name and scope."""
+    """A binding with all validation dependencies already available."""
     return SimpleNamespace(
         name="example.query",
         kind="query",
@@ -93,6 +96,7 @@ def _descriptor(
         errors=errors,
         protocol="opensquilla.gateway.v4",
         wire_version=4,
+        ensure_models_loaded=lambda: None,
         request_model=object,
         params_model=object,
         response_model=object,
@@ -122,6 +126,46 @@ def _binding(
 
 def _legacy_guest_denied(_method: str) -> bool:
     return False
+
+
+@pytest.mark.asyncio
+async def test_missing_contract_fails_before_workspace_write_and_can_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    method = "workspaces.create"
+    descriptor = GATEWAY_METHOD_CONTRACTS[method]
+    original = type(descriptor).ensure_models_loaded
+
+    def missing_model(self: Any) -> None:
+        if self is descriptor:
+            raise ModuleNotFoundError("synthetic-private-path")
+        original(self)
+
+    params = {"name": "sample", "parentPath": str(tmp_path), "trusted": True}
+    async with SessionStorage(str(tmp_path / "test.db")) as storage:
+        ctx = RpcContext(
+            conn_id="test",
+            principal=Principal(
+                role="operator", scopes=frozenset({"operator.admin"}),
+                authenticated=True, is_owner=True,
+            ),
+            session_manager=SimpleNamespace(storage=storage),
+        )
+        with monkeypatch.context() as patch, structlog.testing.capture_logs() as logs:
+            patch.setattr(type(descriptor), "ensure_models_loaded", missing_model)
+            result = await get_dispatcher().dispatch("first", method, params, ctx)
+        assert not result.ok and result.error is not None
+        assert result.error.code == "INTERNAL_ERROR"
+        assert result.error.message == "workspaces.create contract unavailable"
+        assert any(event["event"] == "gateway.contract_load_failed" for event in logs)
+        assert "synthetic-private-path" not in repr(logs)
+        assert not (tmp_path / "sample").exists()
+        assert await storage.list_project_workspaces() == []
+
+        retry = await get_dispatcher().dispatch("retry", method, params, ctx)
+        assert retry.ok
+        assert (tmp_path / "sample").is_dir()
+        assert len(await storage.list_project_workspaces()) == 1
 
 
 def test_generated_binding_mechanics_preserve_descriptor_and_validation() -> None:

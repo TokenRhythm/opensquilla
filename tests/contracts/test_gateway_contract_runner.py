@@ -5,8 +5,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
+from textwrap import dedent
 from typing import Any
 
 import pytest
@@ -943,17 +946,118 @@ def test_registration_descriptor_exposes_uniform_validation_models() -> None:
     assert "class GatewayMethodContract:" in rendered
     assert "GATEWAY_METHOD_CONTRACTS: Final[dict[str, GatewayMethodContract]]" in rendered
     assert "GATEWAY_EVENT_CONTRACTS: Final[dict[str, GatewayEventContract]]" in rendered
-    assert "request_model: type[Any]" in rendered
-    assert "params_model: type[Any]" in rendered
-    assert "response_model: type[Any]" in rendered
-    assert "result_model: type[Any]" in rendered
+    for role in ("request", "params", "response", "result"):
+        assert f"def {role}_model(self) -> type[Any]:" in rendered
     assert "'sessions.list': GatewayMethodContract(" in rendered
     assert "scope='operator.read'" in rendered
     assert "guest_allowed=True" in rendered
     assert "timeout=None" in rendered
     assert "capability=None" in rendered
-    assert "params_model=_sessions_list_params_model" in rendered
-    assert "result_model=_sessions_list_result_model" in rendered
+    assert "_load_models=_load_sessions_list" in rendered
+    assert "SessionsListParams as params" in rendered
+    assert "SessionsListResult as result" in rendered
+
+
+def test_registration_metadata_is_cold_and_loads_only_requested_contracts() -> None:
+    # Other tests import generated classes during collection. Start with an
+    # isolated module cache, pointing at the checkout being verified.
+    probe = dedent("""
+        import sys
+        from dataclasses import replace
+
+        sys.path.insert(0, sys.argv[1])
+        from opensquilla.contracts.generated.v4 import gateway_contract_registry as registry
+
+        def loaded():
+            prefix = registry.__package__ + "."
+            return {name.removeprefix(prefix) for name in sys.modules
+                    if name.startswith(prefix) and name != registry.__name__}
+
+        methods = registry.GATEWAY_METHOD_CONTRACTS
+        events = registry.GATEWAY_EVENT_CONTRACTS
+        for descriptor in (*methods.values(), *events.values()):
+            assert descriptor == replace(descriptor)
+            assert descriptor.name in repr(descriptor)
+            if isinstance(descriptor, registry.GatewayMethodContract):
+                # Omit the unhashable metadata dicts to exercise all remaining fields.
+                descriptor = replace(descriptor, timeout=None, capability=None, errors=())
+            hash(descriptor)
+
+        assert methods["sessions.list"].scope == "operator.read"
+        assert methods["sessions.list"].guest_allowed is True
+        assert events["sessions.changed"].frame_model is None
+        assert events["conversation.events"].payload_model is None
+        assert not loaded(), loaded()
+
+        method = methods["sessions.list"]
+        method.ensure_models_loaded()
+        assert loaded() == {"sessions_list"}, loaded()
+        assert method.result_model.__name__ == "SessionsListResult"
+        assert events["sessions.changed"].payload_model is not None
+        assert loaded() == {"sessions_list", "sessions_changed"}, loaded()
+        assert events["conversation.events"].frame_model is not None
+        assert loaded() == {"sessions_list", "sessions_changed", "conversation_events"}, loaded()
+    """)
+    subprocess.run(
+        [sys.executable, "-I", "-B", "-c", probe, str(runner.ROOT / "src")],
+        check=True,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize("invalid_result", [None, object])
+def test_method_preflight_checks_result_class_and_caches_only_success(
+    monkeypatch: pytest.MonkeyPatch, invalid_result: object,
+) -> None:
+    from opensquilla.contracts.generated.v4 import sessions_list
+
+    # Render a fresh loader so the test cannot disturb the shared registry cache.
+    spec = next(s for s in runner.discover_contracts() if s.wire_name == "sessions.list")
+    source = runner.render_registration_descriptor((spec,))
+    namespace: dict[str, Any] = {}
+    exec(compile(source, "<gateway registry>", "exec", dont_inherit=True), namespace)
+    method = namespace["GATEWAY_METHOD_CONTRACTS"][spec.wire_name]
+    result = sessions_list.SessionsListResult
+    with monkeypatch.context() as patch:
+        patch.setattr(sessions_list, "SessionsListResult", invalid_result)
+        with pytest.raises(TypeError, match="model class"):
+            method.ensure_models_loaded()
+    method.ensure_models_loaded()
+    monkeypatch.delattr(sessions_list, "SessionsListResult")
+    assert method.result_model is result
+
+
+def test_every_registered_role_resolves_to_its_generated_class() -> None:
+    from opensquilla.contracts.generated.v4.gateway_contract_registry import (
+        GATEWAY_EVENT_CONTRACTS,
+        GATEWAY_METHOD_CONTRACTS,
+        GatewayEventContract,
+        GatewayMethodContract,
+    )
+
+    specs = runner.discover_contracts()
+    for kind, registry in (
+        ("method", GATEWAY_METHOD_CONTRACTS),
+        ("event", GATEWAY_EVENT_CONTRACTS),
+    ):
+        assert set(registry) == {spec.wire_name for spec in specs if spec.contract_type == kind}
+    for spec in specs:
+        descriptor: GatewayMethodContract | GatewayEventContract
+        if spec.contract_type == "method":
+            descriptor = GATEWAY_METHOD_CONTRACTS[spec.wire_name]
+            assert descriptor.scope == spec.metadata["scope"]
+            assert descriptor.guest_allowed is spec.metadata["guestAllowed"]
+            descriptor.ensure_models_loaded()
+        else:
+            descriptor = GATEWAY_EVENT_CONTRACTS[spec.wire_name]
+            unused = "frame_model" if spec.targets[0][0] == "payload" else "payload_model"
+            assert getattr(descriptor, unused) is None
+        module = f"opensquilla.contracts.generated.v4.{spec.python_stem}"
+        for role, definition in spec.targets:
+            model = getattr(descriptor, f"{role}_model")
+            assert isinstance(model, type)
+            assert callable(getattr(model, "model_validate", None))
+            assert model is getattr(sys.modules[module], definition), (spec.wire_name, role)
 
 
 def test_generated_registration_descriptor_is_importable_by_gateway_adapter() -> None:

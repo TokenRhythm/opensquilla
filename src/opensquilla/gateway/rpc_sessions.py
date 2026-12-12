@@ -2097,15 +2097,17 @@ def _task_run_status(active_task: dict[str, Any] | None, last_task: dict[str, An
     return "idle"
 
 
-def _task_state_summary(rows: list[Any]) -> dict[str, Any]:
+def _task_state_summary(rows: list[Any], *, summary_only: bool = False) -> dict[str, Any]:
     active_task = _active_task_summary(rows)
     last_task = _last_task_summary(rows)
-    return {
-        "tasks": [_task_summary(row) for row in _sorted_task_rows(rows)],
+    summary: dict[str, Any] = {
         "active_task": active_task,
         "last_task": last_task,
         "run_status": _task_run_status(active_task, last_task),
     }
+    if not summary_only:
+        summary["tasks"] = [_task_summary(row) for row in _sorted_task_rows(rows)]
+    return summary
 
 
 async def _overlay_runtime_task_snapshot(
@@ -2429,13 +2431,18 @@ async def _list_task_rows_by_session(
     ctx: RpcContext,
     storage: Any | None,
     session_keys: list[str],
+    *,
+    summary_only: bool = False,
 ) -> dict[str, list[Any]]:
     keys = [canonicalize_session_key(key) for key in session_keys]
     if not keys:
         return {}
 
     if storage is not None:
-        storage_batch = getattr(storage, "list_agent_tasks_for_sessions", None)
+        operation = "list_agent_tasks_for_sessions"
+        if summary_only and callable(getattr(storage, "list_session_directory_tasks", None)):
+            operation = "list_session_directory_tasks"
+        storage_batch = getattr(storage, operation, None)
         if callable(storage_batch):
             started = time.monotonic()
             try:
@@ -2444,7 +2451,7 @@ async def _list_task_rows_by_session(
             except Exception as exc:
                 _handle_task_state_read_failure(
                     "sessions.agent_task_storage_batch_state_failed", exc,
-                    operation="list_agent_tasks_for_sessions", started=started,
+                    operation=operation, started=started,
                 )
 
     return {key: await _list_task_rows(ctx, storage, key) for key in keys}
@@ -2671,6 +2678,9 @@ async def _handle_sessions_list(params: dict | None, ctx: RpcContext) -> dict:
     request = params or {}
     count_only = request.get("view") == _SESSION_COUNT_VIEW
     paginated = request.get("view") == _SESSION_LIST_VIEW
+    # Only the paged directory opts out. Older clients and session hydration
+    # still consume the complete task array, including on legacy views.
+    summary_only = paginated and request.get("includeTasks") is False
 
     def empty_payload() -> dict[str, Any]:
         payload: dict[str, Any] = {"sessions": [], "count": 0, "ts": now_ms}
@@ -2785,6 +2795,7 @@ async def _handle_sessions_list(params: dict | None, ctx: RpcContext) -> dict:
         ctx,
         storage,
         [s.session_key for s in sessions],
+        summary_only=summary_only,
     )
     channel_types = _channel_types_from_config(ctx.config)
     transcript_titles = await _list_transcript_titles(
@@ -2857,7 +2868,7 @@ async def _handle_sessions_list(params: dict | None, ctx: RpcContext) -> dict:
         }
         row.update(_derive_source_metadata(s))
         task_rows = task_rows_by_session.get(canonicalize_session_key(s.session_key), [])
-        task_summary = _task_state_summary(task_rows)
+        task_summary = _task_state_summary(task_rows, summary_only=summary_only)
         view_fields = build_session_view_item(
             s,
             entry_count=entry_count,

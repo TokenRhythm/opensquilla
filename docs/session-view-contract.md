@@ -60,11 +60,17 @@ Automations/Channels surfaces.
 
 ## API
 
-Preferred RPC:
+The sidebar requests a paged summary.
 
 ```ts
-rpc.call("sessions.list", { limit: 200, view: "session-list-v1" })
+rpc.call("sessions.list", { limit: 200, view: "session-list-v1", includeTasks: false })
 ```
+
+Only an explicit boolean `false` on this paged view omits the optional `tasks`
+array. The gateway still computes `active_task`, `last_task`, both run status
+fields and activity times over the same recent task window. Keep the option
+on subsequent pages. Older gateways may ignore it and return the full array.
+Omitting the option preserves the full response for existing clients.
 
 If a REST endpoint is used, `/api/sessions` should support equivalent `limit`
 and `view` parameters before the chat session selector relies on it for a larger
