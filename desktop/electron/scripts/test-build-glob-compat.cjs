@@ -119,9 +119,11 @@ function windowsDependencies(root) {
   const minimatch = require('minimatch')
   const windowsMatcher = minimatch.defaults({ platform: 'win32' })
   const matcherExports = { ...minimatch, ...windowsMatcher, minimatch: windowsMatcher }
-  const globRoot = dirname(require.resolve('glob/package.json'))
+  filesystem.promises = {}
+  for (const method of ['readdir', 'stat', 'lstat']) {
+    filesystem.promises[method] = (path, ...args) => fs.promises[method](toLocalPath(path), ...args)
+  }
   const sources = new Set([
-    ...['glob.js', 'sync.js', 'common.js'].map((file) => join(globRoot, file)),
     require.resolve('filelist'),
     require.resolve('dir-compare/build/src/FilterHandler/defaultFilterHandler'),
   ])
@@ -136,7 +138,6 @@ function windowsDependencies(root) {
     const moduleRequire = (request) => {
       if (request === 'path') return win32
       if (request === 'fs') return filesystem
-      if (request === 'path-is-absolute') return win32.isAbsolute
       if (request === 'minimatch') return matcherExports
       const resolved = nativeRequire.resolve(request)
       return sources.has(resolved) ? load(resolved) : nativeRequire(request)
@@ -148,7 +149,7 @@ function windowsDependencies(root) {
     evaluate(moduleRequire, module, module.exports, windowsProcess)
     return module.exports
   }
-  return (request) => load(require.resolve(request))
+  return { load: (request) => load(require.resolve(request)), filesystem }
 }
 
 test('legacy glob sync and callback APIs preserve file selection, escapes, raw parents, and brace identity', async (t) => {
@@ -157,7 +158,7 @@ test('legacy glob sync and callback APIs preserve file selection, escapes, raw p
     await put(root, name)
   }
   await mkdir(join(root, 'empty'))
-  const glob = require('glob')
+  const glob = require('./build-glob-compat.cjs')
   const cases = [
     ['*.{txt,js}', {}, ['alpha.txt', 'beta.js', 'literal[x].txt']],
     ['@(alpha|beta).*', {}, ['alpha.txt', 'beta.js']],
@@ -188,7 +189,8 @@ test('legacy glob sync and callback APIs preserve file selection, escapes, raw p
 test('Windows glob callers traverse native and mixed separator patterns', async (t) => {
   const root = await fixture(t)
   for (const name of ['source/main.js', 'source/.hidden.txt', 'source/nested/keep.txt']) await put(root, name)
-  const glob = windowsDependencies(root)('glob')
+  const glob = require('./build-glob-compat.cjs')
+  const { filesystem } = windowsDependencies(root)
   const cases = [
     ['C:\\fixture\\source\\*.js', ['C:/fixture/source/main.js']],
     ['C:\\fixture\\source/**/*', [
@@ -198,7 +200,7 @@ test('Windows glob callers traverse native and mixed separator patterns', async 
     ]],
   ]
   for (const [pattern, expected] of cases) {
-    const options = { cwd: 'C:\\fixture', dot: true, nodir: true }
+    const options = { cwd: 'C:\\fixture', dot: true, nodir: true, platform: 'win32', fs: filesystem }
     assert.deepEqual(Array.from(glob.sync(pattern, options)).sort(), expected, `sync ${pattern}`)
     assert.deepEqual(Array.from(await asyncGlob(glob, pattern, options)).sort(), expected, `async ${pattern}`)
   }
@@ -207,7 +209,7 @@ test('Windows glob callers traverse native and mixed separator patterns', async 
 test('Windows FileList preserves native include and exclude patterns after path normalization', async (t) => {
   const root = await fixture(t)
   for (const name of ['alpha.txt', 'ignored.txt', 'beta.js']) await put(root, `source/${name}`)
-  const { FileList } = windowsDependencies(root)('filelist')
+  const { FileList } = windowsDependencies(root).load('filelist')
   const files = new FileList()
   files.include('C:\\fixture\\source\\*.txt')
   files.exclude('C:\\fixture\\source\\ignore*.txt')
@@ -216,7 +218,7 @@ test('Windows FileList preserves native include and exclude patterns after path 
 
 test('Windows directory comparison filters match native relative paths', async (t) => {
   const root = await fixture(t)
-  const { defaultFilterHandler } = windowsDependencies(root)('dir-compare/build/src/FilterHandler/defaultFilterHandler')
+  const { defaultFilterHandler } = windowsDependencies(root).load('dir-compare/build/src/FilterHandler/defaultFilterHandler')
   const options = { includeFilter: 'nested\\*.txt', excludeFilter: 'nested\\ignore*.txt' }
   const entry = (name) => ({ name, stat: { isFile: () => true } })
   assert.equal(defaultFilterHandler(entry('keep.txt'), 'nested', options), true)
@@ -228,9 +230,22 @@ test('legacy glob follows an explicitly selected directory link inside the fixtu
   const root = await fixture(t)
   await put(root, 'nested/inside.txt')
   await symlink(join(root, 'nested'), join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
-  const glob = require('glob')
+  const glob = require('./build-glob-compat.cjs')
   assert.deepEqual(glob.sync('linked/**/*.txt', { cwd: root }), ['linked/inside.txt'])
   assert.deepEqual(await asyncGlob(glob, 'linked/**/*.txt', { cwd: root }), ['linked/inside.txt'])
+})
+
+test('rimraf handles sync and callback globs without removing other files', async (t) => {
+  const root = await fixture(t)
+  const rimraf = require('rimraf')
+  await put(root, 'async.tmp')
+  await put(root, 'sync.tmp')
+  const keep = await put(root, 'keep.txt')
+  rimraf.sync(join(root, 'sync*.tmp'))
+  await new Promise((resolve, reject) => {
+    rimraf(join(root, 'async*.tmp'), error => error ? reject(error) : resolve())
+  })
+  assert.deepEqual(await fs.promises.readdir(root), [basename(keep)])
 })
 
 test('asar creates readable archives and honors file and directory unpack patterns', async (t) => {
@@ -250,6 +265,59 @@ test('asar creates readable archives and honors file and directory unpack patter
   assert.equal((await readFile(`${archive}.unpacked/native/addon.node`, 'utf8')), 'synthetic native placeholder')
   assert.equal((await readFile(`${archive}.unpacked/assets/logo.txt`, 'utf8')), 'synthetic asset')
   asar.uncache(archive)
+})
+
+test('node-gyp verifies the entire download including bytes after the tar end marker', async (t) => {
+  const { Readable } = require('node:stream')
+  const { setImmediate } = require('node:timers/promises')
+  const root = await fixture(t)
+  // Model a downloaded archive independently of the host filesystem. On
+  // Windows, Node 22.12 can report different device IDs for lstat and fstat.
+  const { create, WriteEntry } = require('tar')
+  const entries = ['node/include/node.h', 'node/include/ignored.txt']
+    .map(path => new WriteEntry({ path }, path))
+  const stream = create({ portable: true, strict: true }, entries)
+  const archive = Buffer.from(await new Response(stream).arrayBuffer())
+  const tail = Buffer.alloc(48)
+  const lib = Buffer.from('synthetic node.lib')
+  const version = '22.12.0'
+  const filename = 'node-v' + version + '-headers.tar.gz'
+  let expected = hash(Buffer.concat([archive, tail]))
+
+  // Replace only the transport. Run the installed checksum transform, tar
+  // pipeline, file filter, and native Windows library branch unchanged.
+  t.mock.method(require('node-gyp/lib/download'), 'download', async (_gyp, url) => {
+    if (url.endsWith('SHASUMS256.txt')) {
+      return { status: 200, text: async () => expected + '  ' + filename + '\n' + hash(lib) + '  win-x64/node.lib' }
+    }
+    if (url.endsWith('node.lib')) return { status: 200, body: Readable.from([lib]) }
+    assert.ok(url.endsWith(filename))
+    async function* chunks() {
+      yield archive
+      await setImmediate()
+      yield tail
+    }
+    return { status: 200, body: Readable.from(chunks()) }
+  })
+  const installer = require.resolve('node-gyp/lib/install')
+  assert.equal(require.cache[installer], undefined)
+  const install = require(installer)
+  t.after(() => { delete require.cache[installer] })
+  const remove = t.mock.fn()
+  const gyp = {
+    opts: { arch: 'x64', 'dist-url': 'https://example.invalid/dist/' },
+    devDir: join(root, 'headers'), package: { installVersion: 1 }, commands: { remove },
+  }
+  await install(gyp, [version])
+  assert.deepEqual(await fs.promises.readdir(join(gyp.devDir, version, 'include')), ['node.h'])
+  assert.equal(await readFile(join(gyp.devDir, version, 'include/node.h'), 'utf8'), 'node/include/node.h')
+  if (process.platform === 'win32') {
+    assert.deepEqual(await readFile(join(gyp.devDir, version, 'x64', 'node.lib')), lib)
+  }
+  assert.equal(remove.mock.callCount(), 0)
+  expected = hash(archive)
+  await assert.rejects(install(gyp, [version]), /local checksum .* not match remote/)
+  assert.equal(remove.mock.callCount(), 1)
 })
 
 test('directory comparison preserves both include and exclude filters', async (t) => {
@@ -305,10 +373,15 @@ test('glob preprocessing amplification and brace expansion stay bounded in a chi
   const source = `
     const assert = require('node:assert/strict')
     const { Minimatch } = require('minimatch')
-    const amplified = new Minimatch('a/' + '**/../b/'.repeat(20) + '**', {
+    // The matcher rejects excessive preprocessing outright. Exercise both
+    // the largest accepted expansion here and the oversized input.
+    const amplified = (depth) => new Minimatch('a/' + '**/../b/'.repeat(depth) + '**', {
       optimizationLevel: 2, braceExpandMax: 256,
     })
-    assert.ok(amplified.globParts.length <= 256)
+    assert.ok(amplified(8).globParts.length <= 256)
+    assert.throws(() => amplified(20), {
+      name: 'RangeError', message: "optimizationLevel 2: too many patterns from '**/..'",
+    })
     const expanded = new Minimatch('{a,b}/'.repeat(20) + '*.js', {
       optimizationLevel: 2, braceExpandMax: 256,
     })

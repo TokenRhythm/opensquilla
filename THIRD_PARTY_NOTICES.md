@@ -1447,28 +1447,56 @@ Python package code, model files, rule files, binary assets, or generated
 runtime artifacts into the repository, the component must be recorded here or
 in a package-local provenance file.
 
-### Electron build glob compatibility adapters
+### Electron build compatibility adapters
 
-`desktop/electron/scripts/prepare-build-glob-compat.cjs` modifies these locked,
-registry-installed build dependencies to use the official patched minimatch
-API. It contains short replacement fragments and verifies package versions and
-complete original/patched file SHA-256 digests before writing. Upstream package
-sources and license files remain in their installed packages; they are not
-vendored into OpenSquilla's runtime.
+`desktop/electron/scripts/prepare-build-glob-compat.cjs` adapts the locked
+build dependencies below after installation. It checks package versions and
+the SHA-256 digests of the original and patched files before writing. These
+changes apply only to build tools. Remove each adapter once its caller
+supports the updated API.
 
 | Component | Upstream | License | Adaptation |
 | --- | --- | --- | --- |
-| `@electron/asar` 3.4.1 | <https://github.com/electron/asar> | MIT | Use minimatch's named function export. |
+| `@electron/asar` 3.4.1 | <https://github.com/electron/asar> | MIT | Use minimatch's named export and route the file crawler through the local glob callback adapter. |
 | `dir-compare` 4.2.0 | <https://github.com/gliviu/dir-compare> | MIT | Use minimatch's named function export. |
-| `glob` 7.2.3 | <https://github.com/isaacs/node-glob> | ISC | Use matcher objects, preserving legacy escapes, brace rows and path handling. |
 | `filelist` 1.0.6 | <https://github.com/mde/filelist> | Apache-2.0 | Normalize native path separators before matching. |
+| `rimraf` 2.6.3 | <https://github.com/isaacs/rimraf> | ISC | Route glob calls through the local callback adapter. |
+| `node-gyp` 12.4.0 | <https://github.com/nodejs/node-gyp/blob/v13.2.0/lib/install.js> | MIT | Backport the tar stream handling from 13.2.0 so the checksum covers the complete download. |
 
-The dependency lock selects `minimatch` 11.0.2 and
-`@isaacs/nonrecursive-glob-match` (BlueOak-1.0.0) from npm. Matching remains in
-these upstream packages. The adapters are build-only and should be removed
-when the packaging dependencies support the new API directly. The bundled PDF
-toolkit's pypdf dependency remains BSD-3-Clause; its attribution is recorded in
-`src/opensquilla/skills/bundled/pdf-toolkit/THIRD_PARTY_NOTICES.md`.
+The local `desktop/electron/scripts/build-glob-compat.cjs` preserves legacy
+glob callbacks and path handling. The lockfile selects unmodified `glob`
+14.0.9, `minimatch` 11.0.12, `@isaacs/nonrecursive-glob-match` 1.1.0 and
+`tar` 8.1.7 (BlueOak-1.0.0). The bundled PDF toolkit's pypdf attribution
+remains in `src/opensquilla/skills/bundled/pdf-toolkit/THIRD_PARTY_NOTICES.md`.
+
+The following notice covers the adapted node-gyp code.
+
+```text
+(The MIT License)
+
+Copyright (c) 2012 Nathan Rajlich <nathan@tootallnate.net>
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## OpenClaw-derived bundled skill descriptors
 
