@@ -1470,7 +1470,7 @@
   "protocol": "opensquilla-websocket-json",
   "source": {
     "eventFamilyCount": 10,
-    "generatorSha256": "322cf69b630bbced63642484ef9c0579d664caa4f7a741fc5008f1705b1ce82c",
+    "generatorSha256": "734dcdcf52ceedc29500c3f9ebba8cedf646351421f0489a1865da4a450cc5a4",
     "methodCount": 216,
     "schemaCount": 226,
     "schemaTreeSha256": "432e1af00cddaac0dc3976c97f48608343d0e5f9f6f1cebf338f43a244a1f606",

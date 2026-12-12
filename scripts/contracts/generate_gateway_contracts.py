@@ -1188,16 +1188,23 @@ def _canonical_value(value: object) -> object:
 def render_registration_descriptor(specs: tuple[ContractSpec, ...]) -> str:
     """Render the uniform Python registration descriptor consumed by Gateway adapters."""
 
-    imports: list[str] = []
+    loaders: list[str] = []
     method_entries: list[str] = []
     event_entries: list[str] = []
     for spec in specs:
         module = f"opensquilla.contracts.generated.v4.{spec.python_stem}"
-        alias_prefix = f"_{spec.python_stem}"
+        loader = f"_load_{spec.python_stem}"
         if spec.contract_type == "method":
-            model_aliases = {role: f"{alias_prefix}_{role}_model" for role, _ in spec.targets}
-            for role, definition in spec.targets:
-                imports.append(f"from {module} import {definition} as {model_aliases[role]}")
+            # Keep imports visible to the packager but defer Pydantic construction
+            # until the first use of this method. Resolve all four roles together.
+            imports = "".join(
+                f"        {definition} as {role},\n" for role, definition in spec.targets
+            )
+            loaders.append(
+                f"@cache\ndef {loader}() -> _MethodModels:\n"
+                f"    from {module} import (\n{imports}    )\n"
+                "    return _MethodModels(request, params, response, result)"
+            )
             timeout = _canonical_value(spec.metadata.get("timeout"))
             capability = _canonical_value(spec.metadata.get("capability"))
             errors = _canonical_value(spec.metadata["errors"])
@@ -1213,16 +1220,16 @@ def render_registration_descriptor(specs: tuple[ContractSpec, ...]) -> str:
                 f"        errors={errors!r},\n"
                 f"        protocol={spec.protocol!r},\n"
                 f"        wire_version={spec.wire_version!r},\n"
-                f"        request_model={model_aliases['request']},\n"
-                f"        params_model={model_aliases['params']},\n"
-                f"        response_model={model_aliases['response']},\n"
-                f"        result_model={model_aliases['result']},\n"
+                f"        _load_models={loader},\n"
                 "    ),"
             )
         else:
             role, definition = spec.targets[0]
-            model_alias = f"{alias_prefix}_{role}_model"
-            imports.append(f"from {module} import {definition} as {model_alias}")
+            loaders.append(
+                f"@cache\ndef {loader}() -> type[Any]:\n"
+                f"    from {module} import {definition} as model\n"
+                "    return _require_model(model)"
+            )
             event_entries.append(
                 f"    {spec.wire_name!r}: GatewayEventContract(\n"
                 f"        name={spec.wire_name!r},\n"
@@ -1230,17 +1237,35 @@ def render_registration_descriptor(specs: tuple[ContractSpec, ...]) -> str:
                 f"        schema_version={spec.metadata['schemaVersion']!r},\n"
                 f"        protocol={spec.protocol!r},\n"
                 f"        wire_version={spec.wire_version!r},\n"
-                f"        {role}_model={model_alias},\n"
+                f"        _load_{role}={loader},\n"
                 "    ),"
             )
 
-    imports_block = "\n".join(sorted(imports))
+    loaders_block = "\n\n\n".join(loaders)
     method_block = "\n".join(method_entries)
     event_block = "\n".join(event_entries)
-    body = f"""from dataclasses import dataclass
+    body = f"""from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, Final
 
-{imports_block}
+
+def _require_model(model: type[Any]) -> type[Any]:
+    if not isinstance(model, type) or not callable(getattr(model, "model_validate", None)):
+        raise TypeError("Gateway Contract target is not a model class with model_validate")
+    return model
+
+
+@dataclass(frozen=True, slots=True)
+class _MethodModels:
+    request: type[Any]
+    params: type[Any]
+    response: type[Any]
+    result: type[Any]
+
+    def __post_init__(self) -> None:
+        for model in (self.request, self.params, self.response, self.result):
+            _require_model(model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1255,10 +1280,27 @@ class GatewayMethodContract:
     errors: tuple[dict[str, Any], ...]
     protocol: str
     wire_version: int
-    request_model: type[Any]
-    params_model: type[Any]
-    response_model: type[Any]
-    result_model: type[Any]
+    _load_models: Callable[[], _MethodModels] = field(repr=False)
+
+    def ensure_models_loaded(self) -> None:
+        # Fail before dispatch if any role (including the result) cannot load.
+        self._load_models()
+
+    @property
+    def request_model(self) -> type[Any]:
+        return self._load_models().request
+
+    @property
+    def params_model(self) -> type[Any]:
+        return self._load_models().params
+
+    @property
+    def response_model(self) -> type[Any]:
+        return self._load_models().response
+
+    @property
+    def result_model(self) -> type[Any]:
+        return self._load_models().result
 
 
 @dataclass(frozen=True, slots=True)
@@ -1268,8 +1310,19 @@ class GatewayEventContract:
     schema_version: int
     protocol: str
     wire_version: int
-    frame_model: type[Any] | None = None
-    payload_model: type[Any] | None = None
+    _load_frame: Callable[[], type[Any]] | None = field(default=None, repr=False)
+    _load_payload: Callable[[], type[Any]] | None = field(default=None, repr=False)
+
+    @property
+    def frame_model(self) -> type[Any] | None:
+        return self._load_frame() if self._load_frame is not None else None
+
+    @property
+    def payload_model(self) -> type[Any] | None:
+        return self._load_payload() if self._load_payload is not None else None
+
+
+{loaders_block}
 
 
 GATEWAY_METHOD_CONTRACTS: Final[dict[str, GatewayMethodContract]] = {{
