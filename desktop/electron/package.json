@@ -120,10 +120,12 @@
     "lottie-web": "^5.13.0",
     "playwright": "~1.64.0",
     "typescript": "7.0.2",
-    "ws": "^8.22.0"
+    "ws": "^8.23.2"
   },
   "overrides": {
-    "minimatch": "11.0.2",
+    "glob": "14.0.9",
+    "minimatch": "11.0.12",
+    "tar": "8.1.7",
     "global-agent@3.0.0": {
       "roarr": {
         ".": "3.3.0",

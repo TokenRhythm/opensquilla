@@ -51,7 +51,7 @@ dependencies = [
     "sqlite-vec>=0.1",
     "html2text>=2024.2",
     "readability-lxml>=0.9",
-    "lxml-html-clean>=0.4.5",
+    "lxml-html-clean>=0.4.7",
     "beautifulsoup4>=4.15.0",
     "soupsieve>=4.0.1",
     "cachetools>=5.3",
@@ -288,6 +288,6 @@ conflicts = [[{ group = "dev" }, { group = "legacy-contract-codegen" }]]
 # versions without adding those packages to unrelated installation profiles.
 constraint-dependencies = [
     "brotlicffi>=1.2.1.0",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     "setuptools>=84.1.0",
 ]
