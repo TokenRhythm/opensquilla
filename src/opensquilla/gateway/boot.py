@@ -4088,6 +4088,7 @@ async def build_services(
         try:
             import opensquilla.search.providers.bocha  # noqa: F401 — registers provider
             import opensquilla.search.providers.brave  # noqa: F401 — registers provider
+            import opensquilla.search.providers.context  # noqa: F401 — registers provider
             import opensquilla.search.providers.duckduckgo  # noqa: F401 — registers provider
             import opensquilla.search.providers.exa  # noqa: F401 — registers provider
             import opensquilla.search.providers.iqs  # noqa: F401 — registers provider

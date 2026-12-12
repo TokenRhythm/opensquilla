@@ -244,6 +244,7 @@ def _ensure_builtin_search_providers() -> None:
         "opensquilla.search.providers.iqs",
         "opensquilla.search.providers.tavily",
         "opensquilla.search.providers.brave",
+        "opensquilla.search.providers.context",
         "opensquilla.search.providers.exa",
         "opensquilla.search.providers.duckduckgo",
     ):
