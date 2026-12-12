@@ -44,7 +44,10 @@ def test_electron_runtime_yaml_parser_includes_empty_merge_source_dos_fix() -> N
         ("fast-uri", (3, 1, 9)),
         ("electron", (42, 11, 16)),
         ("http-cache-semantics", (4, 3, 0)),
-        ("minimatch", (11, 0, 2)),
+        ("minimatch", (11, 0, 12)),
+        ("glob", (14, 0, 9)),
+        ("ws", (8, 23, 2)),
+        ("cross-spawn", (7, 1, 2)),
     ],
 )
 def test_all_locked_parser_and_session_copies_include_security_fixes(
@@ -116,7 +119,7 @@ def test_electron_build_dependencies_include_resource_exhaustion_fixes() -> None
     ]
 
     assert tar.get("dev") is True
-    assert _version_tuple(tar["version"]) >= (7, 5, 19)
+    assert _version_tuple(tar["version"]) >= (8, 1, 7)
     assert brace_versions
     for version in brace_versions:
         if version[0] == 1:
