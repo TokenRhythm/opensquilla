@@ -309,6 +309,7 @@ export function createV4SessionDirectory(
       const params: SessionsListParams = {
         limit: request.limit,
         view: SESSION_LIST_VIEW,
+        includeTasks: false,
       }
       if (request.cursor) params.cursor = request.cursor
       const result = await call(params, request.signal)

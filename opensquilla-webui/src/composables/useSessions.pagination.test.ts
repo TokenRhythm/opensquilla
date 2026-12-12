@@ -84,11 +84,13 @@ describe('useSessions pagination', () => {
     expect(call).toHaveBeenNthCalledWith(2, 'sessions.list', {
       limit: 200,
       view: 'session-list-v1',
+      includeTasks: false,
       cursor: 'cursor-1',
     }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(call).toHaveBeenNthCalledWith(3, 'sessions.list', {
       limit: 200,
       view: 'session-list-v1',
+      includeTasks: false,
       cursor: 'cursor-2',
     }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(sessionMatches(
@@ -119,11 +121,13 @@ describe('useSessions pagination', () => {
     expect(call).toHaveBeenNthCalledWith(5, 'sessions.list', {
       limit: 200,
       view: 'session-list-v1',
+      includeTasks: false,
       cursor: 'new-cursor-1',
     }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
     expect(call).toHaveBeenNthCalledWith(6, 'sessions.list', {
       limit: 200,
       view: 'session-list-v1',
+      includeTasks: false,
       cursor: 'new-cursor-2',
     }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
   })
@@ -197,7 +201,7 @@ describe('useSessions pagination', () => {
       call.mockResolvedValueOnce(sessionsListResult({ sessions: rows(2, 4), has_more: false }))
       await sessions.loadMoreSessions()
       expect(call).toHaveBeenLastCalledWith('sessions.list', {
-        limit: 200, view: 'session-list-v1', cursor: 'page-2',
+        limit: 200, view: 'session-list-v1', includeTasks: false, cursor: 'page-2',
       }, expect.objectContaining({ signal: expect.any(AbortSignal) }))
       expect(sessions.sessionsList.value).toHaveLength(4)
       expect(sessions.hasMore.value).toBe(false)
