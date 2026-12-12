@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from opensquilla.onboarding import probe as probe_module
-from opensquilla.onboarding.probe import probe_llm_provider
+from opensquilla.onboarding.probe import _PROBE_COMPLETION_TOKENS, probe_llm_provider
 from opensquilla.provider.failures import ProviderFailureKind
 from opensquilla.provider.types import (
     DoneEvent,
@@ -87,7 +87,7 @@ def test_probe_reports_ok_on_completed_turn(monkeypatch: Any) -> None:
         ("tokenrhythm", "deepseek-v4-pro"),
     ],
 )
-def test_probe_always_uses_one_token_completion_budget(
+def test_probe_uses_small_completion_budget(
     monkeypatch: Any,
     provider_id: str,
     model: str,
@@ -122,10 +122,64 @@ def test_probe_always_uses_one_token_completion_budget(
     result = _probe(provider_id=provider_id, model=model, api_key="synthetic-key")
 
     assert result.ok is True
-    assert observed_max_tokens == [1]
+    assert observed_max_tokens == [_PROBE_COMPLETION_TOKENS]
+    assert _PROBE_COMPLETION_TOKENS >= 8, (
+        "thinking-first models need room to open and close their first "
+        "content block; a degenerate one-token budget makes their "
+        "Anthropic-compatible endpoints emit an orphan content_block_stop"
+    )
     assert observed_models == [model]
     assert observed_thinking == [False]
     assert observed_request_caps[0] > 0
+
+
+def test_probe_budget_survives_thinking_first_block_lifecycle(
+    monkeypatch: Any,
+) -> None:
+    """A one-token probe dies on thinking-first Anthropic-compatible endpoints.
+
+    MiniMax-M4 closes its reasoning block without ever emitting
+    ``content_block_start`` when the single probe token is spent inside the
+    hidden thinking block; the strict Messages lifecycle contract then fails
+    the probe with ``invalid_stream_frame`` even though real turns stream a
+    complete lifecycle. The fake provider reproduces that degenerate shape:
+    it errors on a one-token budget and completes normally once the budget
+    lets the first block open and close.
+    """
+
+    class _ThinkingFirstProvider:
+        provider_name = "minimax_coding_anthropic"
+
+        def chat(self, messages: Any, tools: Any = None, config: Any = None) -> Any:
+            budget = config.max_tokens
+
+            async def _gen() -> Any:
+                if budget == 1:
+                    yield ErrorEvent(
+                        code="invalid_stream_frame",
+                        message="Anthropic response has invalid or incomplete content blocks",
+                    )
+                    return
+                yield TextDeltaEvent(text="pong")
+                yield DoneEvent()
+
+            return _gen()
+
+        async def list_models(self) -> list[Any]:
+            return []
+
+    monkeypatch.setattr(
+        "opensquilla.onboarding.probe.build_provider",
+        lambda *args, **kwargs: _ThinkingFirstProvider(),
+    )
+
+    result = _probe(
+        provider_id="minimax_coding_anthropic",
+        model="MiniMax-M4",
+        api_key="synthetic-key",
+    )
+
+    assert result.ok is True, result.message
 
 
 def test_probe_defaults_to_model_mode_and_legacy_timeout(monkeypatch: Any) -> None:
