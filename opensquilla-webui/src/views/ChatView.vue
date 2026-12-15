@@ -2373,7 +2373,8 @@ const mountedExpertAgentId = computed(() => (
 ))
 const mountedExpert = useMountedExpert(mountedExpertAgentId, { locale })
 const mountedExpertLabel = computed(() => mountedExpert.label.value)
-watch(mountedExpertAgentId, () => { void mountedExpert.load() }, { immediate: true })
+// The initial roster fetch is registered next to the live-phase watchers below:
+// optional persona metadata must not race the critical startup frames.
 
 const chatSessionModel = useChatSessionModel({
   directory: sessionDirectory,
@@ -3455,6 +3456,22 @@ watch(livePhase, (phase, previousPhase) => {
   ) return
   schedulePendingDrainAfterTerminal()
   flushDeferredPendingDrain()
+})
+// Optional persona metadata (agents.list) may start only once the critical
+// startup frames are queued: the bootstrap marks historyPhase 'loading' in the
+// same tick that queues chat.history, so this watcher flushes afterwards.
+// Draft surfaces have no session bootstrap and may resolve immediately.
+watch(
+  [() => chatSessionBootstrap.historyPhase.value, sessionKey],
+  ([historyPhaseNow, key]) => {
+    if (historyPhaseNow !== 'idle' || !key) void mountedExpert.load()
+  },
+  { immediate: true },
+)
+watch(mountedExpertAgentId, () => {
+  if (chatSessionBootstrap.historyPhase.value !== 'idle' || !sessionKey.value) {
+    void mountedExpert.load()
+  }
 })
 watch(activeWorkspaceStatus, (status, previousStatus) => {
   if (
