@@ -193,7 +193,8 @@ async function pendingRead(app: App, kind: 'list' | 'next-page') {
   await vi.advanceTimersByTimeAsync(0)
   expect(app.socket.requests('sessions.list')).toHaveLength(2)
   expect(app.socket.requests('sessions.list')[1]!.params).toEqual({
-    limit: 200, view: 'session-list-v1', ...(kind === 'next-page' ? { cursor: 'next-page' } : {}),
+    limit: 200, view: 'session-list-v1', includeTasks: false,
+    ...(kind === 'next-page' ? { cursor: 'next-page' } : {}),
   })
   expect(kind === 'list' ? app.sessions.isLoading.value : app.sessions.isLoadingMore.value).toBe(true)
   // Do not await the pending RPC while returning its completion to the caller.

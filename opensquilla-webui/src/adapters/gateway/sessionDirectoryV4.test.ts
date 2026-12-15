@@ -54,7 +54,7 @@ function fixtureCase(document: string, caseId: string): WireFixture {
 }
 
 describe('v4 SessionDirectory Adapter', () => {
-  it('uses the pinned legacy Gateway wire without requiring a new envelope', async () => {
+  it('extends the pinned first-page request to omit task history', async () => {
     const request = fixtureCase('requests.json', 'request.page-first')
     const response = fixtureCase('responses.json', 'response.empty-page')
     const requestTransport = vi.fn().mockResolvedValue(response.payload)
@@ -68,7 +68,7 @@ describe('v4 SessionDirectory Adapter', () => {
 
     expect(requestTransport).toHaveBeenCalledWith(
       request.method,
-      request.params,
+      { ...request.params, includeTasks: false },
       callPolicy,
     )
     expect(page).toEqual({ items: [], hasMore: false, nextCursor: null })
@@ -104,6 +104,7 @@ describe('v4 SessionDirectory Adapter', () => {
     expect(requestTransport).toHaveBeenCalledWith(SESSIONS_LIST_METHOD, {
       limit: 25,
       view: 'session-list-v1',
+      includeTasks: false,
       cursor: 'cursor-1',
     }, callPolicy)
     expect(page).toMatchObject({ hasMore: true, nextCursor: 'cursor-2' })
@@ -139,6 +140,36 @@ describe('v4 SessionDirectory Adapter', () => {
     })
     expect(page.items[0]).not.toHaveProperty('costUsd')
     expect(page.items[0].parent).not.toHaveProperty('title')
+  })
+
+  it('keeps sidebar status labels identical when a Gateway omits task history', async () => {
+    const active = { task_id: 'running', status: 'running' }
+    const stopped = { task_id: 'stopped', status: 'cancelled', started_at: 1000, finished_at: 5000 }
+    const summaries = [
+      { key: 'agent:main:webchat:running', active_task: active, last_task: stopped },
+      { key: 'agent:main:webchat:stopped', active_task: null, last_task: stopped },
+    ]
+    const requestTransport = vi.fn()
+      .mockResolvedValueOnce(sessionsListResult({
+        count: 2,
+        sessions: [
+          { ...summaries[0], tasks: [active, stopped] },
+          { ...summaries[1], tasks: [stopped] },
+        ],
+      }))
+      .mockResolvedValueOnce(sessionsListResult({ count: 2, sessions: summaries }))
+    const directory = createV4SessionDirectory({
+      request: requestTransport as SessionDirectoryTransport['request'],
+    })
+
+    const legacy = await directory.listPage({ limit: 200 })
+    const compact = await directory.listPage({ limit: 200 })
+
+    expect(compact).toEqual(legacy)
+    expect(compact.items).toMatchObject([
+      { runStatus: 'running', runLabel: 'Running' },
+      { runStatus: 'cancelled', runLabel: 'Stopped after 4s' },
+    ])
   })
 
   it('returns exact counts and keeps the bounded-list fallback', async () => {
@@ -411,7 +442,7 @@ describe('v4 SessionDirectory Adapter', () => {
     })
     expect(requestTransport).toHaveBeenCalledWith(
       SESSIONS_LIST_METHOD,
-      { limit: 5, view: 'session-list-v1' },
+      { limit: 5, view: 'session-list-v1', includeTasks: false },
       { ...callPolicy, signal: controller.signal },
     )
   })
