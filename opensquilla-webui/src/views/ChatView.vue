@@ -3458,18 +3458,24 @@ watch(livePhase, (phase, previousPhase) => {
   flushDeferredPendingDrain()
 })
 // Optional persona metadata (agents.list) may start only once the critical
-// startup frames are queued: the bootstrap marks historyPhase 'loading' in the
-// same tick that queues chat.history, so this watcher flushes afterwards.
-// Draft surfaces have no session bootstrap and may resolve immediately.
+// startup frames are queued: optionalSessionRpcAllowed opens only after
+// subscribe/snapshot/chat.history have been queued for admission. The phase
+// becoming 'loading' alone is too early on its own (the hint would race ahead
+// of the gateway's serial dispatch queue).
+// Draft surfaces have no session bootstrap: the chip resolves from the recents
+// roster/i18n cache, and the picker refreshes the live roster when it opens.
 watch(
-  [() => chatSessionBootstrap.historyPhase.value, sessionKey],
-  ([historyPhaseNow, key]) => {
-    if (historyPhaseNow !== 'idle' || !key) void mountedExpert.load()
+  [optionalSessionRpcAllowed, () => chatSessionBootstrap.historyPhase.value, sessionKey],
+  ([admitted, historyPhaseNow, key]) => {
+    if (admitted && historyPhaseNow !== 'idle' && key) void mountedExpert.load()
   },
-  { immediate: true },
 )
 watch(mountedExpertAgentId, () => {
-  if (chatSessionBootstrap.historyPhase.value !== 'idle' || !sessionKey.value) {
+  if (
+    optionalSessionRpcAllowed.value
+    && chatSessionBootstrap.historyPhase.value !== 'idle'
+    && sessionKey.value
+  ) {
     void mountedExpert.load()
   }
 })
