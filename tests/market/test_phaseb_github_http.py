@@ -25,7 +25,9 @@ from opensquilla.market.sources.github_transport import (
 )
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-TOKEN = "ghp_phaseb_fake_token_value"
+# Keep the fake suffix below the release-hygiene secret-shape threshold so the
+# public tree never carries a credential-shaped literal.
+TOKEN = "ghp_phaseb_fake_token"
 
 
 class _Response:

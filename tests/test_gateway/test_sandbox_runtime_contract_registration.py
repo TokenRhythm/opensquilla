@@ -161,8 +161,9 @@ def test_production_registry_uses_contract_wrappers_without_surface_drift() -> N
 
     # V2 recovery, video discovery, message search, five interactive terminal
     # methods, side create/close and workspace creation add sixteen to the
-    # previous 269-method surface; model recommendations add three more.
-    assert len(registry.list_methods()) == 288
+    # previous 269-method surface; model recommendations add three more and the
+    # market catalog/install surface (SPEC-006) adds seven.
+    assert len(registry.list_methods()) == 295
     for method, scope in (
         ("models.recommendations.get", "operator.read"),
         ("models.recommendations.apply", "operator.admin"),

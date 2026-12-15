@@ -33,7 +33,6 @@ data/
 !src/opensquilla/contrib/codetask/data/**
 .opensquilla/
 benchmarks/
-specs/
 /reports/
 # Local agent/editor instructions and runtime state.
 AGENTS.md
