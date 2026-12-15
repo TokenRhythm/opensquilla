@@ -65,6 +65,9 @@ APPROVED_PACKAGE_IMPORTS: frozenset[tuple[str, str]] = frozenset({
     # Standalone CLI initializes only its application-managed default workspace;
     # identity bootstrap is a lower-level service and never imports CLI back.
     ("cli", "identity"),
+    # The market CLI commands and the gateway composition root import the market
+    # implementation package; market never imports the CLI back.
+    ("cli", "market"),
     ("cli", "memory"),
     ("cli", "mcp_server"),
     ("cli", "migration"),
@@ -190,6 +193,21 @@ APPROVED_PACKAGE_IMPORTS: frozenset[tuple[str, str]] = frozenset({
     ("memory", "provider"),
     ("memory", "safety"),
     ("memory", "session"),
+    # Market persona activation registers agents and reads onboarding config
+    # lazily; neither package imports market back.
+    ("market", "agents"),
+    # The market RPC implementation body types its context against the gateway
+    # RPC surface and reuses the atomic config writer lazily. The gateway package
+    # itself no longer imports market: registration stays in the gateway RPC
+    # loader and delegates through gateway/market_seam.py, so this edge is
+    # one-way and market joins no import cycle.
+    ("market", "gateway"),
+    ("market", "onboarding"),
+    # Plugin loading and install/uninstall reuse the sandbox descriptor, the
+    # skills hub transaction/lockfile/scanner and the tool registry contracts.
+    ("market", "sandbox"),
+    ("market", "skills"),
+    ("market", "tools"),
     ("memory", "tools"),
     ("migration", "gateway"),
     # Full-profile import publishes through the shared no-replace recovery
