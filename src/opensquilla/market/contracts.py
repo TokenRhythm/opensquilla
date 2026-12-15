@@ -63,7 +63,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 __all__ = [
     "ARTIFACT_SHA256_RE",
@@ -338,15 +338,15 @@ def normalize_relative_posix_path(raw: object) -> PurePosixPath:
     return PurePosixPath(*segments)
 
 
-def _is_plain_mapping(value: object) -> bool:
+def _is_plain_mapping(value: object) -> TypeGuard[dict[str, Any]]:
     return isinstance(value, dict)
 
 
-def _is_str(value: object) -> bool:
+def _is_str(value: object) -> TypeGuard[str]:
     return isinstance(value, str)
 
 
-def _is_str_list(value: object) -> bool:
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
@@ -414,6 +414,12 @@ class SourceRef:
         known = {"adapter", "identifier", "homepage"}
         extra = {key: value for key, value in payload.items() if key not in known}
         if sink_len_grew(sink, diagnostics_start):
+            return None
+        if (
+            not isinstance(adapter, str)
+            or not isinstance(identifier, str)
+            or not isinstance(homepage, str)
+        ):
             return None
         return cls(
             adapter=SourceAdapter(adapter),
@@ -1756,6 +1762,13 @@ class ShardRef:
                 )
             )
         if sink_len_grew(sink, base):
+            return None
+        if (
+            not isinstance(kind, str)
+            or not isinstance(sha256, str)
+            or isinstance(count, bool)
+            or not isinstance(count, int)
+        ):
             return None
         return cls(kind=kind, path=normalized, sha256=sha256, count=count)
 

@@ -1182,6 +1182,7 @@ class LocalSource:
         crash.
         """
 
+        rows: Sequence[Any]
         if self._records is not None:
             rows = list(self._records)
         elif self._root is not None and self._root.is_dir():
@@ -1382,7 +1383,7 @@ def _safe_relative_ref(value: object) -> str:
 
 
 def _row_from_mapping(fields: dict[str, str], source_file: str, row_number: int) -> DraftRecord:
-    payload = {str(key): value for key, value in fields.items()}
+    payload: dict[str, Any] = {str(key): value for key, value in fields.items()}
     payload.setdefault("source_file", source_file)
     payload.setdefault("row", row_number)
     # §3 headers are camelCase (promptFile, displayName_zh, …); every reader
@@ -2432,9 +2433,10 @@ def _stamp_and_merge(
             ref = listing.artifact.ref if listing.artifact is not None else listing.description_file
             payload = listing.to_payload()
             payload["artifact"] = {"mode": "bundle", "ref": ref, "sha256": digest}
-            listing, _ = contracts.Listing.try_from_payload(payload)
-            if listing is None:
+            rebuilt, _ = contracts.Listing.try_from_payload(payload)
+            if rebuilt is None:
                 continue
+            listing = rebuilt
         if listing.id in seen_ids:
             # collision of a same-id/different-promptFile pair (SPEC-002 §2.6
             # L-DUPE: 同 id 双账本冗余 … 正文完全重复簇同规则).  The row-level

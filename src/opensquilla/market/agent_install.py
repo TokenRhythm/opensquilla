@@ -1679,7 +1679,7 @@ async def activate_listing(
             if warning not in persona_warnings:
                 persona_warnings.append(warning)
         frontmatter_by_agent[plan.agent_id] = plan.frontmatter
-    entry = {
+    entry: dict[str, Any] = {
         "listing_id": listing.id,
         "kind": listing.kind.value,
         "agent_ids": agent_ids,

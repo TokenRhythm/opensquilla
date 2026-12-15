@@ -287,7 +287,7 @@ def load_catalog(
             ReadOperationResult(success=False, operation="", diagnostics=diagnostics),
         )
     listings: list[Listing] = list(catalog.listings_inline)
-    diagnostics: list[Diagnostic] = list(parse_errors)
+    diagnostics = list(parse_errors)
     for shard in catalog.shards:
         shard_path = path.parent / shard.path
         if not shard_path.is_file():
@@ -1106,7 +1106,7 @@ def configured_sources(
             registry = {}
     for name, entry in _local_entries(registry).items():
         root_raw = str(entry.get("root") or "") if isinstance(entry, dict) else ""
-        root = Path(root_raw) if root_raw else None
+        local_root = Path(root_raw) if root_raw else None
         # L-CURATED (SPEC-007 §8): the source-level exclude_ids list rides
         # beside root in the user's registry; absent/empty ⇒ no-op.
         exclude_raw = entry.get("exclude_ids") if isinstance(entry, dict) else None
@@ -1115,7 +1115,9 @@ def configured_sources(
             if isinstance(exclude_raw, (list, tuple))
             else []
         )
-        sources.append(LocalSource(root, brand_lexicon=brand_lexicon, exclude_ids=exclude_ids))
+        sources.append(
+            LocalSource(local_root, brand_lexicon=brand_lexicon, exclude_ids=exclude_ids)
+        )
     pending_taps: list[tuple[str, str]] = []
     for repo in add_taps:
         pending_taps.append((str(repo), ""))

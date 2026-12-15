@@ -210,7 +210,7 @@ class AgencyAgentsSource(TapSource):
             return DiscoveryResult(self.id, [], audit, [], ok=True)
 
         if self.granularity == "repo":
-            draft = self._repo_listing(manifests)
+            draft = self._agency_repo_listing(manifests)
             audit["listed"] = 1
             audit["skipped"] = 0
             return DiscoveryResult(self.id, [draft], audit, [], ok=True)
@@ -248,8 +248,8 @@ class AgencyAgentsSource(TapSource):
                     )
                 )
                 continue
-            draft = self._file_listing(index, path, blob, text or "")
-            if draft is None:
+            file_draft = self._agency_file_listing(index, path, blob, text or "")
+            if file_draft is None:
                 notes.append(
                     Diagnostic(
                         "AGENCY_FRONTMATTER_INVALID",
@@ -261,7 +261,7 @@ class AgencyAgentsSource(TapSource):
                     )
                 )
                 continue
-            if draft.listing.id in seen:
+            if file_draft.listing.id in seen:
                 notes.append(
                     Diagnostic(
                         "AGENCY_DUPLICATE_ID",
@@ -273,8 +273,8 @@ class AgencyAgentsSource(TapSource):
                     )
                 )
                 continue
-            seen.add(draft.listing.id)
-            drafts.append(draft)
+            seen.add(file_draft.listing.id)
+            drafts.append(file_draft)
             listed += 1
 
         audit["listed"] = listed
@@ -294,7 +294,7 @@ class AgencyAgentsSource(TapSource):
 
     # -- mapping -----------------------------------------------------------
 
-    def _repo_listing(self, manifests: list[tuple[str, str]]) -> ListingDraft:
+    def _agency_repo_listing(self, manifests: list[tuple[str, str]]) -> ListingDraft:
         listing_id = normalize_id("expert", self.repo)
         divisions = sorted({_division(path) for path, _blob in manifests} - {""})
         ref_root = divisions[0] if divisions else "."
@@ -323,7 +323,7 @@ class AgencyAgentsSource(TapSource):
         assert listing is not None, payload
         return ListingDraft(listing=listing)
 
-    def _file_listing(
+    def _agency_file_listing(
         self, index: int, path: str, blob_sha: str, markdown: str
     ) -> ListingDraft | None:
         try:

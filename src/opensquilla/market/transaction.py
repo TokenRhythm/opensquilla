@@ -48,12 +48,12 @@ import re
 import shutil
 import threading
 import uuid
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Protocol, cast
 
 from opensquilla.market.contracts import (
     CITE_REF_RE,
@@ -117,6 +117,19 @@ __all__ = [
 
 #: SPEC-004 §2 keeps the hub diagnostic shape as the market diagnostic shape.
 SkillDiagnostic = HubSkillDiagnostic
+
+
+class MarketDiagnostic(Protocol):
+    """Read-only diagnostic shape shared by market, activation and plugin reports."""
+
+    @property
+    def code(self) -> str: ...
+
+    @property
+    def message(self) -> str: ...
+
+    def to_dict(self) -> dict[str, Any]: ...
+
 
 #: Returned by surfaces when this build ships no market index.
 MARKET_UNAVAILABLE_CODE = "MARKET_INDEX_UNAVAILABLE"
@@ -330,10 +343,10 @@ def remove_from_gateway_disabled(name: str, *, config: Any = None) -> bool:
     skills = payload.get("skills")
     if not isinstance(skills, dict):
         return False
-    disabled = skills.get("disabled")
-    if not isinstance(disabled, list) or name not in disabled:
+    disabled_entries = skills.get("disabled")
+    if not isinstance(disabled_entries, list) or name not in disabled_entries:
         return False
-    skills["disabled"] = [item for item in disabled if item != name]
+    skills["disabled"] = [item for item in disabled_entries if item != name]
     atomic_write_config(path, payload)
     return True
 
@@ -479,7 +492,7 @@ def write_market_audit_line(
     actor: str = "",
     resolution: Mapping[str, Any] | None = None,
     sha256: str = "",
-    diagnostics: Sequence[SkillDiagnostic] = (),
+    diagnostics: Sequence[MarketDiagnostic] = (),
     extra: Mapping[str, Any] | None = None,
     listing_id: str = "",
 ) -> dict[str, Any]:
@@ -518,7 +531,7 @@ def write_market_audit_line(
     return line
 
 
-def _run_coroutine_sync(coro: Any) -> Any:
+def _run_coroutine_sync[T](coro: Coroutine[Any, Any, T]) -> T:
     """Run a coroutine from sync code, tolerating an already-running loop."""
 
     try:
@@ -540,7 +553,7 @@ def _run_coroutine_sync(coro: Any) -> Any:
     thread.join()
     if "error" in box:
         raise box["error"]
-    return box.get("value")
+    return cast(T, box.get("value"))
 
 
 # ---------------------------------------------------------------------------
@@ -568,7 +581,7 @@ class MarketOperationResult:
     message: str = ""
     #: listing.id ↔ resolution mapping (audit payload).
     resolution: dict[str, Any] = field(default_factory=dict)
-    diagnostics: list[SkillDiagnostic] = field(default_factory=list)
+    diagnostics: Sequence[MarketDiagnostic] = field(default_factory=list)
     #: The audit line written for this operation (empty for read-only ops).
     audit: dict[str, Any] = field(default_factory=dict)
     #: List payload for read operations (outdated).  For ``outdated`` this is
@@ -1768,7 +1781,7 @@ class MarketInstallService:
         # path segment normalised (management._portable_install_base: dots
         # fold to hyphens), so the install ref and the wrapper frontmatter
         # both carry the FINAL hub-visible package name.
-        install_files = files
+        install_files: Mapping[str, Any] = files
         if listing.kind is ListingKind.PLUGIN:
             identifier, install_files = self._plugin_install_payload(
                 listing, identifier, files, resolution_map
@@ -2453,7 +2466,7 @@ class MarketInstallService:
             # (_market_package_dir(listing.id)). The sqplug- form is the hub
             # package identity; accept it as a legacy alias for mirrors
             # written under the package name.
-            name = str(entry.manifest_name or entry.name or "")
+            name = str(entry.manifest_name or getattr(entry, "name", "") or "")
             if name.startswith(PLUGIN_PACKAGE_PREFIX):
                 live.add(name[len(PLUGIN_PACKAGE_PREFIX):])
         for child in installed_root.iterdir():
@@ -2855,7 +2868,7 @@ class MarketInstallService:
         operation: str,
         listing_id: str,
         listing: Listing | None,
-        diagnostics: Sequence[SkillDiagnostic],
+        diagnostics: Sequence[MarketDiagnostic],
         *,
         resolution: Mapping[str, Any] | None = None,
         hub_result: Any = None,
@@ -2992,7 +3005,9 @@ class MarketInstallService:
         # targets. Converge anything pending BEFORE arming the injection so
         # the death lands in the real transaction body, not its recovery.
         await self._recover_hub_transaction()
-        hook = self._crash_hook
+        hook: Any = self._crash_hook
+        if hook is None:
+            return await install_coro
         journal_raw: dict[str, dict[str, Any] | None] = {"data": None}
         jp = getattr(self._management, "_journal_path", None)
         jp = Path(jp) if jp is not None else None

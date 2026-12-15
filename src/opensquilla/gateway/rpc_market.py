@@ -26,7 +26,7 @@ refusals are *results*, not RPC errors, so the client can map
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from opensquilla.gateway.market_seam import get_market_rpc_provider
 from opensquilla.gateway.rpc import RpcContext, RpcHandlerError, get_dispatcher
@@ -61,28 +61,28 @@ def _service(ctx: RpcContext, *, write: bool) -> Any:
 async def market_install(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Install one listing through the SPEC-004 cite protocol."""
 
-    return await _provider().market_install(params, ctx)
+    return cast(dict[str, Any], await _provider().market_install(params, ctx))
 
 
 @_d.method("market.uninstall", scope="operator.admin")
 async def market_uninstall(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Remove a market install (hub transaction path, audited)."""
 
-    return await _provider().market_uninstall(params, ctx)
+    return cast(dict[str, Any], await _provider().market_uninstall(params, ctx))
 
 
 @_d.method("market.outdated", scope="operator.read")
 async def market_outdated(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Market installs whose pinned artifact changed upstream (ADR 0006)."""
 
-    return await _provider().market_outdated(params, ctx)
+    return cast(dict[str, Any], await _provider().market_outdated(params, ctx))
 
 
 @_d.method("market.index.build", scope="operator.admin")
 async def market_index_build(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Rebuild the market index (SPEC-006 §1, real builder — t14)."""
 
-    return await _provider().market_index_build(params, ctx)
+    return cast(dict[str, Any], await _provider().market_index_build(params, ctx))
 
 
 # ---------------------------------------------------------------------------
@@ -94,18 +94,18 @@ async def market_index_build(params: Any, ctx: RpcContext) -> dict[str, Any]:
 async def market_search(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Substring search over the built index (SPEC-006 §1; SPEC-005 T7 cap)."""
 
-    return await _provider().market_search(params, ctx)
+    return cast(dict[str, Any], await _provider().market_search(params, ctx))
 
 
 @_d.method("market.info", scope="operator.read")
 async def market_info(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """One listing: raw entry + risk markers + source resolution preview."""
 
-    return await _provider().market_info(params, ctx)
+    return cast(dict[str, Any], await _provider().market_info(params, ctx))
 
 
 @_d.method("market.sources", scope="operator.read")
 async def market_sources(params: Any, ctx: RpcContext) -> dict[str, Any]:
     """Registered sources (tap/local/bundled) + the last build stamp."""
 
-    return await _provider().market_sources(params, ctx)
+    return cast(dict[str, Any], await _provider().market_sources(params, ctx))

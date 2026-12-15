@@ -22,7 +22,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 __all__ = [
     "BrandLexicon",
@@ -450,12 +450,12 @@ def _dedupe_token(record: Mapping[str, Any]) -> str:
     return listing_id
 
 
-def dedupe_records(
-    records: Sequence[Mapping[str, Any]],
+def dedupe_records[T: Mapping[str, Any]](
+    records: Sequence[T],
     *,
     exact_keys: Sequence[tuple[str, ...]] = (("id", "prompt_ref"),),
     merge_fn: Callable[[dict[str, Any], Mapping[str, Any]], None] | None = None,
-) -> tuple[list[Mapping[str, Any]], int]:
+) -> tuple[list[T], int]:
     """Exact-key dedupe (L-DUPE first clause + identical-body cluster).
 
     Records are *listing payloads*: ``source`` is the
@@ -467,17 +467,18 @@ def dedupe_records(
     ``extra.dedupe_of`` (SPEC-007 §4).  Returns ``(kept, merged_away)``.
     """
 
-    kept: dict[tuple, Mapping[str, Any]] = {}
-    order: list[tuple] = []
+    kept: dict[Any, T] = {}
+    order: list[Any] = []
     dropped = 0
     for record in sorted(records, key=record_sort_key):
-        key = tuple(str(record.get(part, "") or "") for part in exact_keys)
+        key = tuple(str(record.get(cast(Any, part), "") or "") for part in exact_keys)
         if all(not part for part in key):
             # No identity at all on any key component: never cluster such
             # rows together (two body-less entries do not "share" an
             # empty promptFile — SPEC-002 §2.6 L-DUPE keys on a real ref).
-            kept[f"<unique:{id(record)}>"] = record
-            order.append(f"<unique:{id(record)}>")
+            unique_key: Any = f"<unique:{id(record)}>"
+            kept[unique_key] = record
+            order.append(unique_key)
             continue
         if key not in kept:
             kept[key] = record
