@@ -25,11 +25,14 @@ unknown CSV columns survive as ``extra.unknown_columns`` (loss-aware).
 
 from __future__ import annotations
 
+import atexit
 import csv
 import hashlib
 import io
 import json
 import re
+import shutil
+import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -61,6 +64,9 @@ __all__ = [
     "TEAM_TITLES_FILENAME",
     "build_catalog",
     "build_catalog_payload",
+    "clean_replica_bodies",
+    "clean_replica_body",
+    "clean_replica_file",
     "clean_replica_overrides",
     "count_line",
     "discover_all",
@@ -95,14 +101,20 @@ _TEAM_TITLE_LENGTHS = {"zh": MAX_TEAM_TITLE_LENGTH, "en": MAX_TEAM_TITLE_LENGTH_
 _team_title_cache: dict[str, dict[str, str]] | None = None
 
 #: Repo-authored clean replica for a corpus row whose identity was a brand or a
-#: persona name.  ``{id: {name, summary, profession, prompt, members}}``: the
-#: builder swaps these onto the same id at index level and points the prompt
-#: ref at the de-branded markdown beside this module.  The corpus is never
-#: edited, so a refresh stays a straight copy and the audit keeps one row per
-#: id; ``extra.provenance.replica`` records where the row came from.
+#: persona name.  ``entries`` is ``{id: {name, summary, profession, prompt,
+#: members}}``: the builder swaps these onto the same id at index level.  The
+#: prompt ref (``clean_replicas/<name>.md``, SPEC-002 §3) is a logical key into
+#: the same container's top-level ``bodies`` map, not a loose file beside this
+#: module: one json travels in the wheel where unwhitelisted markdown would be
+#: rejected by the release guard.  The corpus is never edited, so a refresh
+#: stays a straight copy and the audit keeps one row per id;
+#: ``extra.provenance.replica`` records where the row came from.
 CLEAN_REPLICAS_FILENAME = "clean_replicas.json"
 CLEAN_REPLICA_DIR = "clean_replicas"
 _clean_replica_cache: dict[str, dict[str, Any]] | None = None
+_clean_replica_body_cache: dict[str, str] | None = None
+_clean_replica_files: dict[str, Path] | None = None
+_clean_replica_spool: Path | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +252,11 @@ def _apply_team_title(
 
 
 def clean_replica_root() -> Path:
-    """Directory holding the authored de-branded prompt files."""
+    """Location whose name prefixes replica refs (SPEC-002 §3).
+
+    Bodies now travel in ``clean_replicas.json``; nothing is read from this
+    directory, and it is absent from a built checkout.
+    """
 
     return Path(__file__).with_name(CLEAN_REPLICA_DIR)
 
@@ -313,21 +329,111 @@ def _normalize_clean_replica_table(raw: object) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _read_clean_replicas_raw() -> Mapping[str, Any]:
+    """Decode the replica container once; a missing or broken file is ``{}``."""
+
+    try:
+        raw = json.loads(
+            Path(__file__).with_name(CLEAN_REPLICAS_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def _normalize_clean_replica_bodies(raw: object) -> dict[str, str]:
+    """The container's ``bodies`` map: ``{clean_replicas/... ref: markdown}``.
+
+    Fail-open: a missing table, a missing ``bodies`` key or a malformed row
+    drops the body instead of failing an index build.
+    """
+
+    if not isinstance(raw, Mapping):
+        return {}
+    bodies = raw.get("bodies")
+    if not isinstance(bodies, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for ref, text in bodies.items():
+        if not isinstance(ref, str) or not isinstance(text, str) or not text:
+            continue
+        prompt = _clean_replica_prompt(ref)
+        if prompt:
+            out[prompt] = text
+    return out
+
+
 def clean_replica_overrides() -> dict[str, dict[str, Any]]:
     """Curated replicas, loaded once.  A broken table degrades to ``{}``."""
 
     global _clean_replica_cache
     if _clean_replica_cache is None:
-        try:
-            raw = json.loads(
-                Path(__file__).with_name(CLEAN_REPLICAS_FILENAME).read_text(
-                    encoding="utf-8"
-                )
-            )
-        except (OSError, ValueError):
-            raw = {}
-        _clean_replica_cache = _normalize_clean_replica_table(raw)
+        _clean_replica_cache = _normalize_clean_replica_table(_read_clean_replicas_raw())
     return _clean_replica_cache
+
+
+def clean_replica_bodies() -> dict[str, str]:
+    """Replica prompt bodies, loaded once.  A missing key degrades to ``{}``."""
+
+    global _clean_replica_body_cache
+    if _clean_replica_body_cache is None:
+        _clean_replica_body_cache = _normalize_clean_replica_bodies(
+            _read_clean_replicas_raw()
+        )
+    return _clean_replica_body_cache
+
+
+def clean_replica_body(ref: str) -> str | None:
+    """Markdown body for one ``clean_replicas/...`` ref, or ``None``."""
+
+    prompt = _clean_replica_prompt(ref)
+    if not prompt:
+        return None
+    return clean_replica_bodies().get(prompt)
+
+
+def _clean_replica_spool_dir() -> Path:
+    global _clean_replica_spool
+    if _clean_replica_spool is None:
+        spool = tempfile.mkdtemp(prefix="opensquilla-clean-replicas-")
+        atexit.register(shutil.rmtree, spool, ignore_errors=True)
+        _clean_replica_spool = Path(spool)
+    return _clean_replica_spool
+
+
+def clean_replica_file(ref: str) -> Path | None:
+    """Materialize one container body as a file for the path-based installer.
+
+    The body is written byte-for-byte (UTF-8) into a per-process temp
+    directory, so ``sha256(file)`` equals the index-time digest computed over
+    ``body.encode("utf-8")``.  ``None`` when the ref has no body or the spool
+    cannot be written.
+    """
+
+    global _clean_replica_files
+    prompt = _clean_replica_prompt(ref)
+    if not prompt:
+        return None
+    body = clean_replica_bodies().get(prompt)
+    if body is None:
+        return None
+    if _clean_replica_files is None:
+        _clean_replica_files = {}
+    cached = _clean_replica_files.get(prompt)
+    if cached is not None and cached.is_file():
+        return cached
+    try:
+        spool = _clean_replica_spool_dir()
+        target = spool / PurePosixPath(prompt).name
+        if target.parent != spool:
+            return None
+        target.write_bytes(body.encode("utf-8"))
+    except OSError:
+        return None
+    _clean_replica_files[prompt] = target
+    return target
 
 
 def _apply_clean_replica(listing_id: str, payload: dict[str, Any]) -> None:
@@ -2427,9 +2533,9 @@ def _digest_for(draft: ListingDraft, sources: Sequence[Any]) -> str:
         return ""
     replica = clean_replica_overrides().get(str(draft.listing.id).strip().lower())
     if replica:
-        target = _resolve_under(clean_replica_root().parent, str(replica["prompt"]))
-        if target is not None and target.is_file():
-            return _file_sha256(target)
+        body = clean_replica_body(str(replica["prompt"]))
+        if body is not None:
+            return hashlib.sha256(body.encode("utf-8")).hexdigest()
     for source in sources:
         if not isinstance(source, LocalSource) or source._root is None:
             continue

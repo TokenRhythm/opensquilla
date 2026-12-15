@@ -2,10 +2,12 @@
 
 The audit (round 5, t5) marks corpus rows whose card identity is a company,
 product or persona brand.  Rows that still work without the brand get an
-authored replica under ``sources/clean_replicas/``: same id, same role
-structure, de-branded name/summary/profession and prompt body.  The builder
-overlays it at index level (``extra.provenance.replica`` records the swap), so
-the corpus itself is never edited and an unflagged row stays byte-identical.
+authored replica carried by ``sources/clean_replicas.json``: ``entries`` holds
+the de-branded name/summary/profession, and the top-level ``bodies`` map holds
+each prompt body under its ``clean_replicas/...`` ref (no loose markdown ships
+in the package).  The builder overlays it at index level
+(``extra.provenance.replica`` records the swap), so the corpus itself is never
+edited and an unflagged row stays byte-identical.
 """
 
 from __future__ import annotations
@@ -16,12 +18,15 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from opensquilla.market import agent_install
+from opensquilla.market.contracts import ArtifactMode
 from opensquilla.market.sources import base
 from opensquilla.market.sources.base import map_row_to_listing
 
-MANIFEST_PATH = Path(base.__file__).with_name(base.CLEAN_REPLICAS_FILENAME)
-REPLICA_DIR = Path(base.__file__).with_name(base.CLEAN_REPLICA_DIR)
+SOURCES_DIR = Path(base.__file__).parent
+MANIFEST_PATH = SOURCES_DIR / base.CLEAN_REPLICAS_FILENAME
 TEXT_FIELDS = ("name", "summary", "profession")
 #: Brand/persona nouns the audit flagged.  A replica must not mention them in
 #: any card field or in its prompt body (the neutrality test covers the rest).
@@ -50,6 +55,14 @@ def _table() -> dict[str, dict]:
 
 def _manifest() -> dict:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+
+
+def _bodies() -> dict[str, str]:
+    return _manifest()["bodies"]
+
+
+def _body(ref: str) -> str:
+    return _bodies()[ref]
 
 
 def _payload(raw_id: str, **overrides: str) -> dict[str, str]:
@@ -93,18 +106,23 @@ def _entity_pattern(token: str) -> re.Pattern[str]:
 
 
 def _prompt_text(entry: dict) -> str:
-    files = [REPLICA_DIR / str(entry["prompt"]).split("/", 1)[1]]
-    files += [
-        REPLICA_DIR / str(member["prompt"]).split("/", 1)[1]
+    bodies = _bodies()
+    refs = [str(entry["prompt"])]
+    refs += [
+        str(member["prompt"])
         for member in (entry.get("members") or {}).values()
     ]
-    return "\n".join(path.read_text(encoding="utf-8") for path in files)
+    return "\n".join(bodies[ref] for ref in refs)
 
 
 def test_manifest_is_well_formed() -> None:
-    entries = _manifest()["entries"]
+    manifest = _manifest()
+    entries = manifest["entries"]
+    bodies = manifest["bodies"]
+    assert manifest["version"] == 1
     assert len(entries) == 32
     assert set(entries) == set(_table())
+    referenced: set[str] = set()
     for listing_id, entry in entries.items():
         assert listing_id.startswith(("expert.", "team.")), listing_id
         assert entry["kind"] in {"expert", "team"}, listing_id
@@ -121,13 +139,17 @@ def test_manifest_is_well_formed() -> None:
             pairs = entry[field]
             assert set(pairs) == {"zh", "en"}, (listing_id, field)
             assert all(text.strip() for text in pairs.values()), (listing_id, field)
-        prompt = REPLICA_DIR / entry["prompt"].split("/", 1)[1]
         assert entry["prompt"].startswith(f"{base.CLEAN_REPLICA_DIR}/")
-        assert prompt.is_file(), prompt
+        referenced.add(entry["prompt"])
         for ref, member in (entry.get("members") or {}).items():
-            member_prompt = REPLICA_DIR / member["prompt"].split("/", 1)[1]
-            assert member_prompt.is_file(), member_prompt
+            referenced.add(member["prompt"])
             assert member["name"].strip() and member["profession"].strip(), (listing_id, ref)
+    assert len(bodies) == 81
+    assert set(bodies) == referenced
+    for ref, text in bodies.items():
+        assert ref.startswith(f"{base.CLEAN_REPLICA_DIR}/"), ref
+        assert isinstance(text, str) and text.startswith("---\n"), ref
+    assert not (SOURCES_DIR / base.CLEAN_REPLICA_DIR).exists()
 
 
 def test_flagged_team_is_replaced_field_by_field() -> None:
@@ -240,19 +262,20 @@ def test_replica_fields_and_prompts_are_entity_free() -> None:
 
 
 def test_replica_prompts_keep_the_role_structure() -> None:
+    bodies = _bodies()
     for listing_id, entry in _manifest()["entries"].items():
-        lead_file = REPLICA_DIR / entry["prompt"].split("/", 1)[1]
-        lead = lead_file.read_text(encoding="utf-8")
-        assert lead.startswith("---\n"), lead_file
-        assert f' zh: "{entry["profession"]["zh"]}"' in lead, lead_file
-        assert len(lead) > 200, lead_file
+        lead_ref = entry["prompt"]
+        lead = bodies[lead_ref]
+        assert lead.startswith("---\n"), lead_ref
+        assert f' zh: "{entry["profession"]["zh"]}"' in lead, lead_ref
+        assert len(lead) > 200, lead_ref
         for ref, member in (entry.get("members") or {}).items():
-            path = REPLICA_DIR / member["prompt"].split("/", 1)[1]
-            text = path.read_text(encoding="utf-8")
+            member_ref = member["prompt"]
+            text = bodies[member_ref]
             clean_ref = member.get("ref") or ref
             assert f"\nname: {clean_ref}\n" in text, (listing_id, ref)
             assert f' zh: "{member["profession"]}"' in text, (listing_id, ref)
-            assert len(text) > 100, path
+            assert len(text) > 100, member_ref
 
 
 def test_team_replicas_agree_with_the_curated_team_titles() -> None:
@@ -263,9 +286,9 @@ def test_team_replicas_agree_with_the_curated_team_titles() -> None:
         assert _table()[listing_id]["profession"] == titles[listing_id]
 
 
-def test_digest_comes_from_the_replica_file() -> None:
+def test_digest_comes_from_the_container_body() -> None:
     expected = hashlib.sha256(
-        (REPLICA_DIR / "team-believeinlight.md").read_bytes()
+        _body("clean_replicas/team-believeinlight.md").encode("utf-8")
     ).hexdigest()
     draft = SimpleNamespace(record=object(), listing=SimpleNamespace(id="team.believeinlight"))
     assert base._digest_for(draft, []) == expected
@@ -274,3 +297,114 @@ def test_digest_comes_from_the_replica_file() -> None:
 def test_package_replica_dir_resolves_at_install_time(tmp_path: Path) -> None:
     roots = agent_install._source_roots(tmp_path)
     assert Path(base.__file__).parent in roots
+
+
+def _reset_replica_caches(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(base, "_clean_replica_cache", None)
+    monkeypatch.setattr(base, "_clean_replica_body_cache", None)
+    monkeypatch.setattr(base, "_clean_replica_files", None)
+
+
+def test_bodies_materialize_byte_for_byte(monkeypatch, tmp_path: Path) -> None:
+    _reset_replica_caches(monkeypatch)
+    monkeypatch.setattr(base, "_clean_replica_spool", tmp_path)
+    bodies = base.clean_replica_bodies()
+    assert bodies == _bodies()
+    for ref, text in bodies.items():
+        path = base.clean_replica_file(ref)
+        assert path is not None and path.is_file(), ref
+        assert path.parent == tmp_path
+        assert path.read_bytes() == text.encode("utf-8"), ref
+        assert base.clean_replica_file(ref) == path
+    assert base.clean_replica_file("clean_replicas/not-there.md") is None
+    assert base.clean_replica_file("plugins/x.md") is None
+    assert base.clean_replica_file("clean_replicas/../escape.md") is None
+
+
+def test_missing_container_degrades_to_empty(monkeypatch) -> None:
+    _reset_replica_caches(monkeypatch)
+    monkeypatch.setattr(base, "CLEAN_REPLICAS_FILENAME", "clean_replicas-missing.json")
+    assert base.clean_replica_overrides() == {}
+    assert base.clean_replica_bodies() == {}
+    assert base.clean_replica_body("clean_replicas/team-believeinlight.md") is None
+    assert base.clean_replica_file("clean_replicas/team-believeinlight.md") is None
+    draft = SimpleNamespace(record=object(), listing=SimpleNamespace(id="team.believeinlight"))
+    assert base._digest_for(draft, []) == ""
+
+
+def test_table_without_bodies_keeps_overrides_but_has_no_bodies(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _reset_replica_caches(monkeypatch)
+    manifest = tmp_path / base.CLEAN_REPLICAS_FILENAME
+    manifest.write_text(
+        json.dumps({"version": 1, "entries": _manifest()["entries"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(base, "__file__", str(tmp_path / "base.py"))
+    assert set(base.clean_replica_overrides()) == set(_manifest()["entries"])
+    assert base.clean_replica_bodies() == {}
+    assert base.clean_replica_file("clean_replicas/team-believeinlight.md") is None
+    draft = SimpleNamespace(record=object(), listing=SimpleNamespace(id="team.believeinlight"))
+    assert base._digest_for(draft, []) == ""
+
+
+def test_broken_container_degrades_to_empty(monkeypatch, tmp_path: Path) -> None:
+    _reset_replica_caches(monkeypatch)
+    (tmp_path / base.CLEAN_REPLICAS_FILENAME).write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(base, "__file__", str(tmp_path / "base.py"))
+    assert base.clean_replica_overrides() == {}
+    assert base.clean_replica_bodies() == {}
+
+
+def test_body_normalizer_drops_missing_or_malformed_bodies() -> None:
+    assert base._normalize_clean_replica_bodies({}) == {}
+    assert base._normalize_clean_replica_bodies({"entries": {}}) == {}
+    assert base._normalize_clean_replica_bodies({"bodies": []}) == {}
+    assert base._normalize_clean_replica_bodies(
+        {
+            "bodies": {
+                "clean_replicas/empty.md": "",
+                "clean_replicas/number.md": 3,
+                "other/c.md": "x",
+                "clean_replicas/../d.md": "x",
+                "clean_replicas/ok.md": "---\nhi\n",
+            }
+        }
+    ) == {"clean_replicas/ok.md": "---\nhi\n"}
+
+
+def test_install_resolves_replica_body_from_the_container() -> None:
+    ref = "clean_replicas/team-believeinlight.md"
+    body = _body(ref)
+    source = agent_install._PersonaSource(roots=())
+    path = source.resolve(ref)
+    assert path is not None and path.is_file()
+    assert path.read_bytes() == body.encode("utf-8")
+    assert agent_install._read_persona(path) == body
+    assert agent_install._file_sha256(path) == hashlib.sha256(body.encode("utf-8")).hexdigest()
+    assert source.resolve("prompts/not-there.md") is None
+    for ref in _bodies():
+        resolved = agent_install._PersonaSource(roots=()).resolve(ref)
+        assert resolved is not None and resolved.read_bytes() == _body(ref).encode("utf-8")
+
+
+def test_digest_verification_accepts_materialized_replica() -> None:
+    ref = "clean_replicas/team-believeinlight.md"
+    body = _body(ref)
+    path = agent_install._PersonaSource(roots=()).resolve(ref)
+    assert path is not None
+    good = SimpleNamespace(
+        id="team.believeinlight",
+        artifact=SimpleNamespace(
+            sha256=hashlib.sha256(body.encode("utf-8")).hexdigest(),
+            mode=ArtifactMode.BUNDLE,
+        ),
+    )
+    agent_install._verify_digest(good, path)
+    bad = SimpleNamespace(
+        id="team.believeinlight",
+        artifact=SimpleNamespace(sha256="0" * 64, mode=ArtifactMode.BUNDLE),
+    )
+    with pytest.raises(agent_install._PlanError):
+        agent_install._verify_digest(bad, path)

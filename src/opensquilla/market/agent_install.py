@@ -666,9 +666,11 @@ def _source_roots(market_dir: Path) -> list[Path]:
         root = getattr(source, "_root", None)
         if isinstance(root, Path) and root.is_dir():
             roots.append(root)
-    # Clean replicas live inside this package; a swapped row points its prompt
-    # ref there, so the directory must resolve at install time as well.  It is
-    # appended last: corpus roots keep winning for their own rows.
+    # Clean replicas are repo-authored rows inside this package.  Their prompt
+    # bodies travel in the package's clean_replicas.json container (materialized
+    # by ``_PersonaSource.resolve``); the package directory is appended last so
+    # any loose file still resolves the same way.  Corpus roots keep winning
+    # for their own rows.
     from opensquilla.market.sources import base as _sources_base
 
     package_root = Path(_sources_base.__file__).parent
@@ -1011,6 +1013,8 @@ class _PersonaSource:
     def resolve(self, ref: str) -> Path | None:
         """Resolve ``ref`` locally, else fetch the pinned cite body to cache."""
 
+        from opensquilla.market.sources.base import clean_replica_file
+
         self.failure = ""
         self.failure_code = ""
         original = str(ref or "").strip()
@@ -1023,6 +1027,13 @@ class _PersonaSource:
             found = _resolve_persona_file(self.roots, candidate)
             if found is not None:
                 return found
+            # A curated clean replica's prompt ref is a key into the package's
+            # json container, not a file on disk.  Materialize its body so the
+            # digest check and persona parser below see the same bytes the
+            # index build hashed.
+            materialized = clean_replica_file(candidate)
+            if materialized is not None:
+                return materialized
         if not self.cite_ref:
             return None
         if self.cache is None:

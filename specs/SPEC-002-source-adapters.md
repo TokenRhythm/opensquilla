@@ -62,6 +62,17 @@ class ListingSource(Protocol):
 
 teams.csv 同构复用；featuredScenes.csv → `extra.scenes` 顶层目录附注。**未知新列** → `extra.unknown_columns` 列表（loss-aware，不静默丢弃）。
 
+### 3.1 策展去品牌 replica 容器（`sources/clean_replicas.json`）
+
+> 被审计命中品牌/人名的 local 行由本仓策展的 replica 覆盖层按 listing id 替换卡片字段；语料本身不改写，`extra.provenance.replica` 记录来源。旧版把 81 条 replica 正文作为 `clean_replicas/*.md` 散文件放在适配器旁，但发布 wheel 守卫（`scripts/build_wheelhouse_zip.py` 的 `_is_allowed_runtime_markdown`）拒收未列入白名单的 `.md`，因此正文改由容器携带。
+
+- **单文件容器**：包内只保留一个 `src/opensquilla/market/sources/clean_replicas.json`，顶层四键：`version`（schema 版本，当前为 `1`）、`description`（人读说明）、`entries`（沿用旧 schema：`{id: {kind, name, summary, profession, prompt, source_file, members?}}`，team 的 `members` 为 `{成员键: {name, profession, prompt, ref, source_file}}`）、`bodies`（`{ref: markdown}`，81 条正文）。包内不再携带 `clean_replicas/*.md` 散文件，也没有 `clean_replicas/` 目录。
+- **ref 是逻辑键，不是磁盘路径**：`entries[*].prompt` 与 `members[*].prompt` 保持 `clean_replicas/...` 字符串形式，但它只用作 `bodies` 的键；归一化只接受 `clean_replicas/` 前缀且不含 `..` 的键（当前 81 条均为单层 `clean_replicas/<name>.md`），空串/畸形条目丢弃。
+- **读取与降级**：`clean_replica_overrides()` 读 `entries`，`clean_replica_bodies()` 读 `bodies`；容器缺失、JSON 损坏、缺 `bodies` 或缺正文时退化为 `{}`（与旧版缺文件退化为 `{}` 一致），不阻断索引构建，overlay 的字段替换与去品牌语义不变。
+- **构建期摘要**：replica 的 artifact sha256 取正文 UTF-8 字节的 sha256（旧版读磁盘 `.md` 字节，两者逐字节一致，故摘要值不变）；正文缺失时回落既有摘要来源。
+- **安装期物化**：`opensquilla.market.agent_install._PersonaSource.resolve` 仍先按本地语料根解析实体文件；未命中且 ref 命中容器时，`clean_replica_file(ref)` 把正文按 UTF-8 原字节写入每进程临时目录（用 ref 的 basename 落盘，进程退出清理），后续 `_verify_digest` / `_read_persona` 看到的字节与索引期一致；容器无此正文时仍按既有 cite 回落与报错口径处理。
+- **回归锚点**：`tests/market/test_spec_002_clean_replicas.py` 覆盖 32 条 entry / 81 条 ref 的全量映射与正文逐字节一致、无散文件 `.md`、缺容器/坏容器/缺 `bodies` 降级、构建期摘要以及 `_PersonaSource` 解析全部 81 条 ref 与摘要正反例。
+
 ## 4. tap 源细则
 
 - `discover` = GitHub trees API 递归找 `SKILL.md` / `plugin.json`，取 `sha` 作 commit 固定；限速与 ETag 缓存；失败报 `partial`（学 `SourceSearchReport`）。
