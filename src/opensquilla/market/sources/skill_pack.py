@@ -57,7 +57,7 @@ MAX_MEMBERS = 4096
 _MAX_TAGS = 32
 
 
-class SkillPackUnavailable(contracts.ContractViolation):
+class SkillPackUnavailable(contracts.ContractViolationError):
     """A pack vanished or became unreadable after the catalog was built."""
 
     def __init__(self, diagnostic: Diagnostic) -> None:
@@ -65,7 +65,7 @@ class SkillPackUnavailable(contracts.ContractViolation):
         super().__init__(diagnostic.message)
 
 
-class _PackRejected(Exception):
+class _PackRejectedError(Exception):
     """One archive could not produce a trustworthy listing."""
 
     def __init__(self, code: str, message: str, *, hint: str = "") -> None:
@@ -128,7 +128,7 @@ class SkillPackSource:
         for archive in archives:
             try:
                 payload = self._payload(archive)
-            except _PackRejected as exc:
+            except _PackRejectedError as exc:
                 notes.append(
                     Diagnostic(
                         exc.code,
@@ -219,14 +219,14 @@ class SkillPackSource:
     def _payload(self, archive: Path) -> dict[str, Any]:
         stat = archive.stat()
         if stat.st_size > MAX_ARCHIVE_BYTES:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_TOO_LARGE",
                 f"archive is {stat.st_size} bytes; limit is {MAX_ARCHIVE_BYTES}",
             )
         with zipfile.ZipFile(archive) as bundle:
             infos = bundle.infolist()
             if len(infos) > MAX_MEMBERS:
-                raise _PackRejected(
+                raise _PackRejectedError(
                     "SKILL_PACK_TOO_LARGE",
                     f"archive has {len(infos)} members; limit is {MAX_MEMBERS}",
                 )
@@ -239,12 +239,12 @@ class SkillPackSource:
         try:
             meta = parse_markdown_frontmatter(text)
         except FrontmatterError as exc:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_FRONTMATTER_INVALID",
                 f"SKILL.md frontmatter is invalid: {exc}",
             ) from exc
         if not meta:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_FRONTMATTER_MISSING",
                 "SKILL.md has no YAML frontmatter block",
             )
@@ -304,20 +304,20 @@ class SkillPackSource:
 def _check_member(info: zipfile.ZipInfo) -> None:
     name = info.filename
     if "\x00" in name:
-        raise _PackRejected("SKILL_PACK_UNSAFE_MEMBER", "member name contains NUL")
+        raise _PackRejectedError("SKILL_PACK_UNSAFE_MEMBER", "member name contains NUL")
     if info.flag_bits & 0x1:
-        raise _PackRejected(
+        raise _PackRejectedError(
             "SKILL_PACK_ENCRYPTED",
             f"member {name!r} is encrypted; encrypted packs cannot be indexed",
         )
     if name.startswith(("/", "\\")) or (len(name) > 1 and name[1] == ":"):
-        raise _PackRejected("SKILL_PACK_UNSAFE_MEMBER", f"absolute member path {name!r}")
+        raise _PackRejectedError("SKILL_PACK_UNSAFE_MEMBER", f"absolute member path {name!r}")
     parts = PurePosixPath(name.replace("\\", "/")).parts
     if any(part == ".." for part in parts):
-        raise _PackRejected("SKILL_PACK_UNSAFE_MEMBER", f"path traversal member {name!r}")
+        raise _PackRejectedError("SKILL_PACK_UNSAFE_MEMBER", f"path traversal member {name!r}")
     mode = info.external_attr >> 16
     if mode & 0o170000 == 0o120000:
-        raise _PackRejected("SKILL_PACK_UNSAFE_MEMBER", f"symlink member {name!r}")
+        raise _PackRejectedError("SKILL_PACK_UNSAFE_MEMBER", f"symlink member {name!r}")
 
 
 def _select_manifest(files: list[zipfile.ZipInfo]) -> zipfile.ZipInfo:
@@ -335,7 +335,7 @@ def _select_manifest(files: list[zipfile.ZipInfo]) -> zipfile.ZipInfo:
         if info.filename.replace("\\", "/").split("/")[-1].casefold() == wanted
     ]
     if not candidates:
-        raise _PackRejected(
+        raise _PackRejectedError(
             "SKILL_PACK_MANIFEST_MISSING",
             f"archive contains no {SKILL_MANIFEST_NAME}",
         )
@@ -350,20 +350,20 @@ def _select_manifest(files: list[zipfile.ZipInfo]) -> zipfile.ZipInfo:
 
 def _read_manifest(bundle: zipfile.ZipFile, info: zipfile.ZipInfo) -> str:
     if info.file_size > MAX_MANIFEST_BYTES:
-        raise _PackRejected(
+        raise _PackRejectedError(
             "SKILL_PACK_MANIFEST_UNREADABLE",
             f"{SKILL_MANIFEST_NAME} is {info.file_size} bytes; limit is {MAX_MANIFEST_BYTES}",
         )
     try:
         raw = bundle.read(info)
     except (zipfile.BadZipFile, OSError, zlib.error) as exc:
-        raise _PackRejected(
+        raise _PackRejectedError(
             "SKILL_PACK_MANIFEST_UNREADABLE", f"cannot extract {SKILL_MANIFEST_NAME}: {exc}"
         ) from exc
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise _PackRejected(
+        raise _PackRejectedError(
             "SKILL_PACK_MANIFEST_UNREADABLE",
             f"{SKILL_MANIFEST_NAME} is not valid utf-8: {exc}",
         ) from exc
@@ -375,20 +375,20 @@ def _tree_digest(bundle: zipfile.ZipFile, files: list[zipfile.ZipInfo]) -> tuple
     ordered = sorted(files, key=lambda info: info.filename.replace("\\", "/"))
     for info in ordered:
         if info.file_size > MAX_MEMBER_BYTES:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_TOO_LARGE",
                 f"member {info.filename!r} is {info.file_size} bytes; limit is {MAX_MEMBER_BYTES}",
             )
         try:
             data = bundle.read(info)
         except (zipfile.BadZipFile, OSError, zlib.error) as exc:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_UNREADABLE",
                 f"cannot extract member {info.filename!r}: {exc}",
             ) from exc
         total += len(data)
         if total > MAX_TOTAL_BYTES:
-            raise _PackRejected(
+            raise _PackRejectedError(
                 "SKILL_PACK_TOO_LARGE",
                 f"unpacked members exceed {MAX_TOTAL_BYTES} bytes",
             )

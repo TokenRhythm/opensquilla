@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-CORPUS = Path(__file__).resolve().parent / "fixtures" / "corpus"
-
 from opensquilla.market.sources import LocalSource
+
+CORPUS = Path(__file__).resolve().parent / "fixtures" / "corpus"
 
 
 def test_broken_ids_absent_from_catalog(corpus_run):
@@ -81,7 +81,7 @@ def test_materialize_missing_body_raises_source_unavailable(tmp_path):
     # resolve-time: a catalog built while the body existed, then the body
     # deleted — materializing the *built* draft must report
     # SOURCE_UNAVAILABLE (never "doesn't exist" / never a fake empty).
-    from opensquilla.market.contracts import ContractViolation
+    from opensquilla.market.contracts import ContractViolationError
     from opensquilla.market.sources import (
         ListingDraft,
         LocalSource,
@@ -116,7 +116,7 @@ def test_materialize_missing_body_raises_source_unavailable(tmp_path):
     listing_obj, _ = _parse_listing_payload(built)
     assert listing_obj is not None and listing_obj.artifact is not None
     ref = listing_obj.artifact.ref
-    with pytest.raises(ContractViolation) as excinfo:
+    with pytest.raises(ContractViolationError) as excinfo:
         src.materialize(ListingDraft(listing=listing_obj, record=None))
     assert excinfo.value.diagnostic.code == "SOURCE_UNAVAILABLE"
     assert excinfo.value.diagnostic.phase == "SOURCE"

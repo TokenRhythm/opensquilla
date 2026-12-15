@@ -12,7 +12,7 @@ import re
 
 
 def _listing_ids(run):
-    return {l["id"] for l in run["listings"]}
+    return {item["id"] for item in run["listings"]}
 
 
 def test_all_ground_truth_brands_excluded(corpus_run):
@@ -50,7 +50,7 @@ def test_team_member_hits_excluded(corpus_run):
 def test_body_mentions_kept_uncleaned(corpus_run):
     gt = corpus_run["ground"]
     assert gt["mention_only_ids"], "fixture must carry body-only mention rows"
-    listings = {l["id"]: l for l in corpus_run["listings"]}
+    listings = {item["id"]: item for item in corpus_run["listings"]}
     lexicon = re.compile(r"(?i)aurora|nimbus|rivercity|harborlink")
     for mid in gt["mention_only_ids"]:
         listing = listings[mid]

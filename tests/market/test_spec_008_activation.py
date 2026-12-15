@@ -25,7 +25,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-from test_spec_004 import make_service, read_audit_lines, run, write_index  # noqa: E402
+from test_spec_004 import make_service, read_audit_lines, run  # noqa: E402
 
 from opensquilla.agents.registry import AgentRegistry  # noqa: E402
 from opensquilla.gateway.config import GatewayConfig  # noqa: E402
@@ -94,12 +94,16 @@ EXPECTED_REWRITTEN = (
     "\n"
     "SOP: review every change before release.\n"
     "\n"
-    "团队已由市场安装期预建（lead 与全体成员已注册）；主理人直接使用 sessions_spawn 调度成员，不得再次创建团队或委派成员创建团队。\n"
+    "团队已由市场安装期预建（lead 与全体成员已注册）；主理人直接使用 sessions_spawn 调度成员，"
+    "不得再次创建团队或委派成员创建团队。\n"
     "- 流程节点：团队已预建 -> 派发 -> 汇总。\n"
-    "调度成员一律使用 sessions_spawn(agent_id=<名册中的 agent_id>, task=<完整上下文>)；agent_id 必须取自团队名册。\n"
+    "调度成员一律使用 sessions_spawn(agent_id=<名册中的 agent_id>, task=<完整上下文>)；"
+    "agent_id 必须取自团队名册。\n"
     '- 派发：agent_id:"demo-dev"\n'
     '- 派发：agent_id:"demo-qa"\n'
-    "- 派发后调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件，调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件，并调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件。\n"
+    "- 派发后调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件，"
+    "调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件，"
+    "并调用 sessions_yield()（无 session_key）结束本轮，等待推送的会话事件。\n"
     "- 使用 sessions_spawn 工具调度成员；也可用 sessions_spawn 工具。\n"
     "\n"
     "SOP: keep this line byte-identical.\n"
@@ -393,7 +397,8 @@ def test_spec008_display_name_and_id_normalization(env):
     assert agent_install.persona_name(listing, {"displayName": {"zh": "FM Zh"}}, "x") == "FM Zh"
     assert agent_install.persona_name(listing, {}, "x") == "Demo Code Reviewer"  # i18n.en
     assert (
-        agent_install.persona_name(expert_listing(i18n={}), {}, "fallback-id") == "Demo Code Reviewer"
+        agent_install.persona_name(expert_listing(i18n={}), {}, "fallback-id")
+        == "Demo Code Reviewer"
     )  # listing.name
     stub = SimpleNamespace(i18n={}, name="")
     assert agent_install.persona_name(stub, {}, "fallback-id") == "fallback-id"
@@ -515,7 +520,11 @@ def test_spec008_team_install(env, monkeypatch):
     assert "| demo-lead | Demo Lead | Lead Organizer |" in lead_md
     assert "| demo-dev | Demo Dev | Developer |" in lead_md
     assert "| demo-qa | Demo QA | QA Engineer |" in lead_md
-    assert lead_md.index("| demo-lead |") < lead_md.index("| demo-dev |") < lead_md.index("| demo-qa |")
+    assert (
+        lead_md.index("| demo-lead |")
+        < lead_md.index("| demo-dev |")
+        < lead_md.index("| demo-qa |")
+    )
     # Member AGENTS.md carries the team affiliation line; body stays verbatim (B8).
     dev_md = (env.market_dir / "personas" / "demo-dev" / "AGENTS.md").read_text(encoding="utf-8")
     assert (
@@ -553,9 +562,24 @@ def test_spec008_team_unknown_member_refused(env, monkeypatch):
 @pytest.mark.parametrize("lead_count", [0, 2])
 def test_spec008_team_lead_invalid(env, monkeypatch, lead_count):
     members = [
-        {"ref": "demo-lead", "role": "lead", "name": "Demo Lead", "prompt_file": "/agents/demo-lead.md"},
-        {"ref": "Demo.Dev", "role": "worker", "name": "Demo Dev", "prompt_file": "/agents/demo-dev.md"},
-        {"ref": "demo-qa", "role": "worker", "name": "Demo QA", "prompt_file": "/agents/demo-qa.md"},
+        {
+            "ref": "demo-lead",
+            "role": "lead",
+            "name": "Demo Lead",
+            "prompt_file": "/agents/demo-lead.md",
+        },
+        {
+            "ref": "Demo.Dev",
+            "role": "worker",
+            "name": "Demo Dev",
+            "prompt_file": "/agents/demo-dev.md",
+        },
+        {
+            "ref": "demo-qa",
+            "role": "worker",
+            "name": "Demo QA",
+            "prompt_file": "/agents/demo-qa.md",
+        },
     ]
     if lead_count == 0:
         members[0]["role"] = "worker"
@@ -578,9 +602,24 @@ def test_spec008_team_member_count_mismatch(env, monkeypatch):
 
 def test_spec008_team_broken_member_link(env, monkeypatch):
     members = [
-        {"ref": "demo-lead", "role": "lead", "name": "Demo Lead", "prompt_file": "/agents/demo-lead.md"},
-        {"ref": "demo-dev", "role": "worker", "name": "Demo Dev", "prompt_file": "/agents/missing.md"},
-        {"ref": "demo-qa", "role": "worker", "name": "Demo QA", "prompt_file": "/agents/demo-qa.md"},
+        {
+            "ref": "demo-lead",
+            "role": "lead",
+            "name": "Demo Lead",
+            "prompt_file": "/agents/demo-lead.md",
+        },
+        {
+            "ref": "demo-dev",
+            "role": "worker",
+            "name": "Demo Dev",
+            "prompt_file": "/agents/missing.md",
+        },
+        {
+            "ref": "demo-qa",
+            "role": "worker",
+            "name": "Demo QA",
+            "prompt_file": "/agents/demo-qa.md",
+        },
     ]
     service = make_env_service(env, monkeypatch, [team_listing(members=members)])
     result = run(service.install("team.demo-squad"))
@@ -722,7 +761,11 @@ def test_spec008_conflict_registry_refused(env, monkeypatch):
 
 def test_spec008_conflict_normalization_collision(env, monkeypatch):
     (env.tmp / "ws" / "preexisting").mkdir()
-    run(env.registry.create_agent(agent_id="foo-bar", workspace=str(env.tmp / "ws" / "preexisting")))
+    run(
+        env.registry.create_agent(
+            agent_id="foo-bar", workspace=str(env.tmp / "ws" / "preexisting")
+        )
+    )
     service = make_env_service(env, monkeypatch, [expert_listing(id="expert.foo.bar")])
     result = run(service.install("expert.foo.bar"))
     assert not result.success
@@ -736,9 +779,24 @@ def test_spec008_conflict_batch_collision(env, monkeypatch):
     lead_md = LEAD_MD.replace("subagent_type=demo-qa", "subagent_type=demo.dev")
     (env.tmp / "corpus" / "agents" / "demo-lead.md").write_text(lead_md, encoding="utf-8")
     members = [
-        {"ref": "demo-lead", "role": "lead", "name": "Demo Lead", "prompt_file": "/agents/demo-lead.md"},
-        {"ref": "Demo.Dev", "role": "worker", "name": "Demo Dev", "prompt_file": "/agents/demo-dev.md"},
-        {"ref": "demo.dev", "role": "worker", "name": "Demo Dev 2", "prompt_file": "/agents/demo-qa.md"},
+        {
+            "ref": "demo-lead",
+            "role": "lead",
+            "name": "Demo Lead",
+            "prompt_file": "/agents/demo-lead.md",
+        },
+        {
+            "ref": "Demo.Dev",
+            "role": "worker",
+            "name": "Demo Dev",
+            "prompt_file": "/agents/demo-dev.md",
+        },
+        {
+            "ref": "demo.dev",
+            "role": "worker",
+            "name": "Demo Dev 2",
+            "prompt_file": "/agents/demo-qa.md",
+        },
     ]
     service = make_env_service(env, monkeypatch, [team_listing(members=members)])
     result = run(service.install("team.demo-squad"))
@@ -759,7 +817,12 @@ def test_spec008_conflict_truncation_collision(env, monkeypatch):
     )
     (env.tmp / "corpus" / "agents" / "demo-lead.md").write_text(lead_md, encoding="utf-8")
     members = [
-        {"ref": "demo-lead", "role": "lead", "name": "Demo Lead", "prompt_file": "/agents/demo-lead.md"},
+        {
+            "ref": "demo-lead",
+            "role": "lead",
+            "name": "Demo Lead",
+            "prompt_file": "/agents/demo-lead.md",
+        },
         {"ref": long_a, "role": "worker", "name": "Long A", "prompt_file": "/agents/demo-dev.md"},
         {"ref": long_b, "role": "worker", "name": "Long B", "prompt_file": "/agents/demo-qa.md"},
     ]
@@ -821,7 +884,9 @@ def test_spec008_no_new_rpc_methods():
 
 
 def test_spec008_activation_block_optional():
-    result = MarketOperationResult(success=True, operation="install", listing_id="skill:x", kind="skill")
+    result = MarketOperationResult(
+        success=True, operation="install", listing_id="skill:x", kind="skill"
+    )
     assert "activation" not in result.to_dict()  # skill/plugin wire shape unchanged
     result.activation = {"agentIds": ["x"]}
     assert result.to_dict()["activation"] == {"agentIds": ["x"]}
@@ -955,7 +1020,9 @@ def test_spec008_gateway_persona_injection(env, monkeypatch):
         assert "Reviews demo code carefully." in prompt  # SOUL role card injected
         assert "# Agent: Demo Reviewer" in prompt  # IDENTITY Name rendered
         # The builtin main agent never sees the market persona.
-        main_created = await g.rpc("sessions.create", {"agentId": "main", "kind": "cli", "message": "hi"})
+        main_created = await g.rpc(
+            "sessions.create", {"agentId": "main", "kind": "cli", "message": "hi"}
+        )
         main_prompt = g.assemble("main", main_created["key"])
         assert "DEMO-EXPERT-BODY-MARKER" not in main_prompt
         # IDENTITY.md is live-read + parsed: editing its Name field changes the
@@ -1012,7 +1079,9 @@ def test_spec008_gateway_spawn_member(env, monkeypatch):
     async def body(g):
         result = await g.service.install("team.demo-squad")
         assert result.success, result.to_dict()
-        parent = await g.rpc("sessions.create", {"agentId": "main", "kind": "cli", "message": "lead"})
+        parent = await g.rpc(
+            "sessions.create", {"agentId": "main", "kind": "cli", "message": "lead"}
+        )
         parent_key = parent["key"]
         spawned = await spawn(g, parent_key, "demo-dev", "implement the demo feature")
         child_key = spawned["session_key"]

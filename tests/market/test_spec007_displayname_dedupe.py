@@ -488,8 +488,18 @@ def test_shared_fixture_corpus_unchanged(corpus_run: dict[str, Any]) -> None:
 def test_cluster_key_requires_raw_record() -> None:
     # t8 removed the i18n fallback: a bare payload (no DraftRecord) has no raw
     # displayName columns ⇒ both empty ⇒ None ⇒ it never joins a cluster.
-    bare = {"id": "expert.bare", "kind": "expert", "i18n": {"en": {"name": "Demo Guru"}}, "extra": {}}
-    other = {"id": "expert.other", "kind": "expert", "i18n": {"en": {"name": "demo guru"}}, "extra": {}}
+    bare = {
+        "id": "expert.bare",
+        "kind": "expert",
+        "i18n": {"en": {"name": "Demo Guru"}},
+        "extra": {},
+    }
+    other = {
+        "id": "expert.other",
+        "kind": "expert",
+        "i18n": {"en": {"name": "demo guru"}},
+        "extra": {},
+    }
     assert _displayname_cluster_key(bare) is None
     kept, dropped = merge_displayname_pairs([bare, other])
     assert dropped == 0

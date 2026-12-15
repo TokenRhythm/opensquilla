@@ -14,21 +14,18 @@ import json
 import sys
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
-
-import pytest
 
 from test_spec_004 import make_service, read_audit_lines, run
 from test_spec_008_activation import (
     LEAD_BODY,
     ROSTER_MAP,
+    _stamp_persona_digests,
     demo_skill_listing,
-    env,  # noqa: F401  (pytest fixture re-export)
+    env,
     expert_listing,
     listed_ids,
     make_env_service,
     team_listing,
-    _stamp_persona_digests,
 )
 
 from opensquilla.market import agent_install, read_surface
@@ -36,6 +33,7 @@ from opensquilla.market.contracts import Listing, ListingKind
 from opensquilla.market.sources.base import LocalSource, _members_of, build_catalog
 from opensquilla.market.transaction import MarketOperationResult
 
+__all__ = ["env"]
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -265,7 +263,9 @@ def test_spec008_index_missing_skills_build_integration(tmp_path):
     root_a.mkdir()
     root_b.mkdir()
     _write_persona(root_a, "skills/review-pack.md", "# Demo Review Pack\n")
-    _write_persona(root_b, "agents/reviewer.md", _persona_md(["demo-review-pack", "demo-lint-pack"]))
+    _write_persona(
+        root_b, "agents/reviewer.md", _persona_md(["demo-review-pack", "demo-lint-pack"])
+    )
     skill_row = {
         "source": "demo-src", "id": "demo-review-pack", "expertType": "skill",
         "promptFile": "skills/review-pack.md", "displayName_en": "Demo Review Pack",
@@ -277,8 +277,11 @@ def test_spec008_index_missing_skills_build_integration(tmp_path):
         "desc_en": "Reviews demo code.", "visibility": "public",
     }
     out = tmp_path / "index"
-    summary = build_catalog(
-        [LocalSource(root=root_a, records=[skill_row]), LocalSource(root=root_b, records=[expert_row])],
+    build_catalog(
+        [
+            LocalSource(root=root_a, records=[skill_row]),
+            LocalSource(root=root_b, records=[expert_row]),
+        ],
         out, catalog_id="t9.demo", generated_at="2026-11-20T00:00:00Z",
     )
     catalog = json.loads((out / "catalog.json").read_text(encoding="utf-8"))

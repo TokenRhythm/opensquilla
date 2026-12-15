@@ -30,14 +30,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from opensquilla.gateway.rpc import RpcContext, get_dispatcher  # noqa: E402
-from opensquilla.gateway.scopes import authorize_call, resolve_required_scope  # noqa: E402
-from opensquilla.market import read_surface  # noqa: E402
-from opensquilla.market.contracts import Listing  # noqa: E402
-
 import test_spec_004 as impl  # noqa: E402  (T2/T8/T6 + crash bodies)
 import test_spec_006_readsurface as readsurface  # noqa: E402  (TC1/TC7 hosts)
-from test_spec_006_readsurface import home  # noqa: E402,F401  (tmp-home fixture)
 from test_spec_004 import (  # noqa: E402
     SAFE_SKILL,
     compute_bundle_tree_sha256,
@@ -45,7 +39,14 @@ from test_spec_004 import (  # noqa: E402
     skill_listing,
     write_index,
 )
+from test_spec_006_readsurface import home  # noqa: E402
 
+from opensquilla.gateway.rpc import RpcContext, get_dispatcher  # noqa: E402
+from opensquilla.gateway.scopes import authorize_call, resolve_required_scope  # noqa: E402
+from opensquilla.market import read_surface  # noqa: E402
+from opensquilla.market.contracts import Listing  # noqa: E402
+
+__all__ = ["home"]
 
 # ---------------------------------------------------------------------------
 # TC1 — a prompt-injection / high-risk listing is flagged while browsing

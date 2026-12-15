@@ -22,8 +22,9 @@ category becomes ``90-Uncategorized`` and an unknown/free-text value becomes
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from opensquilla.market import categories, contracts
 from opensquilla.market.contracts import Artifact, Diagnostic, ListingKind
@@ -188,9 +189,7 @@ class LinkeeSource:
 def _payload_from_snapshot(uuid: str, snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """Build the SPEC-001 listing payload from one stored snapshot."""
 
-    name = _clip(_text(snapshot.get("name")), _MAX_NAME) or "Linkee skill {}".format(
-        uuid[:8]
-    )
+    name = _clip(_text(snapshot.get("name")), _MAX_NAME) or f"Linkee skill {uuid[:8]}"
     summary = _clip(_text(snapshot.get("summary")), _MAX_SUMMARY) or name
     description = _clip(
         _text(snapshot.get("description")), _MAX_DESCRIPTION
@@ -208,13 +207,13 @@ def _payload_from_snapshot(uuid: str, snapshot: Mapping[str, Any]) -> dict[str, 
     i18n = _i18n(snapshot.get("i18n"), name, summary, _text(snapshot.get("locale")))
     missing = _missing_fields(snapshot.get("missingFields"))
     payload: dict[str, Any] = {
-        "id": normalize_id("skill", "linkee-{}".format(uuid)),
+        "id": normalize_id("skill", f"linkee-{uuid}"),
         "kind": "skill",
         "name": name,
         "summary": summary,
         "source": {
             "adapter": "cite",
-            "identifier": "linkee:{}".format(uuid),
+            "identifier": f"linkee:{uuid}",
             "homepage": detail_url(uuid),
             "metadataOnly": True,
         },

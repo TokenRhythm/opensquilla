@@ -17,7 +17,6 @@ data; the matching code below knows only categories, not contents.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -29,9 +28,7 @@ __all__ = [
     "BrandLexicon",
     "BrandVerdict",
     "Exclusion",
-    "FilterCounts",
     "FilterOutcome",
-    "FilterReport",
     "RowView",
     "apply_row_filters",
     "brand_check",
@@ -173,7 +170,9 @@ def load_brand_lexicon(path: Path) -> BrandLexicon:
         if not isinstance(raw, list):
             raise ValueError(f"brand lexicon key {key!r} must be a list")
         return tuple(
-            str(item).strip().lower() if key == "name_tokens" or key == "body_terms" else str(item).strip()
+            str(item).strip().lower()
+            if key == "name_tokens" or key == "body_terms"
+            else str(item).strip()
             for item in raw
             if isinstance(item, str) and str(item).strip()
         )

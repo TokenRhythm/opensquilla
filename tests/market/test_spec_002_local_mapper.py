@@ -32,7 +32,9 @@ def test_corpus_matches_spec_shape():
     """The fixture reproduces the SPEC-002 §3 column set exactly."""
 
     header = next(
-        csv.reader((FIXTURES / "corpus" / "experts.csv").open("r", encoding="utf-8-sig", newline=""))
+        csv.reader(
+            (FIXTURES / "corpus" / "experts.csv").open("r", encoding="utf-8-sig", newline="")
+        )
     )
     assert header[:25] == [
         "source", "id", "expertType", "plugin",
@@ -50,11 +52,11 @@ def test_full_mapping_counts(corpus_run):
     gt = corpus_run["ground"]
     listings = corpus_run["listings"]
     assert len(listings) == gt["counts"]["kept"] == 367
-    ids = [l["id"] for l in listings]
+    ids = [item["id"] for item in listings]
     assert len(ids) == len(set(ids)), "catalog ids must be unique"
-    kinds = {l["kind"] for l in listings}
+    kinds = {item["kind"] for item in listings}
     assert kinds == {"expert", "team"}
-    adapters = {l["source"]["adapter"] for l in listings}
+    adapters = {item["source"]["adapter"] for item in listings}
     assert adapters == {"local"}
 
 
@@ -62,7 +64,7 @@ def test_row_maps_to_listing_contract_fields(corpus_run):
     gt = corpus_run["ground"]
     assert len(gt["core_sample_ids"]) >= 20
     for lid in gt["core_sample_ids"]:
-        listing = next(l for l in corpus_run["listings"] if l["id"] == lid)
+        listing = next(item for item in corpus_run["listings"] if item["id"] == lid)
         # SPEC-001 §4: name/summary travel as i18n maps (top-level i18n
         # box); the flat name/summary are the resolved default strings.
         assert isinstance(listing["name"], str) and listing["name"]
@@ -86,15 +88,15 @@ def test_row_maps_to_listing_contract_fields(corpus_run):
 def test_visibility_maps_to_risk(corpus_run):
     # SPEC-002 §3: visibility non-public → risk.level high
     privates = [
-        l for l in corpus_run["listings"]
-        if (l["extra"] or {}).get("visibility") == "private"
+        item for item in corpus_run["listings"]
+        if (item["extra"] or {}).get("visibility") == "private"
     ]
     assert privates, "fixture must carry private rows"
-    assert all(l["risk"]["level"] == "high" for l in privates)
+    assert all(item["risk"]["level"] == "high" for item in privates)
 
 
 def test_provenance_carries_ledger_and_maintainer(corpus_run):
-    listing = next(l for l in corpus_run["listings"] if l["id"] == "expert.core-00")
+    listing = next(item for item in corpus_run["listings"] if item["id"] == "expert.core-00")
     # SPEC-002 §3 maps the corpus `source` column onto the ledger identifier
     # and the author columns onto provenance.maintained_by.
     assert listing["source"]["identifier"].endswith("-ledger")
@@ -106,7 +108,7 @@ def test_provenance_carries_ledger_and_maintainer(corpus_run):
 def test_team_row_maps_kind_and_members(corpus_run):
     rows = {r["id"]: r for r in _read_corpus_rows()}
     raw_id = "team-01"
-    listing = next(l for l in corpus_run["listings"] if l["id"] == "team.team-01")
+    listing = next(item for item in corpus_run["listings"] if item["id"] == "team.team-01")
     assert listing["kind"] == "team"
     members = listing["extra"]["members"]
     assert len(members) == 3
@@ -134,15 +136,15 @@ def test_body_and_avatar_refs_are_relative(corpus_run):
 
 
 def test_artifact_digests_are_real(corpus_run):
-    target = next(l for l in corpus_run["listings"] if l["id"] == "expert.core-00")
+    target = next(item for item in corpus_run["listings"] if item["id"] == "expert.core-00")
     ref = target["artifact"]["ref"]
     body = (FIXTURES / "corpus" / ref).read_bytes()
     assert target["artifact"]["sha256"] == hashlib.sha256(body).hexdigest()
     assert target["description_file"] == ref
     assert all(
-        l["artifact"]["sha256"]
-        for l in corpus_run["listings"]
-        if l["id"].startswith("expert.") and l.get("artifact")
+        item["artifact"]["sha256"]
+        for item in corpus_run["listings"]
+        if item["id"].startswith("expert.") and item.get("artifact")
     )
 
 
@@ -151,7 +153,7 @@ def test_unknown_columns_survive(corpus_run):
     gt = corpus_run["ground"]
     assert gt["unknown_col_ids"], "fixture must carry unknown-column losers"
     for lid in gt["unknown_col_ids"]:
-        listing = next(l for l in corpus_run["listings"] if l["id"] == lid)
+        listing = next(item for item in corpus_run["listings"] if item["id"] == lid)
         assert "unknownColumn" in listing["extra"]["unknown_columns"]
 
 
@@ -167,7 +169,9 @@ def test_second_scan_is_identical(corpus_run):
     )
     assert summary2["excluded"] == corpus_run["summary"]["excluded"]
     assert summary2["kept"] == corpus_run["summary"]["kept"]
-    second_brand = json.loads((out2 / "audit" / "branded_excluded.json").read_text(encoding="utf-8"))
+    second_brand = json.loads(
+        (out2 / "audit" / "branded_excluded.json").read_text(encoding="utf-8")
+    )
     second_broken = json.loads((out2 / "audit" / "broken.json").read_text(encoding="utf-8"))
     first_audit = (corpus_run["brand"]["count"], corpus_run["broken"]["count"])
     assert (second_brand["count"], second_broken["count"]) == first_audit

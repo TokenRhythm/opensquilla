@@ -19,19 +19,20 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import (  # noqa: E402
+    SAFE_SKILL,
+    skill_listing,
+    write_index,
+)
+from test_spec_004 import (  # noqa: E402
+    compute_bundle_tree_sha256 as _tree,  # noqa: F401 - keep fixture parity
+)
 from typer.testing import CliRunner  # noqa: E402
 
 from opensquilla.cli.market_cmd import market_app  # noqa: E402
 from opensquilla.market import transaction as tx  # noqa: E402
 from opensquilla.market.contracts import Listing  # noqa: E402
 from opensquilla.market.transaction import compute_bundle_tree_sha256  # noqa: E402
-
-from test_spec_004 import (  # noqa: E402
-    SAFE_SKILL,
-    compute_bundle_tree_sha256 as _tree,  # noqa: F401 - keep fixture parity
-    skill_listing,
-    write_index,
-)
 
 
 @pytest.fixture()
@@ -48,6 +49,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _patch_service(monkeypatch: pytest.MonkeyPatch, home: Path, **kwargs) -> None:
     from test_spec_004 import StubSource  # noqa: PLC0415
+
     from opensquilla.skills.hub.router import SourceRouter  # noqa: PLC0415
 
     stub = StubSource({"SKILL.md": SAFE_SKILL})

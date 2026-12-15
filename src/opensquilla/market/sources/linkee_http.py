@@ -27,7 +27,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid as uuid_module
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 __all__ = [
     "DEFAULT_LOCALE",
@@ -159,7 +160,7 @@ def _canonical_uuid(raw: str) -> str | None:
 def detail_url(uuid: str) -> str:
     """The canonical human-facing detail page for one capability UUID."""
 
-    return "https://linkee.ac.cn/capabilities/{}".format(uuid)
+    return f"https://linkee.ac.cn/capabilities/{uuid}"
 
 
 # ---------------------------------------------------------------------------
@@ -191,10 +192,9 @@ def fetch_detail(
         raise TypeError("http_get must be callable")
     if not isinstance(locale, str) or not _LOCALE_RE.fullmatch(locale.strip()):
         return None, "invalid-locale"
-    url = "{}?id={}&locale={}".format(
-        DETAIL_ENDPOINT,
-        urllib.parse.quote(canonical),
-        urllib.parse.quote(locale.strip()),
+    url = (
+        f"{DETAIL_ENDPOINT}?id={urllib.parse.quote(canonical)}"
+        f"&locale={urllib.parse.quote(locale.strip())}"
     )
     body, error = http_get(url)
     if error:
@@ -257,11 +257,11 @@ def default_https_get(*, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> HttpGetter
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
-            return b"", "http-{}".format(exc.code)
+            return b"", f"http-{exc.code}"
         except urllib.error.URLError as exc:
-            return b"", "network-error ({})".format(type(exc.reason).__name__)
+            return b"", f"network-error ({type(exc.reason).__name__})"
         except Exception as exc:  # noqa: BLE001 - the getter contract never raises
-            return b"", "network-error ({})".format(type(exc).__name__)
+            return b"", f"network-error ({type(exc).__name__})"
         if len(body) > MAX_RESPONSE_BYTES:
             return b"", "invalid-response (truncated)"
         return body, ""
@@ -332,7 +332,7 @@ def normalize_detail(
     if not any(raw_fields):
         return None, "missing-fields:name,summary,description"
 
-    fallback_name = "Linkee skill {}".format(uuid[:8])
+    fallback_name = f"Linkee skill {uuid[:8]}"
     name = _clip(name or summary or description or fallback_name, _MAX_NAME)
     if not summary:
         summary = description or name
@@ -453,7 +453,7 @@ def _i18n_fields(payload: Mapping[str, Any], locale: str) -> dict[str, str]:
         if out:
             return out
     for field in ("name", "summary", "description"):
-        localized = payload.get("{}En".format(field)) or payload.get(
+        localized = payload.get(f"{field}En") or payload.get(
             "{}_{}".format(field, "en")
         )
         text = _text(localized)

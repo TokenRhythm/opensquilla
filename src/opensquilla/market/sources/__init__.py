@@ -13,8 +13,9 @@ new source format only needs a new mapper, not new filter code.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from opensquilla.market.sources.agency_agents import (
     AgencyAgentsSource,
@@ -45,6 +46,7 @@ from opensquilla.market.sources.frontmatter import (
     split_markdown_frontmatter,
 )
 from opensquilla.market.sources.github_transport import GitHubTransport, HttpGetter
+from opensquilla.market.sources.linkee import LINKEE_ADAPTER, LinkeeSource
 from opensquilla.market.sources.local_filters import (
     EMPTY_PROMPT_REF,
     BrandLexicon,
@@ -58,7 +60,6 @@ from opensquilla.market.sources.local_filters import (
     is_broken_row,
     load_brand_lexicon,
 )
-from opensquilla.market.sources.linkee import LINKEE_ADAPTER, LinkeeSource
 from opensquilla.market.sources.skill_pack import SkillPackSource
 from opensquilla.market.sources.skillhub import (
     SKILLHUB_ADAPTER,

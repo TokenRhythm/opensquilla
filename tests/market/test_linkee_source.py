@@ -84,7 +84,9 @@ def test_register_linkee_writes_one_snapshot_and_keeps_other_tables(
     )
     fetch = _fetcher()
 
-    written = read_surface.register_linkee(f"https://linkee.ac.cn/capabilities/{UUID}", fetcher=fetch)
+    written = read_surface.register_linkee(
+        f"https://linkee.ac.cn/capabilities/{UUID}", fetcher=fetch
+    )
 
     assert written == path
     payload = json.loads(path.read_text(encoding="utf-8"))

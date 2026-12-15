@@ -111,7 +111,6 @@ def test_local_and_bundled_catalogs_both_pass_spec_lint(tmp_path):
 
 
 def corpus_run_catalog(tmp_path):
-    import subprocess
 
     out_local = tmp_path / "local"
     build_catalog(

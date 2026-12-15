@@ -208,7 +208,9 @@ class PluginManifestError(ValueError):
     def __init__(self, message: str, diagnostics: Sequence[PluginDiagnostic] = ()) -> None:
         self.message = message
         self.diagnostics: tuple[PluginDiagnostic, ...] = tuple(diagnostics)
-        fields = ", ".join(dict.fromkeys(item.field_name for item in self.diagnostics if item.field_name))
+        fields = ", ".join(
+            dict.fromkeys(item.field_name for item in self.diagnostics if item.field_name)
+        )
         super().__init__(f"{message}: {fields}" if fields else message)
 
     def codes(self) -> tuple[str, ...]:
@@ -380,8 +382,18 @@ _MAX_VERSION_LENGTH = 32  # SPEC-001 §4: free-form version, no semver (ADR 0006
 _MAX_NAME_LENGTH = 128
 
 
-def _diagnostic(sink: list[PluginDiagnostic], code: str, message: str, *, field_name: str = "", severity: str = "error", hint: str = "") -> None:
-    sink.append(PluginDiagnostic(code, message, field_name=field_name, severity=severity, hint=hint))
+def _diagnostic(
+    sink: list[PluginDiagnostic],
+    code: str,
+    message: str,
+    *,
+    field_name: str = "",
+    severity: str = "error",
+    hint: str = "",
+) -> None:
+    sink.append(
+        PluginDiagnostic(code, message, field_name=field_name, severity=severity, hint=hint)
+    )
 
 
 def _check_pattern(
@@ -443,14 +455,17 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
     if not isinstance(version, str) or len(version) > _MAX_VERSION_LENGTH:
         _diagnostic(
             diagnostics, "PLUGIN_VERSION_INVALID",
-            f"version must be a string of at most {_MAX_VERSION_LENGTH} chars (free-form; no semver check -- ADR 0006)",
+            f"version must be a string of at most {_MAX_VERSION_LENGTH} chars "
+            "(free-form; no semver check -- ADR 0006)",
             field_name="version",
         )
 
     entry = payload.get("entry", "")
     if not isinstance(entry, str):
         entry = ""
-        _diagnostic(diagnostics, "PLUGIN_ENTRY_INVALID", "entry must be a string", field_name="entry")
+        _diagnostic(
+            diagnostics, "PLUGIN_ENTRY_INVALID", "entry must be a string", field_name="entry"
+        )
     elif entry and not ENTRY_RE.match(entry):
         _diagnostic(
             diagnostics, "PLUGIN_ENTRY_INVALID",
@@ -510,7 +525,8 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
             # transaction may fill granted (SPEC-003 §5 P2).
             _diagnostic(
                 diagnostics, "PLUGIN_PERMISSIONS_GRANTED_IN_MANIFEST",
-                "permissions.granted must be empty in plugin.json; it is filled by the install transaction (P2)",
+                "permissions.granted must be empty in plugin.json; "
+                "it is filled by the install transaction (P2)",
                 field_name="permissions.granted",
             )
         unknown_perms = {key for key in raw_perms if key not in {"requested", "granted"}}
@@ -529,7 +545,9 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
     for index, item in enumerate(raw_tools):
         path = f"tools[{index}]"
         if not isinstance(item, Mapping):
-            _diagnostic(diagnostics, "PLUGIN_TOOLS_INVALID", f"{path} must be an object", field_name=path)
+            _diagnostic(
+                diagnostics, "PLUGIN_TOOLS_INVALID", f"{path} must be an object", field_name=path
+            )
             continue
         tool_name = item.get("name")
         if not isinstance(tool_name, str) or not TOOL_NAME_RE.match(tool_name or ""):
@@ -542,7 +560,8 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
         if tool_name in seen_tool_names:
             _diagnostic(
                 diagnostics, "PLUGIN_TOOL_DUPLICATE",
-                f"duplicate tool name {tool_name!r} (install-time conflict check: {NAME_CONFLICT_CHECK})",
+                f"duplicate tool name {tool_name!r} "
+                f"(install-time conflict check: {NAME_CONFLICT_CHECK})",
                 field_name=f"{path}.name",
             )
             continue
@@ -561,9 +580,13 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
             # the MCP bridge is the cautionary tale (mcp/discovery.py:85-90).
             _diagnostic(
                 diagnostics, P1_SANDBOX_DOMAIN_REQUIRED,
-                f"{path}.sandbox_domain='custom' is refused: plugin tools must carry an explicit enforcing descriptor (P1)",
+                f"{path}.sandbox_domain='custom' is refused: plugin tools must carry "
+                "an explicit enforcing descriptor (P1)",
                 field_name=f"{path}.sandbox_domain",
-                hint="declare process/filesystem/network; 'custom' maps to the non-enforcing default",
+                hint=(
+                    "declare process/filesystem/network; "
+                    "'custom' maps to the non-enforcing default"
+                ),
             )
         elif domain and domain not in PLUGIN_TOOL_SANDBOX_DOMAINS:
             _diagnostic(
@@ -581,9 +604,17 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
         tools.append(
             PluginToolDecl(
                 name=tool_name,
-                description=item.get("description", "") if isinstance(item.get("description", ""), str) else "",
+                description=(
+                    item.get("description", "")
+                    if isinstance(item.get("description", ""), str)
+                    else ""
+                ),
                 sandbox_domain=domain if isinstance(domain, str) else "",
-                parameters=item.get("parameters", {}) if isinstance(item.get("parameters", {}), Mapping) else {},
+                parameters=(
+                    item.get("parameters", {})
+                    if isinstance(item.get("parameters", {}), Mapping)
+                    else {}
+                ),
                 extra={key: value for key, value in item.items() if key not in known},
             )
         )
@@ -592,16 +623,28 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
     commands: list[PluginCommandDecl] = []
     raw_commands = payload.get("commands", [])
     if not isinstance(raw_commands, Sequence) or isinstance(raw_commands, (str, bytes)):
-        _diagnostic(diagnostics, "PLUGIN_COMMANDS_INVALID", "commands must be a list", field_name="commands")
+        _diagnostic(
+            diagnostics,
+            "PLUGIN_COMMANDS_INVALID",
+            "commands must be a list",
+            field_name="commands",
+        )
         raw_commands = []
     seen_command_names: set[str] = set()
     for index, item in enumerate(raw_commands):
         path = f"commands[{index}]"
         if not isinstance(item, Mapping):
-            _diagnostic(diagnostics, "PLUGIN_COMMANDS_INVALID", f"{path} must be an object", field_name=path)
+            _diagnostic(
+                diagnostics,
+                "PLUGIN_COMMANDS_INVALID",
+                f"{path} must be an object",
+                field_name=path,
+            )
             continue
         command_name = item.get("name")
-        if not isinstance(command_name, str) or not PLUGIN_COMMAND_NAME_RE.match(command_name or ""):
+        if not isinstance(command_name, str) or not PLUGIN_COMMAND_NAME_RE.match(
+            command_name or ""
+        ):
             _diagnostic(
                 diagnostics, "PLUGIN_COMMAND_NAME_INVALID",
                 f"{path}.name must match ^[a-z0-9][a-z0-9._-]{{0,63}}$ (no leading slash)",
@@ -611,7 +654,8 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
         if command_name in seen_command_names:
             _diagnostic(
                 diagnostics, "PLUGIN_COMMAND_DUPLICATE",
-                f"duplicate command {command_name!r} (SlashCommandRegistry raises on duplicate words; market refuses)",
+                f"duplicate command {command_name!r} "
+                "(SlashCommandRegistry raises on duplicate words; market refuses)",
                 field_name=f"{path}.name",
             )
             continue
@@ -637,7 +681,8 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
                 if kind not in COMMAND_EXECUTION_KINDS:
                     _diagnostic(
                         diagnostics, "PLUGIN_COMMAND_KIND_UNSUPPORTED",
-                        f"{path}.execution.{surface}.kind={kind!r} is not allowed in v1: only 'rpc' referencing an existing method (S2/R3)",
+                        f"{path}.execution.{surface}.kind={kind!r} is not allowed in v1: "
+                        "only 'rpc' referencing an existing method (S2/R3)",
                         field_name=f"{path}.execution.{surface}.kind",
                     )
                     continue
@@ -645,7 +690,9 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
                 if not isinstance(rpc_method, str) or not rpc_method:
                     _diagnostic(
                         diagnostics, "PLUGIN_COMMAND_RPC_METHOD_REQUIRED",
-                        f"{path}.execution.{surface}.rpc_method must reference an already-registered RPC method (table locked at import -- gateway/rpc/registry.py:600-649)",
+                        f"{path}.execution.{surface}.rpc_method must reference an "
+                        "already-registered RPC method (table locked at import -- "
+                        "gateway/rpc/registry.py:600-649)",
                         field_name=f"{path}.execution.{surface}.rpc_method",
                     )
                     continue
@@ -664,7 +711,12 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
     raw_hooks = payload.get("hooks", [])
     hooks: list[PluginHookDecl] = []
     if not isinstance(raw_hooks, Sequence) or isinstance(raw_hooks, (str, bytes)):
-        _diagnostic(diagnostics, "PLUGIN_HOOKS_INVALID", "hooks must be a list of strings", field_name="hooks")
+        _diagnostic(
+            diagnostics,
+            "PLUGIN_HOOKS_INVALID",
+            "hooks must be a list of strings",
+            field_name="hooks",
+        )
     else:
         for index, item in enumerate(raw_hooks):
             path = f"hooks[{index}]"
@@ -680,7 +732,8 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
         if hooks:
             _diagnostic(
                 diagnostics, "PLUGIN_HOOKS_NOT_WIRED",
-                "hooks are reserved and not wired in v1: no production fan-out passes tool_hooks (S3). Declaring them is legal; they will not run.",
+                "hooks are reserved and not wired in v1: no production fan-out "
+                "passes tool_hooks (S3). Declaring them is legal; they will not run.",
                 field_name="hooks",
                 severity="warning",
             )
@@ -689,7 +742,9 @@ def validate_manifest(payload: object) -> tuple[PluginManifest, list[PluginDiagn
     if "rpc_methods" in payload:
         _diagnostic(
             diagnostics, "PLUGIN_RPC_METHODS_FORBIDDEN",
-            "v1 refuses plugin-declared RPC methods: the gateway method table is locked at import time (validate_classification, gateway/rpc/registry.py:600-649)",
+            "v1 refuses plugin-declared RPC methods: the gateway method table is "
+            "locked at import time (validate_classification, "
+            "gateway/rpc/registry.py:600-649)",
             field_name="rpc_methods",
         )
 
@@ -731,7 +786,11 @@ def _payload_of(manifest: PluginManifest) -> dict[str, Any]:
     if manifest.entry:
         out["entry"] = manifest.entry
     if manifest.description:
-        out["description"] = dict(manifest.description) if isinstance(manifest.description, Mapping) else manifest.description
+        out["description"] = (
+            dict(manifest.description)
+            if isinstance(manifest.description, Mapping)
+            else manifest.description
+        )
     perms: dict[str, Any] = {"requested": list(manifest.permissions.requested)}
     if manifest.permissions.granted:
         perms["granted"] = list(manifest.permissions.granted)

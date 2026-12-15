@@ -21,7 +21,7 @@ Hard constraints carried here:
 * Unknown fields are preserved in ``Listing.extra`` /
   ``Catalog.extra`` and unknown *keys* of known sub-objects are
   preserved inside those objects' own ``extra`` maps (I3, loss-aware);
-  missing required fields raise :class:`ContractViolation` instead of
+  missing required fields raise :class:`ContractViolationError` instead of
   being tolerated (I3 second half).
 * Cite references must be fully pinned: ``owner/repo@commit:path`` with
   a 40-hex commit (I4).  An unpinned cite listing is invalid.
@@ -84,7 +84,7 @@ __all__ = [
     "Artifact",
     "ArtifactMode",
     "Catalog",
-    "ContractViolation",
+    "ContractViolationError",
     "Diagnostic",
     "Listing",
     "ListingKind",
@@ -146,7 +146,7 @@ _WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _UNSAFE_PATH_CHARS_RE = re.compile(r"[\x00-\x1f<>:\"|?*]")
 
 
-class ContractViolation(ValueError):
+class ContractViolationError(ValueError):
     """A contract rule was broken; carries every field-level diagnostic.
 
     The exception keeps the diagnostics attached so a caller can react to
@@ -604,7 +604,9 @@ class Artifact:
             sha256=sha256,
             size=size if isinstance(size, int) and not isinstance(size, bool) else None,
             file_count=(
-                file_count if isinstance(file_count, int) and not isinstance(file_count, bool) else None
+                file_count
+                if isinstance(file_count, int) and not isinstance(file_count, bool)
+                else None
             ),
             extra=extra,
         )
@@ -828,12 +830,16 @@ class Listing:
         diagnostics: list[Diagnostic] = []
         listing = cls._from_payload(payload, path=path, sink=diagnostics)
         if diagnostics:
-            raise ContractViolation(f"listing at {path or '<root>'} breaks SPEC-001", diagnostics)
+            raise ContractViolationError(
+                f"listing at {path or '<root>'} breaks SPEC-001", diagnostics
+            )
         assert listing is not None  # narrow for type-checkers
         return listing
 
     @classmethod
-    def try_from_payload(cls, payload: object, *, path: str = "") -> tuple[Listing | None, list[Diagnostic]]:
+    def try_from_payload(
+        cls, payload: object, *, path: str = ""
+    ) -> tuple[Listing | None, list[Diagnostic]]:
         """Parse without raising; return ``(listing|None, diagnostics)``.
 
         Surfaces use this to report every field problem in one pass while
@@ -1796,7 +1802,7 @@ class Catalog:
             payload, sink=diagnostics, verify_inline_digests=verify_inline
         )
         if diagnostics:
-            raise ContractViolation("catalog.json breaks SPEC-001", diagnostics)
+            raise ContractViolationError("catalog.json breaks SPEC-001", diagnostics)
         assert catalog is not None
         return catalog
 
@@ -1909,7 +1915,8 @@ class Catalog:
             sink.append(
                 Diagnostic(
                     "CATALOG_SIGNATURE_MISSING",
-                    "signature is a contract field and must be present (always null in v1, ADR 0001)",
+                    "signature is a contract field and must be present "
+                    "(always null in v1, ADR 0001)",
                     field="signature",
                     path="signature",
                 )
@@ -1954,7 +1961,10 @@ class Catalog:
                     "listings does not match the sum of shard counts",
                     field="listings",
                     path="listings",
-                    details={"declared": total, "found_shards": sum(shard.count for shard in shards)},
+                    details={
+                        "declared": total,
+                        "found_shards": sum(shard.count for shard in shards),
+                    },
                 )
             )
         if verify_inline_digests:
@@ -1983,7 +1993,9 @@ class Catalog:
         if sink_len_grew(sink, base):
             return None
         return cls(
-            schema_version=schema_version if isinstance(schema_version, int) else CATALOG_SCHEMA_VERSION,
+            schema_version=(
+                schema_version if isinstance(schema_version, int) else CATALOG_SCHEMA_VERSION
+            ),
             generated_at=generated_at if isinstance(generated_at, str) else "",
             builder=builder if isinstance(builder, str) else "",
             catalog_id=catalog_id if isinstance(catalog_id, str) else "",

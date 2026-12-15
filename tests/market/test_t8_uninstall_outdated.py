@@ -33,6 +33,19 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_003_loader import (  # noqa: E402
+    COMMIT_A,
+    StubSource,
+    _listing,
+    demo_files,
+    install_demo,
+    lock_entry,
+    read_audit_lines,
+    run,
+    write_index,
+)
+from test_spec_004 import SAFE_SKILL, make_service, skill_listing  # noqa: E402
+
 from opensquilla.gateway.rpc import RpcContext  # noqa: E402
 from opensquilla.gateway.rpc_market import market_uninstall  # noqa: E402
 from opensquilla.market import transaction as tx  # noqa: E402
@@ -43,19 +56,6 @@ from opensquilla.market.loader import (  # noqa: E402
 from opensquilla.skills.hub.lockfile import Lockfile  # noqa: E402
 from opensquilla.skills.hub.router import SourceRouter  # noqa: E402
 from opensquilla.tools.registry import ToolRegistry  # noqa: E402
-
-from test_spec_003_loader import (  # noqa: E402
-    COMMIT_A,
-    StubSource,
-    demo_files,
-    install_demo,
-    lock_entry,
-    read_audit_lines,
-    run,
-    write_index,
-    _listing,
-)
-from test_spec_004 import SAFE_SKILL, make_service, skill_listing  # noqa: E402
 
 DEMO_TOOL = "demo_weather_lookup"
 STORAGE_KEY = tx.plugin_stub_name("demo.weather")  # 'sqplug-demo-weather'
@@ -177,7 +177,7 @@ def test_plugin_not_outdated_after_install(
 def test_plugin_outdated_after_index_pin_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service = install_demo(tmp_path, monkeypatch)
+    install_demo(tmp_path, monkeypatch)
     old_pin = lock_entry(tmp_path).extra["pinned_sha256"]
 
     # Publish a new artifact under the same listing id/revision: the index
@@ -243,7 +243,6 @@ def test_skill_outdated_semantics_unchanged(
     moved = dict(files)
     moved["SKILL.md"] = SAFE_SKILL + "extra line\n"
     new_pin = tx.compute_bundle_tree_sha256(moved)
-    cite = listing.artifact.ref if listing.artifact is not None else ""
     write_index(tmp_path, [skill_listing(sha256=new_pin)])
     reborn = tx.build_market_install_service(
         router=SourceRouter([StubSource(moved)]),

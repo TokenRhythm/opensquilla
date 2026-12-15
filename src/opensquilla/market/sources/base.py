@@ -26,13 +26,13 @@ unknown CSV columns survive as ``extra.unknown_columns`` (loss-aware).
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
-import hashlib
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -42,7 +42,6 @@ from opensquilla.market.contracts import (
     ArtifactMode,
     Diagnostic,
     ListingKind,
-    SourceAdapter,
 )
 from opensquilla.market.sources import local_filters as lf
 from opensquilla.market.sources.bundled_i18n import bundled_skill_i18n
@@ -65,7 +64,6 @@ __all__ = [
     "clean_replica_overrides",
     "count_line",
     "discover_all",
-    "filter_report_document",
     "materialize_cite_ref",
     "normalize_id",
     "source_root_from_config",
@@ -290,10 +288,10 @@ def _normalize_clean_replica_table(raw: object) -> dict[str, dict[str, Any]]:
         kind = _clean_replica_text(value.get("kind"))
         if kind:
             entry["kind"] = kind
-        for field in ("name", "summary", "profession"):
-            pairs = _clean_replica_pair(value.get(field))
+        for field_name in ("name", "summary", "profession"):
+            pairs = _clean_replica_pair(value.get(field_name))
             if pairs:
-                entry[field] = pairs
+                entry[field_name] = pairs
         members_raw = value.get("members")
         roster: dict[str, dict[str, str]] = {}
         if isinstance(members_raw, Mapping):
@@ -352,9 +350,9 @@ def _apply_clean_replica(listing_id: str, payload: dict[str, Any]) -> None:
     if summary:
         payload["summary"] = summary
     i18n = payload.setdefault("i18n", {})
-    for field in ("name", "summary", "profession"):
-        for locale, text in (entry.get(field) or {}).items():
-            i18n.setdefault(locale, {})[field] = text
+    for field_name in ("name", "summary", "profession"):
+        for locale, text in (entry.get(field_name) or {}).items():
+            i18n.setdefault(locale, {})[field_name] = text
     payload["description_file"] = prompt
     payload["prompt_ref"] = prompt
     payload.pop("artifact", None)
@@ -535,7 +533,12 @@ class BundledSource:
             category = _frontmatter_scalar(meta.get("category") or "")
             if category:
                 payload["extra"] = {"category": category}
-            record = DraftRecord("SKILL.md", 0, lf.RowView(row_id=listing_id, kind="skill", display_id=skill_dir.name), payload)
+            record = DraftRecord(
+                "SKILL.md",
+                0,
+                lf.RowView(row_id=listing_id, kind="skill", display_id=skill_dir.name),
+                payload,
+            )
             listing, _ = contracts.Listing.try_from_payload(payload)
             if listing is None or listing.id in seen:
                 continue
@@ -692,7 +695,12 @@ class TapSource:
         }
         listing, notes = contracts.Listing.try_from_payload(payload)
         assert listing is not None, (payload, [note.code for note in notes])
-        record = DraftRecord(item.path, index, lf.RowView(row_id=listing_id, kind="skill", display_id=stem), payload)
+        record = DraftRecord(
+            item.path,
+            index,
+            lf.RowView(row_id=listing_id, kind="skill", display_id=stem),
+            payload,
+        )
         return ListingDraft(listing=listing, record=record)
 
     def _repo_listing(self, files: list[_TapFile]) -> ListingDraft:
@@ -708,7 +716,10 @@ class TapSource:
             "id": listing_id,
             "kind": "skill",
             "name": self.repo[: contracts.MAX_NAME_LENGTH],
-            "summary": f"Repository-level pack from {self.owner}/{self.repo} ({len(files)} manifests).",
+            "summary": (
+                f"Repository-level pack from {self.owner}/{self.repo} "
+                f"({len(files)} manifests)."
+            ),
             "source": {
                 "adapter": "tap",
                 "identifier": f"{self.owner}/{self.repo}",
@@ -822,7 +833,9 @@ def _split_field(value: str) -> list[str]:
     return [part for part in parts if part]
 
 
-def _i18n_pair(zh: str, en: str, *, field_name: str, cut: int) -> tuple[str, dict[str, dict[str, str]]]:
+def _i18n_pair(
+    zh: str, en: str, *, field_name: str, cut: int
+) -> tuple[str, dict[str, dict[str, str]]]:
     table: dict[str, dict[str, str]] = {}
     base = (en or zh).strip()[:cut]
     if zh.strip():
@@ -832,7 +845,7 @@ def _i18n_pair(zh: str, en: str, *, field_name: str, cut: int) -> tuple[str, dic
     return base, table
 
 
-def _listing_safe_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], "DraftRecord | None"]:
+def _listing_safe_payload(payload: dict[str, Any]) -> tuple[dict[str, Any], DraftRecord | None]:
     """Strip the adapter's side-channel keys into a parseable listing payload.
 
     map_row_to_listing rides a DraftRecord on ``_record``, the L-DUPE key on
@@ -876,7 +889,9 @@ def _pending_bundle_digest(payload: dict[str, Any], diagnostics: Sequence[Any]) 
     return {getattr(d, "code", "") for d in diagnostics} == {"LISTING_ARTIFACT_MISSING"}
 
 
-def _parse_listing_payload(payload: dict[str, Any]) -> tuple["contracts.Listing | None", "DraftRecord | None"]:
+def _parse_listing_payload(
+    payload: dict[str, Any],
+) -> tuple[contracts.Listing | None, DraftRecord | None]:
     safe, record = _listing_safe_payload(payload)
     listing, diagnostics = contracts.Listing.try_from_payload(safe)
     if listing is None and _pending_bundle_digest(safe, diagnostics):
@@ -1010,7 +1025,8 @@ class LocalSource:
         if self._root is None and self._records is None:
             note = Diagnostic(
                 "SOURCE_UNAVAILABLE",
-                "local source requires an explicit root (ADR 0004: --source <path> or a registered entry)",
+                "local source requires an explicit root "
+                "(ADR 0004: --source <path> or a registered entry)",
                 severity="error",
                 phase="SOURCE",
                 path=self.id,
@@ -1024,7 +1040,10 @@ class LocalSource:
                 severity="error",
                 phase="SOURCE",
                 path=self.id,
-                hint="SPEC-002 §2.6 L-BROKEN: a parse-time failure is reported, not disguised as 'no entries'",
+                hint=(
+                    "SPEC-002 §2.6 L-BROKEN: a parse-time failure is reported, "
+                    "not disguised as 'no entries'"
+                ),
             )
             return DiscoveryResult(self.id, [], {}, [note], ok=False)
 
@@ -1068,7 +1087,9 @@ class LocalSource:
     def _map_and_filter(
         self, raw_rows: Sequence[Any]
     ) -> tuple[list[ListingDraft], dict[str, Any]]:
-        records: list[DraftRecord] = [row if isinstance(row, DraftRecord) else coerce_record(row) for row in raw_rows]
+        records: list[DraftRecord] = [
+            row if isinstance(row, DraftRecord) else coerce_record(row) for row in raw_rows
+        ]
 
         # L-BRAND + L-BROKEN on the *rows*, before any listing exists.
         outcome = lf.apply_row_filters(
@@ -1195,10 +1216,15 @@ class LocalSource:
             )
             raise _SourceUnavailable(note)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return Artifact(mode=ArtifactMode.BUNDLE, ref=artifact.ref, sha256=digest, size=target.stat().st_size)
+        return Artifact(
+            mode=ArtifactMode.BUNDLE,
+            ref=artifact.ref,
+            sha256=digest,
+            size=target.stat().st_size,
+        )
 
 
-class _SourceUnavailable(contracts.ContractViolation):
+class _SourceUnavailable(contracts.ContractViolationError):
     def __init__(self, diagnostic: Diagnostic) -> None:
         self.diagnostic = diagnostic
         super().__init__(diagnostic.message)
@@ -1329,13 +1355,30 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
 
     payload = record.payload
     view = record.view
-    kind, extra_type = _kind_of(payload.get("expertType", ""), bool(_members_of(payload.get("members", ""))))
+    kind, extra_type = _kind_of(
+        payload.get("expertType", ""), bool(_members_of(payload.get("members", "")))
+    )
     listing_id = view.row_id
-    name, names_i18n = _i18n_pair(payload.get("displayName_zh", ""), payload.get("displayName_en", ""), field_name="name", cut=contracts.MAX_NAME_LENGTH)
-    summary, summaries_i18n = _i18n_pair(payload.get("desc_zh", ""), payload.get("desc_en", ""), field_name="summary", cut=contracts.MAX_I18N_SUMMARY_LENGTH)
+    name, names_i18n = _i18n_pair(
+        payload.get("displayName_zh", ""),
+        payload.get("displayName_en", ""),
+        field_name="name",
+        cut=contracts.MAX_NAME_LENGTH,
+    )
+    summary, summaries_i18n = _i18n_pair(
+        payload.get("desc_zh", ""),
+        payload.get("desc_en", ""),
+        field_name="summary",
+        cut=contracts.MAX_I18N_SUMMARY_LENGTH,
+    )
     # profession = the expert's direction/role title (corpus profession_*
     # columns); ``name`` stays the persona name (fallback + internal identity).
-    _, profession_i18n = _i18n_pair(payload.get("profession_zh", ""), payload.get("profession_en", ""), field_name="profession", cut=contracts.MAX_NAME_LENGTH)
+    _, profession_i18n = _i18n_pair(
+        payload.get("profession_zh", ""),
+        payload.get("profession_en", ""),
+        field_name="profession",
+        cut=contracts.MAX_NAME_LENGTH,
+    )
     if not summary:
         summary = name or listing_id
     i18n: dict[str, dict[str, str]] = {}
@@ -1381,7 +1424,11 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
     unknown = sorted(
         key
         for key in payload
-        if key.lower() not in KNOWN_COLUMNS and not key.startswith("_") and key not in {"source_file", "row"}
+        if (
+            key.lower() not in KNOWN_COLUMNS
+            and not key.startswith("_")
+            and key not in {"source_file", "row"}
+        )
     )
     if unknown:
         extra["unknown_columns"] = unknown
@@ -1400,7 +1447,11 @@ def map_row_to_listing(record: DraftRecord, *, mention: bool = False) -> dict[st
             # single label; the merge never rewrites it).
             "identifier": str(payload.get("source", "")).strip() or listing_id,
         },
-        "source_ledgers": [str(payload.get("source", "")).strip()] if str(payload.get("source", "")).strip() else [],
+        "source_ledgers": (
+            [str(payload.get("source", "")).strip()]
+            if str(payload.get("source", "")).strip()
+            else []
+        ),
         # Raw corpus id — the alias_of column names survivors by it, and the
         # audit trail reports it next to the normalized listing id.
         "display_id": view.display_id,
@@ -1657,7 +1708,7 @@ def _updated_at_rank(value: str) -> int:
     if parsed is None:
         parsed = datetime.min
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
     return int(parsed.strftime("%Y%m%d%H%M%S"))
 
 
@@ -1759,7 +1810,11 @@ def collect_dedupe_entries(
     order: list[tuple[str, str]] = []
     for record in before:
         key = (str(record.get("id", "")), str(record.get("prompt_ref", "")))
-        ledger = str((record.get("source") or {}).get("identifier", "")) if isinstance(record.get("source"), dict) else str(record.get("source", ""))
+        ledger = (
+            str((record.get("source") or {}).get("identifier", ""))
+            if isinstance(record.get("source"), dict)
+            else str(record.get("source", ""))
+        )
         if key not in tally:
             order.append(key)
         tally.setdefault(key, []).append(ledger)
@@ -1801,7 +1856,8 @@ def collect_dedupe_entries(
             (
                 record
                 for record in after
-                if retired_raw in " ".join(str(x) for x in (record.get("extra") or {}).get("alias", []))
+                if retired_raw
+                in " ".join(str(x) for x in (record.get("extra") or {}).get("alias", []))
             ),
             None,
         )
@@ -1846,11 +1902,17 @@ def collect_dedupe_entries(
     return entries
 
 
-def mention_entries(mention_ids: set[str], kept: Sequence[tuple[lf.RowView, Any]]) -> list[dict[str, Any]]:
+def mention_entries(
+    mention_ids: set[str], kept: Sequence[tuple[lf.RowView, Any]]
+) -> list[dict[str, Any]]:
     if not mention_ids:
         return []
     return [
-        {"id": view.display_id or view.row_id, "listing_id": view.row_id, "reason": "body-term mention"}
+        {
+            "id": view.display_id or view.row_id,
+            "listing_id": view.row_id,
+            "reason": "body-term mention",
+        }
         for view, _ in kept
         if view.row_id in mention_ids
     ]
@@ -1931,7 +1993,9 @@ def source_root_from_config(name: str) -> Path:
     return root if root.is_dir() else None  # type: ignore[return-value]
 
 
-def discover_all(sources: Sequence[Any]) -> tuple[list[ListingDraft], list[dict[str, Any]], list[Diagnostic]]:
+def discover_all(
+    sources: Sequence[Any],
+) -> tuple[list[ListingDraft], list[dict[str, Any]], list[Diagnostic]]:
     """Fan out discover() across adapters; collect drafts + per-source audits.
 
     A failed source contributes its audit/diagnostics and *no* drafts; the
@@ -1955,7 +2019,9 @@ def discover_all(sources: Sequence[Any]) -> tuple[list[ListingDraft], list[dict[
     return drafts, audits, diagnostics
 
 
-def build_catalog_payload(listings: Sequence[Any], *, catalog_id: str, generated_at: str) -> dict[str, Any]:
+def build_catalog_payload(
+    listings: Sequence[Any], *, catalog_id: str, generated_at: str
+) -> dict[str, Any]:
     """One-shot catalog envelope (inline listings) for surfaces and tests.
 
     ``listings`` are listing payloads (mappings) or already-parsed
@@ -2004,7 +2070,9 @@ def _map_and_filter_records(
     ``kept_ids`` so the caller can retarget collision provenance into it).
     """
 
-    drafts_source = LocalSource(root, brand_lexicon=lexicon, records=records, exclude_ids=exclude_ids)
+    drafts_source = LocalSource(
+        root, brand_lexicon=lexicon, records=records, exclude_ids=exclude_ids
+    )
     if root is not None:
         drafts_source.id = f"local:{Path(root).name}"
     drafts, audit = drafts_source._map_and_filter(records)
@@ -2106,7 +2174,9 @@ def build_catalog(
 
     payloads = agent_install.annotate_persona_index(payloads, sources)
 
-    catalog_payload = build_catalog_payload(payloads, catalog_id=catalog_id, generated_at=generated_at)
+    catalog_payload = build_catalog_payload(
+        payloads, catalog_id=catalog_id, generated_at=generated_at
+    )
     contracts.write_catalog_atomic(
         contracts.Catalog.from_payload(catalog_payload), out_dir / "catalog.json"
     )
@@ -2287,8 +2357,16 @@ def _stamp_and_merge(
             else:
                 # Same ledger label as the survivor (or no foreign label at
                 # all): distinguish the fold by the loser's own artifact ref.
-                loser_ref = listing.artifact.ref if listing.artifact is not None else listing.description_file
-                loser_token = f"{listing.id}@{loser_ref}" if loser_ref else str(listing.source.identifier or listing.id)
+                loser_ref = (
+                    listing.artifact.ref
+                    if listing.artifact is not None
+                    else listing.description_file
+                )
+                loser_token = (
+                    f"{listing.id}@{loser_ref}"
+                    if loser_ref
+                    else str(listing.source.identifier or listing.id)
+                )
                 if loser_token not in dedupe_of:
                     dedupe_of.append(loser_token)
             winner_extra["dedupe_of"] = dedupe_of
@@ -2324,11 +2402,22 @@ def _write_audit_documents(audits: Sequence[Mapping[str, Any]], out_dir: Path) -
         _write_json_atomic(audit_dir / f"{source_name}.audit.json", audit)
         # SPEC-002 §2.6 audit file names for the local rules
         if str(audit.get("source", "")).startswith("local"):
-            for rule, file_name in (("brand", "branded_excluded.json"), ("broken", "broken.json"), ("dupe", "dedupe.json"), ("curated", "curated_excluded.json")):
+            rule_files = (
+                ("brand", "branded_excluded.json"),
+                ("broken", "broken.json"),
+                ("dupe", "dedupe.json"),
+                ("curated", "curated_excluded.json"),
+            )
+            for rule, file_name in rule_files:
                 entries = (audit.get("rules") or {}).get(rule) or []
                 _write_json_atomic(
                     audit_dir / file_name,
-                    {"builder": BUILDER, "source": audit.get("source"), "count": len(entries), "entries": entries},
+                    {
+                        "builder": BUILDER,
+                        "source": audit.get("source"),
+                        "count": len(entries),
+                        "entries": entries,
+                    },
                 )
 
 
@@ -2384,5 +2473,7 @@ def count_line(summary: Mapping[str, Any]) -> str:
     """
 
     excluded = summary.get("excluded", {})
-    parts = ",".join(f"{rule}:{excluded.get(rule, 0)}" for rule in ("brand", "broken", "dupe", "curated"))
+    parts = ",".join(
+        f"{rule}:{excluded.get(rule, 0)}" for rule in ("brand", "broken", "dupe", "curated")
+    )
     return f"excluded={{{parts}}} kept={summary.get('kept', 0)}"

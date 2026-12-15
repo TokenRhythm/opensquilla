@@ -39,7 +39,7 @@ class _Response:
             return self._body
         return self._body[:size]
 
-    def __enter__(self) -> "_Response":
+    def __enter__(self) -> _Response:
         return self
 
     def __exit__(self, *exc_info: Any) -> bool:

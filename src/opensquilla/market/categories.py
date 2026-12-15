@@ -288,7 +288,6 @@ _SKILL_ALIASES: Final[dict[str, str]] = {
     "智能体": "ai-agent",
     "自动化": "ai-agent",
     # Knowledge management.
-    "research-retrieval": "data-analysis",
     "knowledge": "knowledge-management",
     "knowledge-management": "knowledge-management",
     "note": "knowledge-management",

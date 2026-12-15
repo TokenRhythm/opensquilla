@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,7 +23,7 @@ if str(REPO_ROOT) not in sys.path:
 from opensquilla.market import contracts  # noqa: E402
 from opensquilla.market.contracts import (  # noqa: E402
     Catalog,
-    ContractViolation,
+    ContractViolationError,
     Listing,
     ListingKind,
 )
@@ -271,7 +271,10 @@ def test_i18n_localized_lookup_and_tag_validation() -> None:
 def test_version_is_free_form_but_bounded() -> None:
     """ADR 0006: no semver check; length cap only."""
 
-    assert Listing.from_payload(listing_with(version="nightly-2026-11")).version == "nightly-2026-11"
+    assert (
+        Listing.from_payload(listing_with(version="nightly-2026-11")).version
+        == "nightly-2026-11"
+    )
     _, diagnostics = Listing.try_from_payload(listing_with(version="v" * 33))
     assert any(item.code == "LISTING_VERSION_TOO_LONG" for item in diagnostics)
 
@@ -483,12 +486,12 @@ def test_validate_artifact_digest_shape_flags_malformed_values() -> None:
 
 
 # ---------------------------------------------------------------------------
-# ContractViolation diagnostics shape (SPEC-006 §2 serialization)
+# ContractViolationError diagnostics shape (SPEC-006 §2 serialization)
 # ---------------------------------------------------------------------------
 
 
 def test_contract_violation_carries_serializable_diagnostics() -> None:
-    with pytest.raises(ContractViolation) as excinfo:
+    with pytest.raises(ContractViolationError) as excinfo:
         Listing.from_payload(listing_with(id="Bad ID"))
     violation = excinfo.value
     assert "LISTING_ID_INVALID" in violation.codes()

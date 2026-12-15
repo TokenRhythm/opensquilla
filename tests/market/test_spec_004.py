@@ -43,26 +43,17 @@ if str(SRC) not in sys.path:
 
 from opensquilla.market import transaction as tx  # noqa: E402
 from opensquilla.market.contracts import (  # noqa: E402
-    Artifact,
-    ArtifactMode,
     Listing,
-    ListingKind,
-    Risk,
-    RiskLevel,
-    SourceAdapter,
-    SourceRef,
 )
 from opensquilla.market.transaction import (  # noqa: E402
     MarketInstallService,
     build_market_install_service,
     compute_bundle_tree_sha256,
     market_audit_path,
-    market_index_path,
 )
 from opensquilla.skills.hub.contracts import DiagnosticPhase  # noqa: E402
 from opensquilla.skills.hub.lockfile import Lockfile  # noqa: E402
 from opensquilla.skills.hub.router import SourceRouter  # noqa: E402
-from opensquilla.skills.manifest import parse_skill_frontmatter  # noqa: E402
 from opensquilla.skills.hub.source import (  # noqa: E402
     SkillBundle,
     SkillMeta,
@@ -70,6 +61,7 @@ from opensquilla.skills.hub.source import (  # noqa: E402
     SkillSourceFetchError,
     SourceResolution,
 )
+from opensquilla.skills.manifest import parse_skill_frontmatter  # noqa: E402
 
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40
@@ -297,7 +289,7 @@ def make_service(
     builtin_names: Any = None,
     crash_hook: Any = None,
     source: SkillSource | None = None,
-    per_ref_sources: "dict[str, SkillSource] | None" = None,
+    per_ref_sources: dict[str, SkillSource] | None = None,
 ) -> MarketInstallService:
     """Wire a full clean state home under ``tmp_path`` (no real ~/.opensquilla)."""
 
@@ -310,7 +302,9 @@ def make_service(
     write_index(tmp_path, listings or [])
     if per_ref_sources is not None:
         # Not used by current tests — kept signature-compatible.
-        stub = source or StubSource(files if files is not None else {"SKILL.md": SAFE_SKILL}, revision=revision)
+        stub = source or StubSource(
+            files if files is not None else {"SKILL.md": SAFE_SKILL}, revision=revision
+        )
         router = SourceRouter([stub])
     else:
         stub = source or StubSource(
@@ -332,7 +326,11 @@ def read_audit_lines() -> list[dict[str, Any]]:
     path = market_audit_path()
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def run(coro: Any) -> Any:
@@ -368,7 +366,9 @@ def test_spec_004_bundle_tree_digest_matches_hub_disk_digest(tmp_path: Path) -> 
 # ---------------------------------------------------------------------------
 
 
-def test_spec_004_e2e_cite_install_then_uninstall(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_e2e_cite_install_then_uninstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     listing = skill_listing(sha256=compute_bundle_tree_sha256({"SKILL.md": SAFE_SKILL}))
     service = make_service(tmp_path, monkeypatch, listings=[listing])
 
@@ -415,7 +415,9 @@ def test_spec_004_e2e_cite_install_then_uninstall(tmp_path: Path, monkeypatch: p
     )
 
 
-def test_spec_004_broken_cite_link_phase_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_broken_cite_link_phase_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     listing = skill_listing(sha256=compute_bundle_tree_sha256({"SKILL.md": SAFE_SKILL}))
     service = make_service(
         tmp_path, monkeypatch, listings=[listing], source=MissingRefSource()
@@ -446,7 +448,9 @@ def test_spec_004_t2_digest_mismatch_rejected_before_mutation(
     assert not (tmp_path / "skills" / "demo-skill").exists()
     (line,) = read_audit_lines()
     assert line["result"] == "refused"
-    assert line["resolution"]["fetchedTreeDigest"] == compute_bundle_tree_sha256({"SKILL.md": SAFE_SKILL})
+    assert line["resolution"]["fetchedTreeDigest"] == compute_bundle_tree_sha256(
+        {"SKILL.md": SAFE_SKILL}
+    )
 
 
 def test_spec_004_revision_drift_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -466,7 +470,9 @@ def test_spec_004_revision_drift_rejected(tmp_path: Path, monkeypatch: pytest.Mo
 # ---------------------------------------------------------------------------
 
 
-def test_spec_004_risk_gate_requires_confirm_risk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_risk_gate_requires_confirm_risk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     listing = skill_listing(
         sha256=compute_bundle_tree_sha256({"SKILL.md": SAFE_SKILL}),
         risk={"level": "high", "capabilities": []},
@@ -541,7 +547,9 @@ def _plugin_service(
     )
 
 
-def test_spec_004_plugin_install_annotates_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_plugin_install_annotates_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service = _plugin_service(tmp_path, monkeypatch)
     result = run(service.install("demo.weather"))
     assert result.success is True, result.to_dict()
@@ -590,7 +598,9 @@ def test_spec_004_t8_name_conflict_vs_builtin_rejected_no_entry(
     assert line["result"] == "refused" and "NAME_CONFLICT" in line["diagnostics_codes"]
 
 
-def test_spec_004_t8_name_conflict_vs_installed_plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_t8_name_conflict_vs_installed_plugin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service = _plugin_service(tmp_path, monkeypatch)
     assert run(service.install("demo.weather")).success is True
     # Second listing claiming the same tool name.
@@ -604,7 +614,9 @@ def test_spec_004_t8_name_conflict_vs_installed_plugin(tmp_path: Path, monkeypat
     assert len(lockfile.installed) == 1  # only the original demo.weather
 
 
-def test_spec_004_plugin_manifest_violation_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_plugin_manifest_violation_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     manifest = json.loads(
         (REPO_ROOT / "specs" / "examples" / "plugin.demo.json").read_text(encoding="utf-8")
     )
@@ -817,7 +829,11 @@ def test_spec_004_crash_phase_recovers_deterministically(
 
     # State at crash time is either fully clean or journal-pending -- never a
     # half-written lockfile line, never a silently missing entry.
-    raw_lock = service.lockfile_path.read_text(encoding="utf-8") if service.lockfile_path.exists() else ""
+    raw_lock = (
+        service.lockfile_path.read_text(encoding="utf-8")
+        if service.lockfile_path.exists()
+        else ""
+    )
     if raw_lock:
         json.loads(raw_lock)  # whole-file atomic save: valid JSON or absent
 
@@ -861,7 +877,9 @@ def test_spec_004_crash_phase_recovers_deterministically(
     assert health["lockfileMutationBlocked"] is False
 
 
-def test_spec_004_crash_committed_cleanup_recovered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_crash_committed_cleanup_recovered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A crash right after the audit line leaves 'committed' cleanup pending;
     the next op finishes it and the journal disappears."""
 
@@ -892,7 +910,9 @@ def test_spec_004_crash_committed_cleanup_recovered(tmp_path: Path, monkeypatch:
 # ---------------------------------------------------------------------------
 
 
-def test_spec_004_loss_aware_unknown_fields_survive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_loss_aware_unknown_fields_survive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     files = {"SKILL.md": SAFE_SKILL}
     listing = skill_listing(sha256=compute_bundle_tree_sha256(files))
     service = make_service(tmp_path, monkeypatch, files=files, listings=[listing])
@@ -920,7 +940,9 @@ def test_spec_004_loss_aware_unknown_fields_survive(tmp_path: Path, monkeypatch:
     assert entry3.extra["future_field"] == {"nested": ["values", 42]}
 
 
-def test_spec_004_lockfile_version_error_path_untouched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_lockfile_version_error_path_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The §2 no-schema-bump promise: version>2 still fails closed and the
     market layer refuses to mutate -- lockfile.py:228-234 untouched."""
 
@@ -943,7 +965,9 @@ def test_spec_004_lockfile_version_error_path_untouched(tmp_path: Path, monkeypa
 # ---------------------------------------------------------------------------
 
 
-def test_spec_004_outdated_tracks_digest_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_spec_004_outdated_tracks_digest_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     files = {"SKILL.md": SAFE_SKILL}
     listing = skill_listing(sha256=compute_bundle_tree_sha256(files))
     service = make_service(tmp_path, monkeypatch, files=files, listings=[listing])
@@ -1001,10 +1025,16 @@ def test_spec_004_plugin_wrapper_hidden_from_selection(
 
     files = _inert_plugin_files()
     listing = plugin_listing(sha256=compute_bundle_tree_sha256(files))
-    result = run(_plugin_service(tmp_path, monkeypatch, files=files, listing=listing).install("demo.weather"))
+    result = run(
+        _plugin_service(tmp_path, monkeypatch, files=files, listing=listing).install(
+            "demo.weather"
+        )
+    )
     assert result.success is True, result.to_dict()
 
-    from opensquilla.skills.hub.management import _selection_for_spec  # noqa: SLF001 - contract seam
+    from opensquilla.skills.hub.management import (
+        _selection_for_spec,  # noqa: SLF001 - contract seam
+    )
 
     wrapper = files["SKILL.md"]
     frontmatter, _body = parse_skill_frontmatter(wrapper)

@@ -67,12 +67,13 @@ import json
 import re
 import sys
 import weakref
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Iterable, Mapping
+from typing import Any
 
-from opensquilla.market.home import opensquilla_home
+from opensquilla.market.home import opensquilla_home, state_home
 from opensquilla.market.plugin_contract import (
     MANIFEST_FILENAME,
     P1_SANDBOX_DOMAIN_REQUIRED,
@@ -82,7 +83,6 @@ from opensquilla.market.plugin_contract import (
     validate_manifest,
 )
 from opensquilla.paths import default_opensquilla_home
-from opensquilla.market.home import state_home
 from opensquilla.sandbox.operation_runtime import SandboxToolDescriptor
 from opensquilla.skills.hub.lockfile import Lockfile
 from opensquilla.tools.registry import ToolRegistry
@@ -122,7 +122,7 @@ AUDIT_OP_LOAD = "load"
 # leak-free: a disposed registry forgets its mounts with it, and id()-keyed
 # dicts would resurrect stale ownership when CPython recycles addresses
 # (which tests do between cases).  Boot wires one long-lived registry.
-_owns: "weakref.WeakKeyDictionary[ToolRegistry, dict[str, set[str]]]" = (
+_owns: weakref.WeakKeyDictionary[ToolRegistry, dict[str, set[str]]] = (
     weakref.WeakKeyDictionary()
 )
 
@@ -226,7 +226,8 @@ def _set_loaded(
         return [
             _diagnostic(
                 MOUNT_LOCKFILE_UNAVAILABLE,
-                f"No lockfile at {lockfile_path}; loaded={loaded} not persisted for {listing_id!r}.",
+                f"No lockfile at {lockfile_path}; loaded={loaded} "
+                f"not persisted for {listing_id!r}.",
                 severity="warning",
             )
         ]
@@ -260,7 +261,8 @@ def _set_loaded(
         diagnostics.append(
             _diagnostic(
                 MOUNT_LOCKFILE_UNAVAILABLE,
-                f"No plugin lock entry matched listing_id {listing_id!r}; loaded writeback skipped.",
+                f"No plugin lock entry matched listing_id {listing_id!r}; "
+                "loaded writeback skipped.",
                 severity="warning",
             )
         )
@@ -522,7 +524,8 @@ def _load_plugin(
             [
                 _diagnostic(
                     MOUNT_ID_MISMATCH,
-                    f"plugin.json declares id {manifest.id!r} but is installed under {listing_id!r}.",
+                    f"plugin.json declares id {manifest.id!r} but is installed "
+                    f"under {listing_id!r}.",
                 )
             ],
             f"plugin {listing_id!r} fails the install-consistency guard.",
@@ -566,7 +569,8 @@ def _load_plugin(
                 [
                     _diagnostic(
                         MOUNT_HANDLER_MISSING,
-                        f"HANDLERS[{tool.name!r}] is missing or not callable in entry {manifest.entry!r}.",
+                        f"HANDLERS[{tool.name!r}] is missing or not callable in "
+                        f"entry {manifest.entry!r}.",
                         field_name=f"tools[{tool.name}]",
                     )
                 ],

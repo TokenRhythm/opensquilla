@@ -42,25 +42,24 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from opensquilla.market import categories, contracts
-from opensquilla.market.categories import normalize_category
 from opensquilla.market.contracts import (
     Catalog,
     Diagnostic,
     Listing,
     ListingKind,
 )
-from opensquilla.market.sources import linkee_http
 from opensquilla.market.sources import (
     AGENCY_ADAPTER,
     BUILDER,
-    SKILLHUB_ADAPTER,
     SKILL_PACK_ADAPTER,
+    SKILLHUB_ADAPTER,
     BundledSource,
     DiscoveryResult,
     LocalSource,
@@ -69,6 +68,7 @@ from opensquilla.market.sources import (
     build_catalog,
     count_line,
     default_agency_commit_resolver,
+    linkee_http,
     registered_adapters,
 )
 
@@ -133,7 +133,7 @@ DEFAULT_TAP_EXCLUSION_REASON = (
 
 
 def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 # ---------------------------------------------------------------------------
@@ -895,9 +895,7 @@ def register_linkee(
         snapshot, error = fetch(uuid, locale)
     except Exception as exc:  # noqa: BLE001 - surfaces report, never crash
         raise ValueError(
-            "Linkee detail fetch failed: unexpected {} ({})".format(
-                type(exc).__name__, uuid
-            )
+            f"Linkee detail fetch failed: unexpected {type(exc).__name__} ({uuid})"
         ) from exc
     if error:
         raise ValueError(f"Linkee detail fetch failed: {error}")
@@ -1217,9 +1215,11 @@ def sources_report(
         skillhub_entry if isinstance(skillhub_entry, Mapping) else None
     )
     skillhub_options = skillhub.options
+    category_count = len(skillhub_options.categories)
+    category_label = "category" if category_count == 1 else "categories"
     skillhub_detail = (
         f"{skillhub_options.base_url} (priority {skillhub_options.priority}, "
-        f"{len(skillhub_options.categories)} categor{'y' if len(skillhub_options.categories) == 1 else 'ies'}, "
+        f"{category_count} {category_label}, "
         f"top {skillhub_options.per_category or 'all'}/category, "
         f"page_size {skillhub_options.page_size or 'all'}, "
         f"max_pages {skillhub_options.max_pages or 'all'})"
@@ -1479,7 +1479,7 @@ def build_index(
         summary = build_catalog(
             sources, out, catalog_id=catalog_id, generated_at=stamp
         )
-    except contracts.ContractViolation as exc:  # pragma: no cover - defensive
+    except contracts.ContractViolationError as exc:  # pragma: no cover - defensive
         return ReadOperationResult(
             success=False,
             operation="index.build",

@@ -37,11 +37,12 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 import yaml
 
@@ -140,7 +141,7 @@ R5_SENTENCE = "调用 sessions_yield()（无 session_key）结束本轮，等待
 
 
 def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass(frozen=True)
@@ -501,7 +502,7 @@ def soul_card(
     desc_line = f"Description: {desc}\n" if desc else ""
     if desc_line and len(desc_line.encode("utf-8")) > max(budget, 0):
         # Deterministic shrink: keep the longest prefix that fits the budget.
-        allowed = max(budget - len("Description: \n".encode("utf-8")), 0)
+        allowed = max(budget - len(b"Description: \n"), 0)
         trimmed = desc.encode("utf-8")[:allowed].decode("utf-8", errors="ignore")
         desc_line = f"Description: {trimmed}\n" if trimmed else ""
     return prefix + desc_line + suffix
@@ -991,7 +992,7 @@ class _PersonaSource:
         *,
         market_dir: Path | None = None,
         transport: Any = None,
-    ) -> "_PersonaSource":
+    ) -> _PersonaSource:
         cite_ref = _cite_persona_ref(listing)
         cache: CitePersonaCache | None = None
         if cite_ref and market_dir is not None:
@@ -1064,14 +1065,22 @@ def _roster_entries(listing: Listing) -> list[dict[str, Any]]:
         )
     entries: list[dict[str, Any]] = []
     for member in members:
-        if not isinstance(member, Mapping) or "raw" in member or not str(member.get("ref") or "").strip():
+        if (
+            not isinstance(member, Mapping)
+            or "raw" in member
+            or not str(member.get("ref") or "").strip()
+        ):
             raise _PlanError(
                 [
                     ActivationDiagnostic(
                         code=TEAM_MEMBER_INVALID,
                         message=f"Team {listing.id!r} has a malformed members cell.",
                         phase="source",
-                        details={"member": dict(member) if isinstance(member, Mapping) else str(member)},
+                        details={
+                            "member": (
+                                dict(member) if isinstance(member, Mapping) else str(member)
+                            )
+                        },
                     )
                 ]
             )
@@ -1202,7 +1211,7 @@ def _plan_persona(
 
 
 def _persona_source_diagnostic(
-    listing: Listing, ref: str, source: "_PersonaSource"
+    listing: Listing, ref: str, source: _PersonaSource
 ) -> ActivationDiagnostic:
     """Refusal for an unresolvable persona: actionable for cite, legacy text else."""
 
@@ -1583,7 +1592,9 @@ async def activate_listing(
     market_dir = Path(market_dir)
     if registry is None:
         if not offline:
-            return _refused_result("install", listing, listing.id, [registry_unavailable_diagnostic()], actor)
+            return _refused_result(
+                "install", listing, listing.id, [registry_unavailable_diagnostic()], actor
+            )
         registry = _offline_registry(market_dir, config_path=config_path)
     roots = list(source_roots) if source_roots is not None else _source_roots(market_dir)
     if persona_source is None:
@@ -1745,13 +1756,17 @@ async def deactivate_listing(
         )
     if registry is None:
         if not offline:
-            return _refused_result("uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor)
+            return _refused_result(
+                "uninstall", listing, listing_id, [registry_unavailable_diagnostic()], actor
+            )
         registry = _offline_registry(market_dir, config_path=config_path)
 
     agent_ids = [str(aid) for aid in entry.get("agent_ids") or []]
     lead = str(entry.get("lead_agent_id") or "")
     # agent_ids is stored in registration order (members first, lead last).
-    order = [aid for aid in agent_ids if aid != lead] + ([lead] if lead and lead in agent_ids else [])
+    order = [aid for aid in agent_ids if aid != lead] + (
+        [lead] if lead and lead in agent_ids else []
+    )
     diagnostics: list[ActivationDiagnostic] = []
     already_absent: list[str] = []
     for agent_id in order:
@@ -1860,7 +1875,7 @@ def annotate_persona_index(
                 if listing.id.startswith(prefix):
                     skill_known.add(listing.id[len(prefix) :])
 
-    personas = [l for l in listings if l.kind in (ListingKind.EXPERT, ListingKind.TEAM)]
+    personas = [item for item in listings if item.kind in (ListingKind.EXPERT, ListingKind.TEAM)]
 
     def _declared_skills(listing: Listing) -> set[str]:
         refs: list[str] = []

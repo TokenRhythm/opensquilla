@@ -595,8 +595,14 @@ def build_scene_rows() -> list[dict[str, str]]:
                     "id": "scene-home",
                     "title": "每周精选场景",
                     "items": [
-                        {"listing": "expert.core-20", "note": "精选位，构建后保留并带 dedupe 痕迹。"},
-                        {"listing": "expert.brand-01", "note": "该条目在构建中被 L-BRAND 排除，审计保留引用。"},
+                        {
+                            "listing": "expert.core-20",
+                            "note": "精选位，构建后保留并带 dedupe 痕迹。",
+                        },
+                        {
+                            "listing": "expert.brand-01",
+                            "note": "该条目在构建中被 L-BRAND 排除，审计保留引用。",
+                        },
                         {"listing": "expert.clean-305", "note": "正常展示。"},
                     ],
                 },
@@ -755,7 +761,8 @@ def main() -> None:
     )
     print(
         f"experts={len(expert_rows)} teams={len(team_rows)} scenes={len(scene_rows)} "
-        f"brand={counts['brand']} broken={counts['broken']} dupe={counts['dupe']} kept={counts['kept']}"
+        f"brand={counts['brand']} broken={counts['broken']} "
+        f"dupe={counts['dupe']} kept={counts['kept']}"
     )
 
 

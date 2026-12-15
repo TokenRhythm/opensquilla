@@ -35,8 +35,9 @@ import csv
 import os
 import sys
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
@@ -51,7 +52,6 @@ from opensquilla.market.categories import (  # noqa: E402
     OTHER_CODE,
     SKILL_CATEGORY_CODES,
     normalize_category,
-    resolve_category,
 )
 from opensquilla.market.sources import (  # noqa: E402
     AgencyAgentsSource,

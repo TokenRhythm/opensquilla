@@ -49,8 +49,16 @@ from opensquilla.gateway.config import (  # noqa: E402
 )
 from opensquilla.gateway.config_migration import ConfigParseError  # noqa: E402
 from opensquilla.gateway.desktop_ownership import DESKTOP_GATEWAY_INSTANCE_ID_ENV  # noqa: E402
+from opensquilla.gateway.market_seam import set_market_rpc_provider  # noqa: E402
 from opensquilla.gateway.shutdown import ShutdownRequest  # noqa: E402
+from opensquilla.market import gateway_rpc as _market_gateway_rpc  # noqa: E402
 from opensquilla.paths import default_opensquilla_home  # noqa: E402
+
+# Composition-root wiring: the gateway owns the market.* RPC registration
+# surface but not the market implementation (architecture import contract).
+# Inject the market provider once at boot so every registered handler can
+# delegate to it.
+set_market_rpc_provider(_market_gateway_rpc)
 
 log = structlog.get_logger(__name__)
 

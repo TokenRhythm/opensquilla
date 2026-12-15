@@ -113,7 +113,9 @@ def test_spec007_curated_exclude(tmp_path: Path) -> None:
 
     rows = [_row("demo-keep"), _row("demo-low-value")]
     root = _corpus(tmp_path, rows)
-    summary, listings, curated = _build(root, tmp_path / "out", exclude_ids=["expert.demo-low-value"])
+    summary, listings, curated = _build(
+        root, tmp_path / "out", exclude_ids=["expert.demo-low-value"]
+    )
     assert summary["excluded"] == {"brand": 0, "broken": 0, "dupe": 0, "curated": 1, "mention": 0}
     assert count_line(summary) == "excluded={brand:0,broken:0,dupe:0,curated:1} kept=1"
     assert set(listings) == {"expert.demo-keep"}
@@ -210,7 +212,8 @@ def test_curated_match_is_exact_normalized_id(tmp_path: Path) -> None:
     # form or an uppercase form is a DIFFERENT string ⇒ no match ⇒ no drop.
     rows = [_row("demo-low-value")]
     root = _corpus(tmp_path, rows)
-    for idx, wrong in enumerate(("expert:demo-low-value", "EXPERT.DEMO-LOW-VALUE", "demo-low-value")):
+    wrong_ids = ("expert:demo-low-value", "EXPERT.DEMO-LOW-VALUE", "demo-low-value")
+    for idx, wrong in enumerate(wrong_ids):
         # idx (not the raw id) names the out dir: a colon is illegal in a
         # Windows path component, but is a perfectly valid exclude_ids value.
         summary, listings, curated = _build(root, tmp_path / f"out-{idx}", exclude_ids=[wrong])
@@ -230,7 +233,10 @@ def test_curated_threads_through_configured_sources(tmp_path: Path) -> None:
     assert len(sources) == 1
     assert sources[0]._exclude_ids == frozenset({"expert.demo-low-value"})
     summary = build_catalog(
-        sources, tmp_path / "out", catalog_id="registry-curated", generated_at="2026-11-20T00:00:00Z"
+        sources,
+        tmp_path / "out",
+        catalog_id="registry-curated",
+        generated_at="2026-11-20T00:00:00Z",
     )
     assert summary["excluded"]["curated"] == 1
     assert count_line(summary) == "excluded={brand:0,broken:0,dupe:0,curated:1} kept=1"

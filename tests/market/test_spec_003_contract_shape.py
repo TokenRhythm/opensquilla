@@ -129,7 +129,9 @@ def test_spec_003_p1_sandbox_rule():
     codes = [d.code for d in diagnostics if d.severity == "error"]
     assert pc.P1_SANDBOX_DOMAIN_REQUIRED in codes
     # custom refused outright: custom(kind="") carries enforce=False
-    manifest, diagnostics = pc.validate_manifest(minimal(entry="e.impl", tools=[tool(domain="custom")]))
+    manifest, diagnostics = pc.validate_manifest(
+        minimal(entry="e.impl", tools=[tool(domain="custom")])
+    )
     p1 = [d for d in diagnostics if d.code == pc.P1_SANDBOX_DOMAIN_REQUIRED]
     assert p1 and "custom" in p1[0].message
     # unknown domain refused
@@ -240,7 +242,9 @@ def test_spec_003_module_is_stdlib_and_engine_free():
     # nor anything outside the stdlib + its own package.
     import ast
 
-    tree = ast.parse((SRC / "opensquilla" / "market" / "plugin_contract.py").read_text(encoding="utf-8"))
+    tree = ast.parse(
+        (SRC / "opensquilla" / "market" / "plugin_contract.py").read_text(encoding="utf-8")
+    )
     imports: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

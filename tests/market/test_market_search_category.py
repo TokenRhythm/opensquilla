@@ -25,12 +25,12 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import skill_listing, write_index  # noqa: E402
+
 from opensquilla.gateway import rpc_market  # noqa: E402
 from opensquilla.gateway.rpc import RpcContext  # noqa: E402
 from opensquilla.market import read_surface  # noqa: E402
 from opensquilla.market.contracts import Listing  # noqa: E402
-
-from test_spec_004 import skill_listing, write_index  # noqa: E402
 
 DESIGN = "01-ProductDesign"
 ENGINEERING = "02-Engineering"

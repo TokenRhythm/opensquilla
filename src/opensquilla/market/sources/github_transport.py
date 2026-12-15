@@ -37,7 +37,8 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 __all__ = [
     "DEFAULT_TIMEOUT_SECONDS",
@@ -101,7 +102,7 @@ class GitHubTransport:
         api_root: str = "https://api.github.com",
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         token: str | None = None,
-    ) -> "GitHubTransport":
+    ) -> GitHubTransport:
         """Return a transport wired to :func:`default_https_get`.
 
         Callers opt in explicitly (CLI build surfaces do); constructing the
@@ -260,11 +261,11 @@ def default_https_get(
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
         except urllib.error.HTTPError as exc:
-            return b"", "http-{}".format(exc.code)
+            return b"", f"http-{exc.code}"
         except urllib.error.URLError as exc:
-            return b"", "network-error ({})".format(type(exc.reason).__name__)
+            return b"", f"network-error ({type(exc.reason).__name__})"
         except Exception as exc:  # noqa: BLE001 - the getter contract never raises
-            return b"", "network-error ({})".format(type(exc).__name__)
+            return b"", f"network-error ({type(exc).__name__})"
         if len(body) > MAX_RESPONSE_BYTES:
             return b"", "invalid-response (truncated)"
         return body, ""

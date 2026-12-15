@@ -10,7 +10,6 @@ _TESTS_DIR = Path(__file__).resolve().parents[1]
 if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
-import pytest  # noqa: E402
 
 import tests.market.test_spec_001_parity_skills_tree as _parity  # noqa: E402
 

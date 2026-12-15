@@ -7,7 +7,6 @@ BundledSource passes spec-lint.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import subprocess
 import sys
@@ -51,7 +50,9 @@ def test_bundled_artifact_is_bundle_digest():
 def test_bundled_catalog_passes_spec_lint(tmp_path: Path):
     source = BundledSource()
     out = tmp_path / "bundled-out"
-    summary = build_catalog([source], out, catalog_id="bundled", generated_at="2026-11-17T00:00:00Z")
+    summary = build_catalog(
+        [source], out, catalog_id="bundled", generated_at="2026-11-17T00:00:00Z"
+    )
     assert summary["kept"] == len(source.discover_result().drafts)
     lint = subprocess.run(
         [sys.executable, "_tools/spec_lint.py", str(out / "catalog.json")],

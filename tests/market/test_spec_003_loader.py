@@ -29,7 +29,6 @@ fresh ``ToolRegistry`` stands in for the boot process.  Each test owns a tmp
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -54,7 +53,6 @@ from opensquilla.market.transaction import (  # noqa: E402
     build_market_install_service,
     market_audit_path,
 )
-from opensquilla.sandbox.operation_runtime import SandboxToolDescriptor  # noqa: E402
 from opensquilla.skills.hub.lockfile import Lockfile  # noqa: E402
 from opensquilla.skills.hub.router import SourceRouter  # noqa: E402
 from opensquilla.skills.hub.source import (  # noqa: E402
@@ -333,7 +331,11 @@ def read_audit_lines() -> list[dict[str, Any]]:
     path = market_audit_path()
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -355,7 +357,9 @@ def _fresh_loader_state() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def test_loader_mounts_plugin_tools_and_marks_loaded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_mounts_plugin_tools_and_marks_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service = install_demo(tmp_path, monkeypatch)
     assert lock_entry(tmp_path).extra["loaded"] is False  # install-time stamp
 
@@ -389,8 +393,10 @@ def test_loader_mounts_plugin_tools_and_marks_loaded(tmp_path: Path, monkeypatch
     assert service.lockfile_path == tmp_path / "skills-lock.json"
 
 
-def test_loader_builds_descriptor_from_argv_factory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    service = install_demo(tmp_path, monkeypatch, files=demo_files(IMPL_FACTORY))
+def test_loader_builds_descriptor_from_argv_factory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_demo(tmp_path, monkeypatch, files=demo_files(IMPL_FACTORY))
     registry = ToolRegistry()
     reports = load_installed_plugins(
         registry, home=tmp_path, lockfile_path=tmp_path / "skills-lock.json"
@@ -409,7 +415,9 @@ def test_loader_builds_descriptor_from_argv_factory(tmp_path: Path, monkeypatch:
 # ---------------------------------------------------------------------------
 
 
-def test_loader_refuses_missing_sandbox_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_refuses_missing_sandbox_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     install_demo(tmp_path, monkeypatch, files=demo_files(IMPL_NO_DESCRIPTOR))
     registry = ToolRegistry()
     reports = load_installed_plugins(
@@ -426,7 +434,9 @@ def test_loader_refuses_missing_sandbox_descriptor(tmp_path: Path, monkeypatch: 
     assert pl.MOUNT_SANDBOX_DESCRIPTOR_MISSING in line["diagnostics_codes"]
 
 
-def test_loader_refuses_non_enforcing_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_refuses_non_enforcing_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     install_demo(tmp_path, monkeypatch, files=demo_files(IMPL_CUSTOM_DESCRIPTOR))
     registry = ToolRegistry()
     reports = load_installed_plugins(
@@ -441,7 +451,9 @@ def test_loader_refuses_non_enforcing_descriptor(tmp_path: Path, monkeypatch: py
     assert lock_entry(tmp_path).extra["loaded"] is False
 
 
-def test_loader_refuses_corrupted_manifest_at_mount(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_refuses_corrupted_manifest_at_mount(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     install_demo(tmp_path, monkeypatch)
     mirror = tmp_path / "market" / "installed" / "demo.weather"
     manifest = json.loads((mirror / "plugin.json").read_text(encoding="utf-8"))
@@ -492,7 +504,9 @@ def test_loader_refuses_missing_package(tmp_path: Path, monkeypatch: pytest.Monk
     assert lock_entry(tmp_path).extra["loaded"] is False
 
 
-def test_loader_refuses_forbidden_import_after_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_refuses_forbidden_import_after_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The mirror is operator-editable post-install: the §3.1 lint re-runs at
     mount, so a tampered impl.py that imports a protected namespace refuses."""
 
@@ -514,7 +528,9 @@ def test_loader_refuses_forbidden_import_after_install(tmp_path: Path, monkeypat
 def test_loader_refuses_unimportable_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     install_demo(tmp_path, monkeypatch)
     mirror = tmp_path / "market" / "installed" / "demo.weather"
-    (mirror / "demo_weather" / "impl.py").write_text("raise RuntimeError('boom on import')\n", encoding="utf-8")
+    (mirror / "demo_weather" / "impl.py").write_text(
+        "raise RuntimeError('boom on import')\n", encoding="utf-8"
+    )
 
     registry = ToolRegistry()
     reports = load_installed_plugins(
@@ -531,7 +547,9 @@ def test_loader_refuses_unimportable_entry(tmp_path: Path, monkeypatch: pytest.M
 # ---------------------------------------------------------------------------
 
 
-def test_loader_t8_refuses_conflict_with_live_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_t8_refuses_conflict_with_live_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     install_demo(tmp_path, monkeypatch)
 
     async def _squatter(**_kwargs: Any) -> str:
@@ -634,7 +652,9 @@ def test_loader_uninstall_symmetry(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert registry2.get("demo_weather_lookup") is None
 
 
-def test_loader_never_touches_skill_entries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loader_never_touches_skill_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     payload = {"SKILL.md": SAFE_SKILL}
     digest = tx.compute_bundle_tree_sha256(payload)
     cite = f"octo/demo@{COMMIT_A}:skills/demo-skill"

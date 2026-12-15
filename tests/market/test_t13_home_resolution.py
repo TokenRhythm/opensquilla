@@ -29,19 +29,19 @@ SRC_DIR = TESTS_DIR.parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from opensquilla.market import home as home_mod  # noqa: E402
-from opensquilla.market import loader as market_loader  # noqa: E402
-from opensquilla.market import read_surface  # noqa: E402
-from opensquilla.market import transaction as tx  # noqa: E402
-from opensquilla.market.sources.base import source_root_from_config  # noqa: E402
-from opensquilla.tools.registry import ToolRegistry  # noqa: E402
-
 from test_spec_003_loader import (  # noqa: E402
     install_demo,
     lock_entry,
     read_audit_lines,
     run,
 )
+
+from opensquilla.market import home as home_mod  # noqa: E402
+from opensquilla.market import loader as market_loader  # noqa: E402
+from opensquilla.market import read_surface  # noqa: E402
+from opensquilla.market import transaction as tx  # noqa: E402
+from opensquilla.market.sources.base import source_root_from_config  # noqa: E402
+from opensquilla.tools.registry import ToolRegistry  # noqa: E402
 
 _HOME_ENVS = (
     "OPENSQUILLA_STATE_DIR",

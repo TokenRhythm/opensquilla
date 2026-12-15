@@ -31,6 +31,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import SAFE_SKILL, StubSource, skill_listing, write_index  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
 from opensquilla.cli.market_cmd import market_app  # noqa: E402
@@ -42,8 +43,6 @@ from opensquilla.market.contracts import (  # noqa: E402
 )
 from opensquilla.skills.hub.router import SourceRouter  # noqa: E402
 from opensquilla.skills.hub.source import SkillBundle, SkillMeta, SkillSource  # noqa: E402
-
-from test_spec_004 import SAFE_SKILL, StubSource, skill_listing, write_index  # noqa: E402
 
 BUNDLED_LISTING_ID = "skill.browser-use"
 BUNDLED_IDENTIFIER = "opensquilla/browser-use"

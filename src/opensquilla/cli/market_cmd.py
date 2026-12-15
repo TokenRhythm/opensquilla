@@ -28,7 +28,8 @@ import asyncio
 import json
 import os
 import pathlib
-from typing import Any, Coroutine
+from collections.abc import Coroutine
+from typing import Any
 
 import typer
 
@@ -349,7 +350,9 @@ def market_index_build(
         ),
     ),
     full: bool = typer.Option(
-        False, "--full", help="Reserved for the incremental rule (SPEC-001 §5); v1 always builds full."
+        False,
+        "--full",
+        help="Reserved for the incremental rule (SPEC-001 §5); v1 always builds full.",
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
@@ -521,7 +524,8 @@ def market_remove_linkee(
 def market_sources(
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
 ) -> None:
-    """List registered sources (skillhub/tap/agency/skill-pack/linkee/local/bundled) and the last build time."""
+    """List registered sources (skillhub/tap/agency/skill-pack/linkee/local/bundled)
+    and the last build time."""
 
     from opensquilla.market import read_surface
 

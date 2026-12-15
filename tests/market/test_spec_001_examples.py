@@ -84,7 +84,11 @@ def test_examples_dir_exists_with_a_catalog_envelope_and_shards() -> None:
     names = {path.name for path in golden_files()}
     assert "demo.catalog.json" in names
     shard_names = {n for n in names if n.endswith(".shard.json")}
-    assert {"demo.skill.shard.json", "demo.plugin.shard.json", "demo.expert.shard.json"} <= shard_names
+    assert {
+        "demo.skill.shard.json",
+        "demo.plugin.shard.json",
+        "demo.expert.shard.json",
+    } <= shard_names
 
 
 @pytest.mark.parametrize("path", golden_files(), ids=lambda p: p.name)
@@ -98,14 +102,18 @@ def test_golden_examples_parse_through_the_contracts_module() -> None:
 
     from opensquilla.market.contracts import Catalog, Listing
 
-    catalog = Catalog.from_payload(json.loads((EXAMPLES_DIR / "demo.catalog.json").read_text(encoding="utf-8")))
+    catalog = Catalog.from_payload(
+        json.loads((EXAMPLES_DIR / "demo.catalog.json").read_text(encoding="utf-8"))
+    )
     assert catalog.signature is None
     assert catalog.listing_count == 4
     kinds = {shard.kind for shard in catalog.shards}
     assert kinds == {"skill", "plugin", "expert"}
 
     for shard in ("skill", "plugin", "expert"):
-        payload = json.loads((EXAMPLES_DIR / f"demo.{shard}.shard.json").read_text(encoding="utf-8"))
+        payload = json.loads(
+            (EXAMPLES_DIR / f"demo.{shard}.shard.json").read_text(encoding="utf-8")
+        )
         for item in payload["listings"]:
             Listing.from_payload(item)  # must not raise
 

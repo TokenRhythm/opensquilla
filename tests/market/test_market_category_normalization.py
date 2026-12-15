@@ -41,6 +41,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import skill_listing  # noqa: E402
+
 from opensquilla.market import read_surface  # noqa: E402
 from opensquilla.market.categories import (  # noqa: E402
     EXPERT_CATEGORY_CODES,
@@ -54,8 +56,6 @@ from opensquilla.market.categories import (  # noqa: E402
     resolve_skill_category,
 )
 from opensquilla.market.contracts import Listing  # noqa: E402
-
-from test_spec_004 import skill_listing  # noqa: E402
 
 DESIGN = "01-ProductDesign"
 ENGINEERING = "02-Engineering"

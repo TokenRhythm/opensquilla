@@ -25,15 +25,14 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from test_spec_004 import SAFE_SKILL, skill_listing, write_index  # noqa: E402
 from typer.testing import CliRunner  # noqa: E402
 
 from opensquilla.cli.market_cmd import market_app  # noqa: E402
-from opensquilla.gateway.rpc import RpcContext  # noqa: E402
 from opensquilla.gateway import rpc_market  # noqa: E402
+from opensquilla.gateway.rpc import RpcContext  # noqa: E402
 from opensquilla.market import contracts, read_surface  # noqa: E402
 from opensquilla.market.contracts import Listing  # noqa: E402
-
-from test_spec_004 import SAFE_SKILL, skill_listing, write_index  # noqa: E402
 
 CORPUS = Path(__file__).parent / "fixtures" / "corpus"
 _STAMP = "2026-11-17T00:00:00Z"
@@ -48,7 +47,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def _catalog_with(listings: list[Listing], *, shards: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _catalog_with(
+    listings: list[Listing], *, shards: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "schema_version": 1,
         "generated_at": _STAMP,
@@ -74,7 +75,6 @@ def test_search_requires_built_index(home: Path) -> None:
 
 
 def test_search_reads_inline_and_shards(home: Path) -> None:
-    files = {"SKILL.md": SAFE_SKILL}
     inline = skill_listing(sha256="0" * 64)
     shard_listing = json.loads(json.dumps(inline.to_payload()))
     shard_listing["id"] = "skill.from-shard"

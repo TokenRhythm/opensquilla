@@ -48,17 +48,18 @@ import re
 import shutil
 import threading
 import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any
 
 from opensquilla.market.contracts import (
+    CITE_REF_RE,
     Artifact,
     ArtifactMode,
     Catalog,
-    CITE_REF_RE,
     Listing,
     ListingKind,
     SourceAdapter,
@@ -68,6 +69,7 @@ from opensquilla.market.contracts import (
     select_source,
     skillhub_slug,
 )
+from opensquilla.market.home import market_home as _market_home_from_domain
 from opensquilla.market.plugin_contract import (
     MANIFEST_FILENAME,
     PluginManifest,
@@ -121,8 +123,6 @@ MARKET_UNAVAILABLE_CODE = "MARKET_INDEX_UNAVAILABLE"
 
 #: File name of the shared market audit channel (one line per terminal op).
 AUDIT_FILENAME = "audit.log"
-
-from opensquilla.market.home import market_home as _market_home_from_domain
 
 _SCAN_CONFIRMATION_VERSION = "skill-scan-confirmation-v1"
 
@@ -233,7 +233,7 @@ def resolve_gateway_disabled_config(fallback: Any = None) -> Any:
     return fallback
 
 
-def _disabled_lists(config: Any) -> "list[list[str]]":
+def _disabled_lists(config: Any) -> list[list[str]]:
     """Every live ``disabled`` list a config object exposes to eligibility.
 
     ``is_skill_available_live`` (eligibility.py:357) reads ``cfg.disabled``
@@ -339,7 +339,7 @@ def remove_from_gateway_disabled(name: str, *, config: Any = None) -> bool:
 
 
 def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _diagnostic(
@@ -668,7 +668,7 @@ class PluginIdentity:
     package_name: str
 
     @classmethod
-    def from_listing_id(cls, listing_id: str) -> "PluginIdentity":
+    def from_listing_id(cls, listing_id: str) -> PluginIdentity:
         slug = re.sub(r"[^a-z0-9]+", "-", listing_id.casefold()).strip("-")
         return cls(listing_id=listing_id, package_name=f"{PLUGIN_PACKAGE_PREFIX}{slug}")
 
@@ -870,7 +870,7 @@ JOURNAL_INJECTION_PHASES = frozenset({"old_moved", "new_moved", "lock_written"})
 
 
 def _force_journal_pending(
-    journal_path: Path, crashed_phase: str | None, snapshot: "dict[str, Any] | None"
+    journal_path: Path, crashed_phase: str | None, snapshot: dict[str, Any] | None
 ) -> None:
     """Re-create the on-disk pending journal a hub rollback swallowed.
 
@@ -1810,7 +1810,9 @@ class MarketInstallService:
             # --confirm-risk was given: retry with the hub's exact token so the
             # dangerous artifact lands under accepted_risk_override (mirrors
             # the skills CLI ack path, SPEC-005 §3).
-            token = str((scan_gate.details or {}).get("confirmationToken", "")) or risk_confirmation_token(
+            token = str(
+                (scan_gate.details or {}).get("confirmationToken", "")
+            ) or risk_confirmation_token(
                 source_id=source_id,
                 resolved_identifier=str(
                     (scan_gate.details or {}).get("resolvedIdentifier", "") or identifier
@@ -2425,7 +2427,7 @@ class MarketInstallService:
         return diagnostics
 
     def _reconcile_market_mirrors(
-        self, keep: "frozenset[str] | set[str] | None" = None
+        self, keep: frozenset[str] | set[str] | None = None
     ) -> list[SkillDiagnostic]:
         """Drop orphan mirrors/tmp dirs that no installed listing owns.
 
@@ -3278,9 +3280,6 @@ class MarketInstallService:
         bytes are already committed and ``reconcile_lockfile()`` converges it
         later.
         """
-
-        install_id = str(getattr(hub_result, "install_id", "") or "")
-        name = str(getattr(hub_result, "name", "") or "")
 
         async def annotate() -> list[SkillDiagnostic]:
             # The real hub seam always carries the mutation lock; a minimal

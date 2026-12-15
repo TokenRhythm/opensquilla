@@ -42,9 +42,11 @@ from test_skillhub_install import (  # noqa: E402
 )
 from test_spec_004 import (  # noqa: E402
     SAFE_SKILL,
-    make_service as make_cite_service,
     run,
     skill_listing,
+)
+from test_spec_004 import (  # noqa: E402
+    make_service as make_cite_service,
 )
 
 from opensquilla.market.contracts import Listing  # noqa: E402

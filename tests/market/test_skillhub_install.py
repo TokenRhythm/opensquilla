@@ -24,7 +24,6 @@ SRC = REPO_ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from opensquilla.market import transaction as tx  # noqa: E402
 from opensquilla.market.contracts import Listing  # noqa: E402
 from opensquilla.market.transaction import (  # noqa: E402
     MarketInstallService,
@@ -198,7 +197,11 @@ def audit_lines() -> list[dict[str, Any]]:
     path = market_audit_path()
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def run(coro: Any) -> Any:
