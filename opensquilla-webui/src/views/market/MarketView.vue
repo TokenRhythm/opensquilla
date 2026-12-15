@@ -223,6 +223,7 @@ import MarketCard from '@/components/market/MarketCard.vue'
 import MarketInfoDrawer from '@/components/market/MarketInfoDrawer.vue'
 import MarketSourcesPanel from '@/components/market/MarketSourcesPanel.vue'
 import { localizedListingTitle, useMarket, type MarketRowRef } from '@/composables/market/useMarket'
+import { useExpertRecentSummons } from '@/composables/chat/useExpertRecentSummons'
 import { useMarketInstallGate } from '@/composables/market/useMarketInstallGate'
 import {
   MARKET_CATEGORY_ALL,
@@ -241,6 +242,10 @@ import type { MarketListingKind } from '@/types/market'
 
 const { t, te, locale } = useI18n()
 const market = useMarket()
+// The picker's recency view is the same durable roster the chat composer writes
+// on summon: a market card/detail summon must land there too, otherwise the
+// picker's "recently summoned" default list stays empty after a market summon.
+const { recordSummon } = useExpertRecentSummons()
 const { confirm } = useConfirm()
 const { pushToast } = useToasts()
 const router = useRouter()
@@ -604,9 +609,26 @@ async function chatListing(listingId: string): Promise<void> {
   const kind = listingKind(listingId)
   if (!kind) return
   const row = market.rows.value.find(candidate => candidate.id === listingId)
-  const name = displayName(listingId, row?.name ?? listingId)
+  const listing = market.infoListing.value?.id === listingId ? market.infoListing.value : null
+  const name = displayName(listingId, row?.name ?? listing?.name ?? listingId)
   const result = await market.startConversation({ id: listingId, kind }, name)
   if (result.ok) {
+    // Same roster/key as the picker (`useExpertRecentSummons`), so a summon from
+    // the market is visible under "recently summoned" on the next picker open.
+    // Keep the base listing fields (not the localized title) in the record: the
+    // picker re-localizes from `i18n`, and the chip's legacy fallback reads it.
+    if (kind === 'expert' || kind === 'team') {
+      // `market.info`'s raw payload is `unknown`-indexed; keep only a real boolean.
+      const installable = row?.installable ?? listing?.installable
+      recordSummon({
+        id: listingId,
+        kind,
+        name: row?.name ?? listing?.name ?? name,
+        summary: row?.summary ?? listing?.summary ?? '',
+        installable: typeof installable === 'boolean' ? installable : true,
+        ...(row?.i18n ?? listing?.i18n ? { i18n: row?.i18n ?? listing?.i18n } : {}),
+      }, market.conversationAgentId({ id: listingId, kind }))
+    }
     await router.push({ path: '/chat', query: { session: result.key } })
     return
   }

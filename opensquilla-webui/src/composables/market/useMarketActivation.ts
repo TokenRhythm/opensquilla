@@ -6,6 +6,7 @@ import {
   type SessionLifecycleErrorCode,
 } from '@/modules/sessionLifecycle'
 import type { MarketActivation, MarketResultData, MarketSearchRow } from '@/types/market'
+import { normalizeAgentId } from '@/utils/chat/sessionKeys'
 import {
   activationOf,
   agentIdForListing,
@@ -76,6 +77,33 @@ export function loadPersistedActivations(): Record<string, MarketActivation> {
   } catch {
     return {}
   }
+}
+
+/**
+ * Reverse the persisted agent → listing mapping.
+ *
+ * An activation block records every agent id an install registered: the
+ * expert singleton, the team lead and the team members. A registry entry
+ * installed before r10 carries no `i18n` map of its own (and cannot be
+ * reinstalled because the agent id is taken), so the chat chip uses this
+ * lookup to recover its listing id and read the localized labels from the
+ * market listing instead.
+ */
+export function listingIdForAgent(
+  agentId: string,
+  activations: Record<string, MarketActivation> = loadPersistedActivations(),
+): string {
+  const target = normalizeAgentId(agentId)
+  if (!target) return ''
+  for (const [listingId, activation] of Object.entries(activations)) {
+    const roster = [
+      activation.leadAgentId ?? '',
+      ...(activation.agentIds ?? []),
+      ...(activation.memberAgentIds ?? []),
+    ]
+    if (roster.some(id => normalizeAgentId(id) === target)) return listingId
+  }
+  return ''
 }
 
 /** Persist the activation map; storage failures are non-fatal. */

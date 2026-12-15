@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MarketView from '@/views/market/MarketView.vue'
 import viewSource from '@/views/market/MarketView.vue?raw'
 import { MARKET_METHODS } from '@/composables/market/useMarket'
+import { RECENT_SUMMONS_STORAGE_KEY } from '@/composables/chat/useExpertRecentSummons'
 import en from '@/locales/en.json'
 import zhHans from '@/locales/zh-Hans.json'
 import type { MarketSearchRow } from '@/types/market'
@@ -178,6 +179,13 @@ function installCalls(): Array<{ method: string; params?: unknown }> {
 
 function infoCalls(): Array<{ method: string; params?: unknown }> {
   return mocks.calls.filter(entry => entry.method === 'market.info')
+}
+
+function storedSummons(): Array<Record<string, unknown>> {
+  const raw = localStorage.getItem(RECENT_SUMMONS_STORAGE_KEY)
+  if (!raw) return []
+  const parsed: unknown = JSON.parse(raw)
+  return Array.isArray(parsed) ? parsed as Array<Record<string, unknown>> : []
 }
 
 beforeEach(() => {
@@ -797,6 +805,16 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
       path: '/chat',
       query: { session: 'agent:demo-code-reviewer:webchat:cafe1234' },
     })
+    // r10: a successful market summon lands in the picker's recent roster.
+    expect(storedSummons()).toHaveLength(1)
+    expect(storedSummons()[0]).toMatchObject({
+      id: 'expert.demo.code-reviewer',
+      kind: 'expert',
+      name: 'Code Reviewer',
+      summary: 'Reviews code against the team conventions',
+      installable: true,
+      agentId: 'demo-code-reviewer',
+    })
   })
 
   it('toasts the semantic error and stays put when session creation fails', async () => {
@@ -814,6 +832,8 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
 
     expect(mocks.routerPush).not.toHaveBeenCalled()
     expect(mocks.pushToast.mock.calls.some(entry => String(entry[0]).includes('Agent not found'))).toBe(true)
+    // A failed summon must not pollute the recent roster.
+    expect(storedSummons()).toHaveLength(0)
   })
 
   it('previews team members, missing skills and id collisions in the drawer', async () => {
@@ -856,6 +876,16 @@ describe('MarketView SPEC-008 expert/team activation surface', () => {
 
     expect(mocks.sessionCreate.mock.calls[0][0]).toMatchObject({ agentId: 'demo-lead', kind: 'webchat' })
     expect(mocks.routerPush).toHaveBeenCalledTimes(1)
+    // The drawer chat entry records the team against its conversation agent.
+    expect(storedSummons()).toHaveLength(1)
+    expect(storedSummons()[0]).toMatchObject({
+      id: 'team.demo-squad',
+      kind: 'team',
+      name: 'Demo Squad',
+      summary: 'A two-member demo team',
+      installable: true,
+      agentId: 'demo-lead',
+    })
   })
 
   it('does not badge the team or offer chat when only part of the roster is registered', async () => {

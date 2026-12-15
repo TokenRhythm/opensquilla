@@ -110,6 +110,7 @@ class _FakeRegistry:
 
     def __init__(self) -> None:
         self.agents: dict[str, str] = {}
+        self.i18n: dict[str, Any] = {}
         self.created: list[str] = []
         self.deleted: list[str] = []
 
@@ -124,10 +125,12 @@ class _FakeRegistry:
         description: str,
         workspace: str,
         enabled: bool = True,
+        i18n: Any = None,
     ) -> Any:
         if agent_id in self.agents:
             raise ValueError(f"agent {agent_id!r} already exists")
         self.agents[agent_id] = workspace
+        self.i18n[agent_id] = i18n
         self.created.append(agent_id)
         return {"id": agent_id}
 
@@ -550,3 +553,122 @@ def test_unsafe_cite_paths_are_refused_and_stay_contained(tmp_path: Path) -> Non
     assert written == [], written
     assert not (tmp_path / "evil.md").exists()
     assert registry.created == []
+
+
+# ---------------------------------------------------------------------------
+# r10: the registry entry carries the listing's locale map, so the mounted
+# expert chip renders the zh name/profession in a zh UI instead of the
+# English-first install-time title.
+# ---------------------------------------------------------------------------
+
+LOCALIZED_EXPERT_PATH = "engineering/engineering-localized-reviewer.md"
+
+LOCALIZED_EXPERT_MD = """---
+name: Localized Reviewer
+displayName:
+  en: "Code Reviewer"
+  zh: "代码审查官"
+description: Reviews diffs with an exacting gate.
+profession:
+  en: "Code Review"
+  zh: "代码审查"
+---
+# Code Reviewer
+
+Review the diff before it lands.
+"""
+
+EN_ONLY_EXPERT_MD = """---
+name: Code Reviewer
+displayName: "Code Reviewer"
+profession: "Code Review"
+description: Reviews diffs with an exacting gate.
+---
+# Code Reviewer
+
+Review the diff before it lands.
+"""
+
+
+def _localized_expert_listing(
+    md: str,
+    *,
+    ref_path: str,
+    i18n: dict[str, Any],
+) -> Listing:
+    payload = _persona_payload(
+        "expert",
+        listing_id="expert.agency-code-reviewer",
+        ref_path=ref_path,
+        digest=_cite_digest(md.encode("utf-8")),
+        extra={"adapter": "agency-agents", "division": "engineering"},
+    )
+    payload["i18n"] = i18n
+    return Listing.from_payload(payload)
+
+
+def test_expert_entry_carries_locale_name_profession_and_summary(tmp_path: Path) -> None:
+    listing = _localized_expert_listing(
+        LOCALIZED_EXPERT_MD,
+        ref_path=LOCALIZED_EXPERT_PATH,
+        i18n={
+            "zh": {"summary": "审查 diff", "profession": "代码审查岗"},
+            "en": {"summary": "reviews diffs"},
+        },
+    )
+    registry = _FakeRegistry()
+    transport = _FakeTransport({LOCALIZED_EXPERT_PATH: LOCALIZED_EXPERT_MD.encode("utf-8")})
+
+    result = _run(listing, tmp_path=tmp_path, registry=registry, transport=transport)
+
+    assert result.success, result.diagnostics
+    agent_id = "agency-code-reviewer"
+    # Frontmatter wins over the listing table per locale (same precedence as
+    # ``role_display_name``/``persona_name``); the listing still supplies the
+    # summaries it alone owns.
+    assert registry.i18n[agent_id] == {
+        "zh": {
+            "name": "代码审查官",
+            "profession": "代码审查",
+            "summary": "审查 diff",
+        },
+        "en": {
+            "name": "Code Reviewer",
+            "profession": "Code Review",
+            "summary": "reviews diffs",
+        },
+    }
+
+
+def test_expert_entry_keeps_persona_zh_without_cross_locale_leak(
+    tmp_path: Path,
+) -> None:
+    ref_path = "engineering/engineering-code-reviewer.md"
+    listing = _localized_expert_listing(
+        EN_ONLY_EXPERT_MD,
+        ref_path=ref_path,
+        i18n={"zh": {"name": "代码审查专家", "summary": "严格审查 diff"}},
+    )
+    registry = _FakeRegistry()
+    transport = _FakeTransport({ref_path: EN_ONLY_EXPERT_MD.encode("utf-8")})
+
+    result = _run(listing, tmp_path=tmp_path, registry=registry, transport=transport)
+
+    assert result.success, result.diagnostics
+    agent_id = "agency-code-reviewer"
+    # A single-string displayName/profession is English only: it must never be
+    # reported as the zh title, and the zh table keeps the persona_zh products.
+    assert registry.i18n[agent_id] == {
+        "zh": {"name": "代码审查专家", "summary": "严格审查 diff"},
+        "en": {"name": "Code Reviewer", "profession": "Code Review"},
+    }
+
+
+def test_unlocalized_expert_persists_no_i18n_block(tmp_path: Path) -> None:
+    registry = _FakeRegistry()
+    transport = _FakeTransport({EXPERT_PATH: EXPERT_MD.encode("utf-8")})
+
+    result = _run(_expert_listing(), tmp_path=tmp_path, registry=registry, transport=transport)
+
+    assert result.success, result.diagnostics
+    assert registry.i18n["agency-code-reviewer"] is None

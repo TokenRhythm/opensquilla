@@ -46,7 +46,13 @@ from typing import Any, Iterable, Mapping, Sequence
 import yaml
 
 from opensquilla.agent_ids import normalize_agent_id
-from opensquilla.market.contracts import ArtifactMode, Listing, ListingKind
+from opensquilla.market.contracts import (
+    MAX_I18N_SUMMARY_LENGTH,
+    MAX_NAME_LENGTH,
+    ArtifactMode,
+    Listing,
+    ListingKind,
+)
 from opensquilla.market.home import market_home
 from opensquilla.market.transaction import (
     MarketOperationResult,
@@ -291,6 +297,55 @@ def role_display_name(
         persona_name(listing, frontmatter, agent_id),
     )
     return (name or agent_id)[:128]
+
+
+_ENTRY_I18N_FIELDS = ("name", "profession", "summary")
+_ENTRY_I18N_LIMITS = {
+    "name": MAX_NAME_LENGTH,
+    "profession": MAX_NAME_LENGTH,
+    "summary": MAX_I18N_SUMMARY_LENGTH,
+}
+
+
+def entry_i18n(
+    listing: Listing,
+    frontmatter: Mapping[str, Any],
+) -> dict[str, dict[str, str]]:
+    """Locale-keyed display fields persisted on the registry entry.
+
+    Thin, lossless counterpart of :func:`role_display_name`: instead of
+    collapsing the two locales into one English-first title, it keeps the
+    per-locale ``name``/``profession`` tables so the UI can render the chip in
+    the active locale. Precedence per locale mirrors the helpers above
+    (frontmatter first, then the listing's data-level i18n) and the listing
+    table also supplies ``summary`` and the ``persona_zh`` fallback products
+    (ADR 0005). Empty values and empty locales are dropped; an unlocalized
+    agent returns ``{}`` and persists no i18n block at all.
+    """
+
+    tables: dict[str, dict[str, str]] = {}
+
+    def put(locale: str, field_name: str, value: Any) -> None:
+        text = _single_line(value or "")[: _ENTRY_I18N_LIMITS[field_name]]
+        if text:
+            tables.setdefault(locale, {}).setdefault(field_name, text)
+
+    for locale in ("zh", "en"):
+        display = frontmatter.get("displayName")
+        if isinstance(display, Mapping):
+            put(locale, "name", display.get(locale))
+        elif isinstance(display, str) and locale == "en":
+            # A single-string displayName is one language, never both.
+            put(locale, "name", display)
+        profession = frontmatter.get("profession")
+        if isinstance(profession, Mapping):
+            put(locale, "profession", profession.get(locale))
+        elif isinstance(profession, str) and locale == "en":
+            put(locale, "profession", profession)
+        listing_fields = listing.i18n.get(locale) or {}
+        for field_name in _ENTRY_I18N_FIELDS:
+            put(locale, field_name, listing_fields.get(field_name))
+    return {locale: fields for locale, fields in tables.items() if fields}
 
 
 def parse_persona_markdown(text: str) -> tuple[dict[str, Any], str, list[str]]:
@@ -585,6 +640,7 @@ class _PersonaPlan:
     persona_name: str = ""
     roster_section: str = ""
     files: dict[str, str] = field(default_factory=dict)
+    i18n: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 class _PlanError(Exception):
@@ -1117,6 +1173,7 @@ def _plan_persona(
         is_lead=is_lead,
         member_role=member_role,
         roster_section=roster_section,
+        i18n=entry_i18n(listing, frontmatter),
     )
     plan.files = {
         "AGENTS.md": agents_document(
@@ -1564,6 +1621,7 @@ async def activate_listing(
                 description=plan.description,
                 workspace=str(_persona_dir(market_dir, plan.agent_id)),
                 enabled=True,
+                i18n=plan.i18n or None,
             )
             registered.append(plan)
     except Exception as exc:
