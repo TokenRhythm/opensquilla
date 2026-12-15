@@ -1051,8 +1051,25 @@ def test_release_workflow_prestages_draft_without_advancing_channels() -> None:
     assert prestage["steps"][-1]["name"] == "Upload loopback-only updater rehearsal manifest"
 
     script = Path(".github/scripts/prestage-release-to-oss.sh").read_text(encoding="utf-8")
-    assert '--forbid-overwrite true' in script
+    assert 'forbid_overwrite="true"' in script
     assert "verify_immutable_object" in script
+    assert "--parallel 64" in script
+    assert "--copy-source" in script
+    assert '"${repair_mode}" == "1"' in script
+    assert "versioned PutObject" in script
+    assert '--body "file://${source_path}"' in script
+    assert '"${ossutil_bin}" "${options[@]}"' in script
+    assert '--forbid-overwrite "${forbid_overwrite}"' in script
+    assert ".upload-staging/" in script
+    assert "OPENSQUILLA_ALLOW_IMMUTABLE_REPAIR" in script
+    assert "Immutable repair mode is restricted to v0.5.8" in script
+    assert (
+        'if [[ "${repair_mode}" != "1" ]] && object_exists "${dest_prefix}/${name}"; then'
+        in script
+    )
+    assert (
+        'if [[ "${repair_mode}" != "1" ]] && object_exists "${object}" \\' in script
+    )
     assert 'ALIYUN_OSS_PREFIX_NORMALIZED}" != "releases"' in script
     assert "/channels/" not in script
     assert 'mirror_root}/latest' not in script

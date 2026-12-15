@@ -1,5 +1,5 @@
-// Keep the locked packaging APIs while using the patched, nonrecursive matcher.
-// Remove these adapters when the packaging dependencies support v11 directly.
+// Keep the locked packaging APIs with current glob, minimatch and tar.
+// Remove each adapter when its consumer supports the current API directly.
 const { createHash } = require('node:crypto')
 const { readFile, writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
@@ -10,11 +10,6 @@ const importReplacement = [
   `const minimatch_1 = __importDefault(require("minimatch").minimatch.defaults({
     windowsPathsNoEscape: process.platform === 'win32', optimizationLevel: 0
 }));`,
-]
-const matcherReplacements = [
-  ['var rawGlob = pn._glob', 'var rawGlob = pn.pattern'],
-  ['m = !e.match(pn)', 'm = !pn.test(e)'],
-  ['m = e.match(pn)', 'm = pn.test(e)'],
 ]
 const PATCHES = [
   {
@@ -29,33 +24,45 @@ const PATCHES = [
     patchedSha256: '914fd5bc8c1e4fbd9e8e87bc4b73575d01f7104fb6b7fa21e275892b29d59b72', replacements: [importReplacement],
   },
   {
-    packageName: 'glob', version: '7.2.3', file: 'glob.js',
-    originalSha256: 'b8f35657ca927593d0f9e1aae3a8cfe9c33c697bf3c5733c2f6727f25ae25be1',
-    patchedSha256: '4caeca5af34b662a1598d6975bf6541a478443e6e79765095cf24479c3dbcaa4', replacements: matcherReplacements,
+    packageName: '@electron/asar', version: '3.4.1', file: 'lib/crawlfs.js',
+    originalSha256: 'd12dc17a359baebd2f35a7057e1af4dbc15779a478aa6a767afee77027f2aa5e',
+    patchedSha256: 'dc82a750cc5e225f182e980e3685a15e682d4c396e25434ce4c73e879a83d842', replacements: [
+      ['const glob_1 = require("glob");', 'const glob_1 = require("../../../../scripts/build-glob-compat.cjs");'],
+    ],
   },
   {
-    packageName: 'glob', version: '7.2.3', file: 'sync.js',
-    originalSha256: '0f61227f4b55297f1ad16798c53e6a6dd55d633856f153133716413b7c5f61ad',
-    patchedSha256: 'fea0ef6613ef0bcb7d103a37383cecb80f12797539e4c76604d57d5e15bce7a5', replacements: matcherReplacements,
+    packageName: 'rimraf', version: '2.6.3', file: 'rimraf.js',
+    originalSha256: '4a30896f41d473914b98aeb99d2d7a2c6c3722ac0e87e2532adca188628bef84',
+    patchedSha256: '855a0ebade764f649dfa9a4351a336e049b9d4d4eda796b4a9a848a0d8699d10', replacements: [
+      ['var glob = require("glob")', 'var glob = require("../../scripts/build-glob-compat.cjs")'],
+    ],
   },
   {
-    packageName: 'glob', version: '7.2.3', file: 'common.js',
-    originalSha256: 'b867e089ab5d4ab19a83e5b34da3dd7f4018fdf255fcacc681aab87d41dc77e8',
-    patchedSha256: '0da8eb2974e9052948e2db6db3d4cfeb2c218c6acaed55fd159920bc92420996', replacements: [
-      // v3 normalized native Windows separators; on POSIX it kept escapes.
-      ['options.allowWindowsEscape = false', "options.allowWindowsEscape = process.platform !== 'win32'\n  options.optimizationLevel = 0"],
-      // glob7 indexes matches and globSet in parallel, including nonull and
-      // nounique. Keep one set row per brace expansion instead of v11's merge.
-      ['self.minimatch = new Minimatch(pattern, options)',
-        `self.minimatch = new Minimatch(pattern, options)
-  self.minimatch.globSet = minimatch.braceExpand(self.minimatch.pattern, options)
-  self.minimatch.set = self.minimatch.globSet.map(function (part) {
-    return new Minimatch(part, Object.assign({}, options, { nobrace: true })).set[0]
-  })`],
-      ['new Minimatch(gpattern, { dot: true })',
-        "new Minimatch(gpattern, { dot: true, optimizationLevel: 0, windowsPathsNoEscape: process.platform === 'win32' })"],
-      ['new Minimatch(pattern, { dot: true })',
-        "new Minimatch(pattern, { dot: true, optimizationLevel: 0, windowsPathsNoEscape: process.platform === 'win32' })"],
+    packageName: 'node-gyp', version: '12.4.0', file: 'lib/install.js',
+    originalSha256: 'f0a0017fec48692a8eb8922b6eaff8d12f4a4eb1af4e42f23efa3e8797dff2c3',
+    patchedSha256: 'bb269714efd45e899fbe57a91bfabbaf90d86052ad40ea4a916cdd0b971a67f9', replacements: [
+      // Backport node-gyp 13.2.0's tar 8 handling (MIT). The resulting
+      // install.js is byte-identical to that upstream release.
+      ["const { Transform, promises: { pipeline } } = require('stream')",
+        "const { Transform, promises: { finished, pipeline } } = require('stream')"],
+      [`              tar.extract({
+                strip: 1,
+                cwd: tarExtractDir,
+                filter: isValid,
+                onwarn
+              })`,
+        `              async (source) => {
+                await tar.extract({
+                  // tar stops reading at the end of the archive, which must not close the download
+                  input: source.iterator({ destroyOnReturn: false }),
+                  strip: 1,
+                  cwd: tarExtractDir,
+                  filter: isValid,
+                  onwarn
+                })
+                // read what is left, the checksum covers the whole download
+                await finished(source.resume())
+              }`],
     ],
   },
   {

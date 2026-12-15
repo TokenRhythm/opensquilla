@@ -25,6 +25,11 @@ fi
 version="${tag#v}"
 python_bin="${PYTHON_BIN:-python3}"
 ossutil_bin="${OSSUTIL_BIN:-ossutil}"
+repair_mode="${OPENSQUILLA_ALLOW_IMMUTABLE_REPAIR:-0}"
+if [[ "${repair_mode}" == "1" && "${tag}" != "v0.5.8" ]]; then
+  echo "Immutable repair mode is restricted to v0.5.8" >&2
+  exit 2
+fi
 desktop_version="$("${python_bin}" - "${version}" <<'PY'
 import re
 import sys
@@ -126,15 +131,78 @@ verify_immutable_object() {
 put_immutable_object() {
   local source="$1"
   local name="$2"
-  local source_path
+  local source_path source_size staging_key staging_object
+  local forbid_overwrite="true"
+  [[ "${repair_mode}" == "1" ]] && forbid_overwrite="false"
+  local -a options=(
+    api
+    put-object
+    --addressing-style "${OSS_ADDRESSING_STYLE_NORMALIZED}"
+    --bucket "${ALIYUN_OSS_BUCKET}"
+    --key "${ALIYUN_OSS_PREFIX_NORMALIZED}/${tag}/${name}"
+    --forbid-overwrite "${forbid_overwrite}"
+  )
   source_path="$(realpath -- "${source}")"
-  "${ossutil_bin}" api put-object \
-    --addressing-style "${OSS_ADDRESSING_STYLE_NORMALIZED}" \
-    --bucket "${ALIYUN_OSS_BUCKET}" \
-    --key "${ALIYUN_OSS_PREFIX_NORMALIZED}/${tag}/${name}" \
-    --forbid-overwrite true \
-    --body "file://${source_path}" \
-    --cache-control "${versioned_cache_control}"
+  source_size="$(wc -c < "${source_path}")"
+  if [[ "${repair_mode}" == "1" ]]; then
+    # The repair workflow has already verified the exact GitHub bytes and
+    # created the allow-listed delete marker under the shared writer lock.
+    # Use an explicit PutObject for every object size.  In a versioned bucket
+    # this creates a fresh current version after the delete marker, while the
+    # normal release path retains its staged multipart copy-object commit and
+    # write-once checks.
+    echo "Uploading repaired object with versioned PutObject: ${name} (${source_size} bytes)"
+    options+=(
+      --body "file://${source_path}"
+      --cache-control "${versioned_cache_control}"
+    )
+    "${ossutil_bin}" "${options[@]}"
+    return 0
+  fi
+  if (( source_size >= 8388608 )); then
+    staging_key="${ALIYUN_OSS_PREFIX_NORMALIZED}/.upload-staging/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/${name}"
+    staging_object="oss://${ALIYUN_OSS_BUCKET}/${staging_key}"
+    echo "Uploading multipart staging object: ${name} (${source_size} bytes)"
+    "${ossutil_bin}" cp \
+      --addressing-style "${OSS_ADDRESSING_STYLE_NORMALIZED}" \
+      --parallel 64 \
+      --part-size 262144 \
+      --bigfile-threshold 8388608 \
+      --read-timeout 30 \
+      --retry-times 3 \
+      --cache-control "${versioned_cache_control}" \
+      "${source_path}" "${staging_object}"
+    verify_immutable_object "${source}" "staging/${name}" "${staging_object}"
+    # Recheck after the potentially long transfer. The shared release lock
+    # serializes writers, while the immutable destination still wins races
+    # through the server-side forbid-overwrite condition below.
+    # In repair mode the preceding delete marker leaves the historical
+    # versioned key visible to `ossutil ls`. Treating that listing as the
+    # current object would read the old bytes and abort before copy-object.
+    # The maintenance workflow already holds the shared writer lock and has
+    # checked the allow-listed delete marker, so commit the verified staging
+    # object directly. Normal release prestage keeps the idempotent race check.
+    if [[ "${repair_mode}" != "1" ]] && object_exists "${dest_prefix}/${name}"; then
+      verify_immutable_object "${source}" "${name}" "${dest_prefix}/${name}"
+      return 0
+    fi
+    options=(
+      api
+      copy-object
+      --addressing-style "${OSS_ADDRESSING_STYLE_NORMALIZED}"
+      --bucket "${ALIYUN_OSS_BUCKET}"
+      --key "${ALIYUN_OSS_PREFIX_NORMALIZED}/${tag}/${name}"
+      --forbid-overwrite "${forbid_overwrite}"
+      --copy-source "/${ALIYUN_OSS_BUCKET}/${staging_key}"
+      --metadata-directive COPY
+    )
+  else
+    options+=(
+      --body "file://${source_path}"
+      --cache-control "${versioned_cache_control}"
+    )
+  fi
+  "${ossutil_bin}" "${options[@]}"
 }
 
 upload_immutable_object() {
@@ -142,9 +210,12 @@ upload_immutable_object() {
   local name="$2"
   local object="${dest_prefix}/${name}"
   if object_exists "${object}"; then
-    verify_immutable_object "${source}" "${name}" "${object}"
-    echo "Immutable OSS Draft asset already matches: ${object}"
-    return 0
+    if [[ "${repair_mode}" != "1" ]]; then
+      verify_immutable_object "${source}" "${name}" "${object}"
+      echo "Immutable OSS Draft asset already matches: ${object}"
+      return 0
+    fi
+    echo "Repair mode replacing the versioned OSS Draft asset: ${object}"
   else
     local exists_status="$?"
     if (( exists_status != 1 )); then
@@ -153,7 +224,7 @@ upload_immutable_object() {
     fi
   fi
   if ! put_immutable_object "${source}" "${name}"; then
-    if object_exists "${object}" \
+    if [[ "${repair_mode}" != "1" ]] && object_exists "${object}" \
       && verify_immutable_object "${source}" "${name}" "${object}"; then
       echo "Concurrent immutable OSS Draft asset already matches: ${object}"
       return 0

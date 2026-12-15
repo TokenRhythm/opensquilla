@@ -1,10 +1,4 @@
-"""Small registration seam for generated Gateway method Contracts.
-
-The generated descriptor owns method identity and scope.  A per-method binding
-supplies only the compatibility behavior that cannot be generated:
-observe-only request drift and fail-closed response validation.  Business Implementations
-still receive the original params/context and are invoked exactly once.
-"""
+"""Register generated Gateway methods, observe request drift and enforce response contracts."""
 
 from __future__ import annotations
 
@@ -28,12 +22,7 @@ GuestAllowedChecker = Callable[[str], bool]
 
 
 class GatewayMethodDescriptor(Protocol):
-    """Subset of the generated ``GatewayMethodContract`` used at runtime.
-
-    F1's generated descriptor has additional kind/idempotency/timeout/error
-    and Pydantic model fields.  Keeping this port narrow avoids reflecting
-    over those fields while accepting that generated object structurally.
-    """
+    """Registration and preflight port independent of concrete Pydantic types."""
 
     @property
     def name(self) -> str: ...
@@ -46,6 +35,8 @@ class GatewayMethodDescriptor(Protocol):
 
     @property
     def errors(self) -> tuple[dict[str, Any], ...]: ...
+
+    def ensure_models_loaded(self) -> None: ...
 
 
 class MethodRegistry[ContextT](Protocol):
@@ -73,12 +64,9 @@ class GatewayContractBinding[ResultT]:
     def __post_init__(self) -> None:
         if not self.result_validation_errors:
             raise ValueError("result_validation_errors must be explicit")
-        if any(
-            not isinstance(error_type, type)
-            or not issubclass(error_type, Exception)
-            for error_type in self.result_validation_errors
-        ):
-            raise TypeError("result_validation_errors must contain Exception subclasses")
+        for error_type in self.result_validation_errors:
+            if not isinstance(error_type, type) or not issubclass(error_type, Exception):
+                raise TypeError("result_validation_errors must contain Exception subclasses")
         declared_error_codes: set[str] = set()
         for error in self.descriptor.errors:
             if not isinstance(error, dict):
@@ -123,24 +111,37 @@ def register_gateway_contract_method[ContextT, ResultT](
 ) -> RegisteredHandler[ContextT, ResultT]:
     """Register one validated handler around one existing Implementation."""
 
-    legacy_guest_allowed = guest_allowed_checker(binding.descriptor.name)
+    descriptor = binding.descriptor
+    method = descriptor.name
+    legacy_guest_allowed = guest_allowed_checker(method)
     if type(legacy_guest_allowed) is not bool:
         raise TypeError("guest_allowed_checker must return bool")
-    if binding.descriptor.guest_allowed is not legacy_guest_allowed:
+    if descriptor.guest_allowed is not legacy_guest_allowed:
         raise ValueError(
-            f"generated guest_allowed={binding.descriptor.guest_allowed!r} for "
-            f"{binding.descriptor.name!r} disagrees with legacy guest policy "
-            f"{legacy_guest_allowed!r}"
+            f"generated guest_allowed={descriptor.guest_allowed!r} for {method!r} "
+            f"disagrees with legacy guest policy {legacy_guest_allowed!r}"
         )
 
     async def handle_contract_method(params: Any, ctx: ContextT) -> ResultT:
+        # Observation fails open. Resolve the result model before any write.
+        try:
+            descriptor.ensure_models_loaded()
+        except Exception as exc:
+            _best_effort_log(
+                "error", "gateway.contract_load_failed",
+                method=method, error_type=type(exc).__name__,
+            )
+            raise internal_error(
+                binding.response_error_code, f"{method} contract unavailable",
+            ) from None
+
         try:
             request_errors = binding.observe_params(params)
         except Exception as exc:  # observation must never change v4 behavior
             _best_effort_log(
                 "warning",
                 binding.request_mismatch_event,
-                method=binding.descriptor.name,
+                method=method,
                 params_type=type(params).__name__,
                 observer_error=type(exc).__name__,
                 exc_info=exc,
@@ -150,7 +151,7 @@ def register_gateway_contract_method[ContextT, ResultT](
                 _best_effort_log(
                     "warning",
                     binding.request_mismatch_event,
-                    method=binding.descriptor.name,
+                    method=method,
                     params_type=type(params).__name__,
                     errors=request_errors,
                 )
@@ -162,7 +163,7 @@ def register_gateway_contract_method[ContextT, ResultT](
             _best_effort_log(
                 "error",
                 binding.response_violation_event,
-                method=binding.descriptor.name,
+                method=method,
                 error=_safe_exception_text(exc),
             )
             raise internal_error(
@@ -172,6 +173,6 @@ def register_gateway_contract_method[ContextT, ResultT](
         return result
 
     registered = cast(RegisteredHandler[ContextT, ResultT], handle_contract_method)
-    setattr(registered, "_opensquilla_generated_contract_name", binding.descriptor.name)
-    registry.register(binding.descriptor.name, registered, binding.descriptor.scope)
+    setattr(registered, "_opensquilla_generated_contract_name", method)
+    registry.register(method, registered, descriptor.scope)
     return registered

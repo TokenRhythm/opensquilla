@@ -11717,35 +11717,68 @@ class SessionStorage:
         session_keys: list[str],
         limit_per_session: int = 100,
     ) -> dict[str, list[AgentTaskRecord]]:
+        return await self._list_task_summaries(
+            session_keys, limit_per_session, directory_only=False,
+        )
+
+    @_serialized_read
+    async def list_session_directory_tasks(
+        self,
+        session_keys: list[str],
+        limit_per_session: int = 100,
+    ) -> dict[str, list[AgentTaskRecord]]:
+        """Return each session's latest task and active tasks within the same recent window."""
+        return await self._list_task_summaries(
+            session_keys, limit_per_session, directory_only=True,
+        )
+
+    async def _list_task_summaries(
+        self,
+        session_keys: list[str],
+        limit_per_session: int,
+        *,
+        directory_only: bool,
+    ) -> dict[str, list[AgentTaskRecord]]:
         keys = list(dict.fromkeys(canonicalize_session_key(key) for key in session_keys))
         grouped: dict[str, list[AgentTaskRecord]] = {key: [] for key in keys}
         if not keys or limit_per_session <= 0:
             return grouped
+
+        # Keep durable channel outbox content out of these high-fanout reads.
+        # Exact replay still uses get_agent_task(), which selects all fields.
+        summary_columns = ", ".join(
+            f"task.{name}" for name in AgentTaskRecord.model_fields if name != "details"
+        )
+        columns = "rowid AS task_rowid, created_at, status" if directory_only else "rowid"
+        recent_ids = f"""
+            SELECT {columns} FROM agent_tasks
+            WHERE session_key = requested.session_key
+            ORDER BY created_at DESC, rowid DESC
+            LIMIT ?
+        """
+        if directory_only:
+            # Rank only the bounded window. Filtering before LIMIT would resurrect
+            # older active tasks; ranking the entire ledger would lose the work bound.
+            recent_ids = f"""
+                SELECT task_rowid FROM (
+                    SELECT task_rowid, status, ROW_NUMBER() OVER (
+                        ORDER BY created_at DESC, task_rowid DESC
+                    ) AS recency
+                    FROM ({recent_ids})
+                )
+                WHERE recency = 1 OR status IN ('running', 'queued')
+            """
 
         # Reserve one binding for the per-session limit.
         chunk_size = _SQLITE_VARIABLE_CHUNK_SIZE - 1
         for index in range(0, len(keys), chunk_size):
             chunk = keys[index : index + chunk_size]
             values = ", ".join("(?)" for _ in chunk)
-            # Session-list/subagent summaries never inspect task details. Keep
-            # durable channel outbox content out of this high-fanout batch read;
-            # exact replay still uses get_agent_task(), which selects all fields.
-            summary_columns = ", ".join(
-                f"task.{name}" for name in AgentTaskRecord.model_fields if name != "details"
-            )
-            # Bound returned rows before Python deserialization. The existing
-            # session/status index locates each session's candidates; rowid
-            # preserves the existing insertion-order tie-break for equal dates.
             sql = f"""
                 WITH requested(session_key) AS (VALUES {values})
                 SELECT {summary_columns}
                 FROM requested
-                JOIN agent_tasks AS task ON task.rowid IN (
-                    SELECT rowid FROM agent_tasks
-                    WHERE session_key = requested.session_key
-                    ORDER BY created_at DESC, rowid DESC
-                    LIMIT ?
-                )
+                JOIN agent_tasks AS task ON task.rowid IN ({recent_ids})
                 ORDER BY task.session_key ASC, task.created_at DESC, task.rowid DESC
             """
             async with self.conn.execute(sql, [*chunk, limit_per_session]) as cur:
