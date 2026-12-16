@@ -1,0 +1,33 @@
+{
+  "kind": "expert",
+  "count": 1,
+  "listings": [
+    {
+      "id": "demo.code-reviewer",
+      "kind": "expert",
+      "name": "Code Reviewer",
+      "i18n": {
+        "zh": {
+          "name": "代码评审专家"
+        }
+      },
+      "summary": "A persona entry that reviews diffs for correctness and style.",
+      "source": {
+        "adapter": "bundled",
+        "identifier": "demo.code-reviewer"
+      },
+      "description_file": "persona.md",
+      "artifact": {
+        "mode": "bundle",
+        "ref": "persona.md",
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "tags": ["review"],
+      "license": "Apache-2.0",
+      "avatars": ["avatars/reviewer.png"],
+      "extra": {
+        "brand_mention": false
+      }
+    }
+  ]
+}

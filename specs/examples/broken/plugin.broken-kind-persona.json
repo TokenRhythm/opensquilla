@@ -1,0 +1,51 @@
+{
+  "kind": "plugin",
+  "count": 1,
+  "listings": [
+    {
+      "id": "demo.example-provider",
+      "kind": "wizard",
+      "name": "Example Provider",
+      "summary": "A model provider plugin packaged as an importable Python module.",
+      "version": "0.3",
+      "source": {
+        "adapter": "tap",
+        "identifier": "demo.example-provider"
+      },
+      "artifact": {
+        "mode": "bundle",
+        "url": "https://downloads.example.invalid/example-provider-0.3.zip",
+        "sha256": "5e6f7a8b9c0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9012",
+        "size": 20480,
+        "file_count": 4
+      },
+      "description_file": "README.md",
+      "tags": [
+        "provider"
+      ],
+      "requires": {
+        "config": [
+          "api_key"
+        ]
+      },
+      "install": [
+        {
+          "kind": "module",
+          "id": "example_provider",
+          "label": "Install the provider module"
+        }
+      ],
+      "risk": {
+        "level": "medium",
+        "capabilities": [
+          "network:outbound"
+        ]
+      },
+      "license": "Apache-2.0",
+      "provenance": {
+        "origin": "example-tap",
+        "maintained_by": "example-org"
+      }
+    }
+  ]
+}

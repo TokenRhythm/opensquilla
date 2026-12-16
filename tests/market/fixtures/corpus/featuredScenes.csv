@@ -1,0 +1,2 @@
+﻿version,lastUpdated,description,scenes
+3,2026-11-01T00:00:00Z,市场首页的推荐场景位与展示文案。,"{""id"": ""scene-home"", ""title"": ""每周精选场景"", ""items"": [{""listing"": ""expert.core-20"", ""note"": ""精选位，构建后保留并带 dedupe 痕迹。""}, {""listing"": ""expert.brand-01"", ""note"": ""该条目在构建中被 L-BRAND 排除，审计保留引用。""}, {""listing"": ""expert.clean-305"", ""note"": ""正常展示。""}]}"

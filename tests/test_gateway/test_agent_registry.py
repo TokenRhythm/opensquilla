@@ -187,3 +187,66 @@ async def test_registry_file_set_creates_only_requested_file(tmp_path) -> None:
     }
     assert {path.name for path in workspace.iterdir()} == {"USER.md"}
     assert (workspace / "USER.md").read_text(encoding="utf-8") == "Name: Mira\n"
+
+
+@pytest.mark.asyncio
+async def test_registry_create_agent_carries_i18n_into_summary_and_toml() -> None:
+    cfg = GatewayConfig()
+    registry = AgentRegistry(cfg, persist_changes=False)
+
+    created = await registry.create_agent(
+        agent_id="reviewer",
+        i18n={
+            "zh": {"name": "代码审查官", "profession": "代码审查", "summary": "审查 diff"},
+            "en": {"name": "Code Reviewer", "profession": "Code Review"},
+        },
+    )
+
+    expected = {
+        "en": {"name": "Code Reviewer", "profession": "Code Review"},
+        "zh": {"name": "代码审查官", "profession": "代码审查", "summary": "审查 diff"},
+    }
+    assert created["i18n"] == expected
+    listed = await registry.list_agents()
+    assert listed[1]["id"] == "reviewer"
+    assert listed[1]["i18n"] == expected
+    # The persisted payload must keep the map so the next boot still localizes.
+    assert cfg.to_toml_dict()["agents"][0]["i18n"] == expected
+
+
+@pytest.mark.asyncio
+async def test_registry_entry_without_i18n_stays_sparse() -> None:
+    cfg = GatewayConfig(agents=[AgentEntryConfig(id="ops")])
+    registry = AgentRegistry(cfg, persist_changes=False)
+
+    listed = await registry.list_agents()
+
+    assert "i18n" not in listed[1]
+    assert "i18n" not in cfg.to_toml_dict()["agents"][0]
+
+
+def test_agent_entry_i18n_tolerates_malformed_shapes() -> None:
+    entry = AgentEntryConfig(
+        id="ops",
+        i18n={
+            "ZH": {"name": "  代码   审查 ", "junk": "dropped", "summary": 42},
+            "not a locale!": {"name": "x"},
+            "en": "not-a-map",
+        },
+    )
+
+    assert entry.i18n == {"zh": {"name": "代码 审查", "summary": "42"}}
+    assert AgentEntryConfig(id="ops", i18n="bogus").i18n is None
+    assert AgentEntryConfig(id="ops", i18n=["zh"]).i18n is None
+    assert AgentEntryConfig(id="ops", i18n={"zh": {}}).i18n is None
+
+
+def test_agent_entry_i18n_truncates_to_contract_limits() -> None:
+    entry = AgentEntryConfig(
+        id="ops",
+        i18n={"zh": {"name": "名" * 200, "summary": "述" * 2000}},
+    )
+
+    assert entry.i18n is not None
+    assert len(entry.i18n["zh"]["name"]) == 128
+    assert len(entry.i18n["zh"]["summary"]) == 1024

@@ -55,7 +55,7 @@ test.describe('Mobile bottom tab bar', () => {
     await expect(page.locator('.sidebar.docked')).toBeVisible()
     await expect(page.locator('.sidebar-scrim')).toBeVisible()
     await expect(page.locator('.sidebar-core .sidebar-fn-label')).toHaveText([
-      'Skills & Channels', 'Cron', 'View usage',
+      'Skills & Channels', 'Market', 'Cron', 'View usage',
     ])
 
     // Skills & Channels and Cron live in this same flat drawer instead of a

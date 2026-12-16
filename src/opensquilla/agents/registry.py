@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,7 @@ class AgentRegistry:
         tools: dict[str, Any] | list[str] | str | None = None,
         enabled: bool = True,
         system_prompt: str | None = None,
+        i18n: Mapping[str, Mapping[str, str]] | None = None,
     ) -> dict[str, Any]:
         normalized = self._normalize_user_agent_id(agent_id)
         if self._find_index(normalized) >= 0:
@@ -72,6 +74,7 @@ class AgentRegistry:
             tools=tools,
             enabled=enabled,
             system_prompt=system_prompt or None,
+            i18n=({locale: dict(fields) for locale, fields in i18n.items()} if i18n else None),
         )
         self.config.agents.append(entry)
         await self._persist()
@@ -202,6 +205,12 @@ class AgentRegistry:
         }
         if entry.subagents is not None:
             summary["subagents"] = entry.subagents.model_dump(exclude_none=True)
+        if entry.i18n:
+            # Data-level i18n (ADR 0005): the UI renders ``profession``/``name``
+            # for the active locale instead of the English-first entry title.
+            summary["i18n"] = dict(
+                sorted((locale, dict(fields)) for locale, fields in entry.i18n.items())
+            )
         return summary
 
     @staticmethod

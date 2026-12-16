@@ -283,6 +283,52 @@
                 @set-run-mode="emit('setRunMode', $event)"
               />
             </div>
+            <!-- Mounted expert persona (profession title) next to the run-mode
+                 control; hidden when the session runs the implicit main agent.
+                 On a surface that lets the user pick an expert the chip IS the
+                 entry, so the landing chooser below only renders while no
+                 expert is mounted: exactly one expert entry, never two. On a
+                 conversation the chip is the only one there is, which is why it
+                 has to be clickable. -->
+            <button
+              v-if="mountedExpertLabel && canChooseExpert"
+              type="button"
+              class="chat-mounted-expert chat-mounted-expert--action"
+              :title="t('chat.composer.mountedExpertTip', { name: mountedExpertLabel })"
+              :aria-label="t('chat.composer.chooseExpertTip')"
+              data-testid="composer-mounted-expert"
+              @click="requestExpertPicker"
+            >
+              <Icon name="sparkles" :size="14" aria-hidden="true" />
+              <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
+              <Icon class="chat-mounted-expert__chevron" name="chevronDown" :size="12" aria-hidden="true" />
+            </button>
+            <span
+              v-else-if="mountedExpertLabel"
+              class="chat-mounted-expert"
+              :title="t('chat.composer.mountedExpertTip', { name: mountedExpertLabel })"
+              :aria-label="`${t('chat.composer.mountedExpert')}: ${mountedExpertLabel}`"
+              data-testid="composer-mounted-expert"
+            >
+              <Icon name="sparkles" :size="14" aria-hidden="true" />
+              <span class="chat-mounted-expert__label">{{ mountedExpertLabel }}</span>
+            </span>
+            <!-- Landing-only chooser, and only while nothing is mounted: the
+                 mounted chip above doubles as the same entry (same emit, same
+                 aria-label), so rendering both would be a duplicate entry. -->
+            <button
+              v-if="canChooseExpert && isNewLanding && !mountedExpertLabel"
+              type="button"
+              class="chat-expert-choose"
+              :aria-label="t('chat.composer.chooseExpert')"
+              :title="t('chat.composer.chooseExpertTip')"
+              data-testid="composer-choose-expert"
+              @click="requestExpertPicker"
+            >
+              <Icon name="sparkles" :size="15" />
+              <span class="chat-expert-choose__label">{{ t('chat.composer.chooseExpert') }}</span>
+              <Icon class="chat-expert-choose__chevron" name="chevronDown" :size="12" />
+            </button>
             <div
               v-if="showProjectContext && projectWorkspace"
               class="chat-project-chip"
@@ -559,6 +605,8 @@ const props = withDefaults(defineProps<{
   safeSetupAvailable?: boolean
   runModeLocked: boolean
   runModeLockMessage: string
+  /** Mounted expert persona title (profession); empty hides the chip. */
+  mountedExpertLabel?: string
   sessionRoutingMode: ModelRoutingMode
   sessionRoutingBusy: boolean
   sessionRoutingControlBlocked?: boolean
@@ -590,6 +638,8 @@ const props = withDefaults(defineProps<{
   promptAnnotations?: readonly PromptAnnotation[]
   canCloseProject?: boolean
   canChooseProject?: boolean
+  /** Show the "choose expert" entry on the new-task landing (Q1 select-to-activate). */
+  canChooseExpert?: boolean
   planModeAvailable?: boolean
   collaborationMode?: CollaborationMode
   planModeBusy?: boolean
@@ -606,6 +656,7 @@ const props = withDefaults(defineProps<{
   floating?: boolean
 }>(), {
   canChooseProject: true,
+  canChooseExpert: false,
   sessionRoutingAvailable: true,
   sessionRoutingControlBlocked: false,
   goalDraftArmed: false,
@@ -653,6 +704,9 @@ const emit = defineEmits<{
   stop: []
   chooseProject: []
   closeProject: []
+  /** Ask for the expert picker; carries the clicked affordance so the popover
+   *  can anchor its panel to that button instead of centering a modal. */
+  chooseExpert: [anchor: HTMLElement | null]
   updatePromptAnnotation: [annotationId: string, body: string]
   discardPromptAnnotation: [annotationId: string]
   jumpPromptAnnotation: [annotationId: string]
@@ -661,6 +715,16 @@ const emit = defineEmits<{
   /** Request the parent to restore the full (expanded) composer. */
   expand: []
 }>()
+
+/**
+ * Both expert affordances (mounted chip and landing chooser) open the same
+ * picker; passing the clicked button lets the popover anchor its panel to the
+ * exact affordance the user pressed.
+ */
+function requestExpertPicker(event: MouseEvent): void {
+  const target = event.currentTarget
+  emit('chooseExpert', target instanceof HTMLElement ? target : null)
+}
 
 const { t } = useI18n()
 const composerId = useId()
@@ -1183,6 +1247,41 @@ defineExpose<ChatComposerExpose>({
 }
 .chat-project-choose:hover .chat-project-choose__chevron,
 .chat-project-choose:focus-visible .chat-project-choose__chevron {
+  opacity: 0.9;
+}
+
+.chat-expert-choose {
+  flex-shrink: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast),
+    background var(--dur-fast),
+    transform var(--dur-fast);
+}
+.chat-expert-choose > .icon:first-child { color: var(--accent); }
+.chat-expert-choose__chevron {
+  opacity: 0.55;
+  transition: opacity var(--dur-fast);
+}
+.chat-expert-choose:hover,
+.chat-expert-choose:focus-visible {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.chat-expert-choose:hover .chat-expert-choose__chevron,
+.chat-expert-choose:focus-visible .chat-expert-choose__chevron {
   opacity: 0.9;
 }
 
@@ -1860,6 +1959,63 @@ button.attachment-chip__primary:focus-visible {
 
 .chat-model-routing-btn[aria-disabled="true"] {
   cursor: default;
+}
+
+/* Mounted expert persona: names the expert this composer is talking to.
+   Shrinks and ellipsizes before the row's fixed controls lose their targets. */
+.chat-mounted-expert {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(220px, 40vw);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 3px 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Clickable variant (.chat-mounted-expert--action): the same pill, but it is a
+   real <button> that opens the expert picker, so it needs a pointer cursor, a
+   hover/focus tint and the chevron affordance the landing chooser already has. */
+.chat-mounted-expert--action {
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+
+.chat-mounted-expert--action:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.chat-mounted-expert--action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.chat-mounted-expert > .icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.chat-mounted-expert__chevron {
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+
+.chat-mounted-expert__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .chat-run-mode-btn {

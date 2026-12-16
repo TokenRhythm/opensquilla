@@ -141,6 +141,7 @@ from opensquilla.cli.dist_cmd import app as dist_app  # noqa: E402
 from opensquilla.cli.doctor_cmd import doctor_command  # noqa: E402
 from opensquilla.cli.ensemble_cmd import ensemble_app  # noqa: E402
 from opensquilla.cli.init_cmd import init_command  # noqa: E402
+from opensquilla.cli.market_cmd import market_app  # noqa: E402
 from opensquilla.cli.mcp_server_cmd import app as mcp_server_app  # noqa: E402
 from opensquilla.cli.migrate_cmd import migrate_app  # noqa: E402
 from opensquilla.cli.models_cmd import app as models_app  # noqa: E402
@@ -204,6 +205,7 @@ app.add_typer(sandbox_app, name="sandbox")
 app.add_typer(search_app, name="search")
 app.add_typer(sessions_app, name="sessions")
 app.add_typer(skills_app, name="skills")
+app.add_typer(market_app, name="market")
 
 app.command("init")(init_command)
 app.command("doctor")(doctor_command)

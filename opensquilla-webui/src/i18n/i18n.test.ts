@@ -508,6 +508,11 @@ describe('catalog parity', () => {
     const intentionalEnglishTerms = new Set([
       'chat.routerFx.ensembleTokens',
       'account.manualKey', // TokenRhythm · API Key is a product/credential label.
+      // Official SkillHub taxonomy v2 uses these brand terms as the Chinese
+      // display names too (GET https://api.skillhub.cn/api/v1/categories, verified
+      // 2026-12-11), so the zh-Hans value matching en is the correct translation.
+      'market.category.pay-skill',
+      'market.category.ai-agent',
     ])
     const leaked = Object.keys(enFlat).filter(
       (k) =>

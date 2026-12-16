@@ -153,8 +153,9 @@ registry = get_dispatcher()
 # Interactive terminals add create, write, resize, close, and consume methods.
 # Temporary side conversations add their create and close Contracts.
 # Workspace creation adds its own write Contract.
+# The market catalog/install surface (SPEC-006) adds seven market.* methods.
 # Keep the exact count so an unrelated RPC cannot slip into the registry.
-assert len(registry.list_methods()) == 288
+assert len(registry.list_methods()) == 295
 for method, scope in (
     ("models.recommendations.get", "operator.read"),
     ("models.recommendations.apply", "operator.admin"),

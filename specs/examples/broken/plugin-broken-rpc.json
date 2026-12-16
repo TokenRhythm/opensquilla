@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "demo.broken-rpc",
+  "name": "Broken Rpc Namespace",
+  "entry": "demo_broken.impl",
+  "rpc_methods": ["demo.ping"],
+  "tools": [
+    {
+      "name": "demo_tool",
+      "sandbox_domain": "network"
+    }
+  ]
+}

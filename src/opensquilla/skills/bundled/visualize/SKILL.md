@@ -2,6 +2,7 @@
 name: visualize
 visibility: public
 invocation: direct
+category: S4-DesignMedia
 description: Create interactive diagrams, simulations, charts, and small tools directly inside conversation. Use when manipulating a visual helps explain, compare, or explore a question.
 description_zh: 在对话正文中创建可交互图表、模拟器、原型与小工具，用于解释、比较和探索。
 provenance:

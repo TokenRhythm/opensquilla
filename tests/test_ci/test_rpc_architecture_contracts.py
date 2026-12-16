@@ -133,9 +133,11 @@ SESSIONS_LIST_GATEWAY_ADAPTER = PACKAGE_ROOT / "gateway" / "adapters" / "session
 # Retire router learning status and training feedback (two generated methods).
 # Retire the three advanced agent administration methods.
 # Add video-generation model discovery without changing existing method names.
-RUNTIME_RPC_METHOD_BASELINE = 288
+# Add the seven market.* catalog/install methods (SPEC-006); the gateway RPC
+# loader registers them and delegates through the market seam provider.
+RUNTIME_RPC_METHOD_BASELINE = 295
 RUNTIME_RPC_METHOD_DIGEST = "29b0b13c082534442371c559806c483c45d16be045f132a304fc328a6512f9ca"
-STATIC_RPC_DECORATOR_BASELINE = 63
+STATIC_RPC_DECORATOR_BASELINE = 70
 
 # Physical lines in the sessions/runtime slice remain tracked for the final
 # closure measurement below.  The temporary S2a cumulative growth budget was
@@ -1422,10 +1424,15 @@ def test_runtime_rpc_surface_is_exact_and_contract_methods_use_generic_adapter()
         "models.recommendations.get", "models.recommendations.apply",
         "models.recommendations.acknowledge",
     }
+    market_methods = {
+        "market.install", "market.uninstall", "market.outdated",
+        "market.index.build", "market.search", "market.info", "market.sources",
+    }
     assert terminal_methods.issubset(methods)
     assert sidechat_methods.issubset(methods)
     assert workspace_methods.issubset(methods)
     assert recommendation_methods.issubset(methods)
+    assert market_methods.issubset(methods)
     consume_entry = registry.get_entry("terminal.consume")
     assert consume_entry is not None
     assert consume_entry.required_scope == "operator.write"
@@ -1436,7 +1443,7 @@ def test_runtime_rpc_surface_is_exact_and_contract_methods_use_generic_adapter()
     # new methods explicitly above.
     legacy_methods = (
         set(methods) - terminal_methods - sidechat_methods - workspace_methods
-        - recommendation_methods
+        - recommendation_methods - market_methods
     )
     digest = hashlib.sha256(("\n".join(sorted(legacy_methods)) + "\n").encode()).hexdigest()
     assert digest == RUNTIME_RPC_METHOD_DIGEST
@@ -1459,6 +1466,24 @@ def test_runtime_rpc_surface_is_exact_and_contract_methods_use_generic_adapter()
         assert process_entry.required_scope == scope
         assert process_entry.generated_contract_name == method
         assert process_entry.handler.__module__ == "opensquilla.gateway.adapters.contract_method"
+
+    # The market.* methods (SPEC-006) are legacy-style handlers: the gateway RPC
+    # loader registers them and delegates through gateway/market_seam.py into
+    # market/gateway_rpc.py. They are pinned by name and scope here, but they do
+    # not use the generated Contract adapter, so the generic-adapter assertions
+    # above deliberately exclude them.
+    for method, scope in (
+        ("market.install", "operator.admin"),
+        ("market.uninstall", "operator.admin"),
+        ("market.outdated", "operator.read"),
+        ("market.index.build", "operator.admin"),
+        ("market.search", "operator.read"),
+        ("market.info", "operator.read"),
+        ("market.sources", "operator.read"),
+    ):
+        process_entry = registry.get_entry(method)
+        assert process_entry is not None
+        assert process_entry.required_scope == scope
 
     source_entry = registry.get_entry("workspaces.references.read")
     assert source_entry is not None

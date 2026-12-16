@@ -1,0 +1,88 @@
+{
+  "kind": "skill",
+  "count": 2,
+  "listings": [
+    {
+      "id": "demo.pdf-tools",
+      "kind": "skill",
+      "name": "PDF Tools",
+      "i18n": {
+        "zh": {
+          "name": "PDF 工具集",
+          "summary": "读取、拆分、合并与转换 PDF 文档的技能，带完整的结构校验。"
+        }
+      },
+      "summary": "Read, split, merge and convert PDF documents with structural validation.",
+      "version": "1.4.0",
+      "source": {
+        "adapter": "bundled",
+        "identifier": "demo.pdf-tools",
+        "homepage": "https://example.invalid/pdf-tools"
+      },
+      "artifact": {
+        "mode": "bundle",
+        "url": "https://downloads.example.invalid/pdf-tools-1.4.0.zip",
+        "sha256": "9f2c1a4e77b0d3c2b18f5a06c4d3e2f10a9b8c7d6e5f40312233445566778899",
+        "size": 48123,
+        "file_count": 7
+      },
+      "description_file": "SKILL.md",
+      "tags": [
+        "documents",
+        "pdf"
+      ],
+      "requires": {
+        "bins": [
+          "python3"
+        ],
+        "env": [],
+        "config": []
+      },
+      "risk": {
+        "level": "low",
+        "capabilities": [
+          "file:read"
+        ]
+      },
+      "license": "Apache-2.0",
+      "provenance": {
+        "origin": "example-market",
+        "upstream_url": "https://github.com/example/pdf-tools",
+        "maintained_by": "example-org"
+      },
+      "extra": {
+        "notes": "unknown fields are preserved, not rejected"
+      },
+      "avatars": [
+        "/etc/passwd"
+      ]
+    },
+    {
+      "id": "demo.cited-skill",
+      "kind": "skill",
+      "name": "Cited Skill",
+      "summary": "A skill cited straight from a pinned upstream commit instead of a bundle.",
+      "source": {
+        "adapter": "cite",
+        "identifier": "example/repo@0123456789abcdef0123456789abcdef01234567:skills/cited"
+      },
+      "artifact": {
+        "mode": "cite",
+        "ref": "example/repo@0123456789abcdef0123456789abcdef01234567:skills/cited/SKILL.md",
+        "sha256": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+      },
+      "tags": [
+        "cite",
+        "upstream"
+      ],
+      "license": "MIT",
+      "extra": {
+        "brand_mention": false,
+        "dedupe_of": [],
+        "unknown_columns": [
+          "quality_score"
+        ]
+      }
+    }
+  ]
+}

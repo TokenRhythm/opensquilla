@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import warnings
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -2356,6 +2357,16 @@ class AgentEntryConfig(BaseModel):
     routing: AgentRoutingConfig | None = None
     """Additive per-agent tier overrides. ``None`` → unset (nothing persisted;
     current routing behavior preserved)."""
+    i18n: dict[str, dict[str, str]] | None = None
+    """Optional ``locale -> display fields`` map (``name``/``summary``/
+    ``profession``).
+
+    Market installs copy the listing's data-level i18n (ADR 0005) onto the
+    registry entry so UI surfaces can render the agent title in the active
+    locale instead of the install-time English-first ``name``.  ``None`` stays
+    the default: configs without it load, list and persist unchanged, and the
+    field is additive for every existing ``[[agents]]`` table.
+    """
 
     @field_validator("id")
     @classmethod
@@ -2366,6 +2377,43 @@ class AgentEntryConfig(BaseModel):
         from opensquilla.session.keys import normalize_agent_id
 
         return normalize_agent_id(raw)
+
+    @field_validator("i18n", mode="before")
+    @classmethod
+    def _normalize_i18n(cls, value: Any) -> dict[str, dict[str, str]] | None:
+        """Tolerate hand-edited or wrong-typed i18n blocks instead of failing.
+
+        A malformed block must never brick ``config.toml`` loading, so unknown
+        locales, unknown fields and non-string values are dropped rather than
+        rejected.  Surviving values are single-line strings capped at the
+        market contract limits (``contracts.MAX_NAME_LENGTH`` = 128,
+        ``contracts.MAX_I18N_SUMMARY_LENGTH`` = 1024; re-declared here so the
+        gateway package stays independent of the market package), and an empty
+        result collapses to ``None`` so no empty ``[agents.i18n]`` table is
+        ever written back.
+        """
+
+        if not isinstance(value, Mapping):
+            return None
+        limits = {"name": 128, "profession": 128, "summary": 1024}
+        normalized: dict[str, dict[str, str]] = {}
+        for raw_locale, raw_fields in value.items():
+            locale = str(raw_locale or "").strip().lower()
+            if not re.fullmatch(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*", locale):
+                continue
+            if not isinstance(raw_fields, Mapping):
+                continue
+            fields: dict[str, str] = {}
+            for raw_field, raw_text in raw_fields.items():
+                limit = limits.get(str(raw_field or "").strip())
+                if limit is None:
+                    continue
+                text = " ".join(str(raw_text or "").split())[:limit]
+                if text:
+                    fields[str(raw_field).strip()] = text
+            if fields:
+                normalized[locale] = fields
+        return normalized or None
 
 
 class AgentDefaults(BaseModel):

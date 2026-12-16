@@ -2,6 +2,7 @@
 name: docx
 visibility: public
 invocation: direct
+category: S1-OfficeDocs
 description: "Read, inspect, edit, or create Microsoft Word `.docx` documents, including structured text extraction, style-preserving edits, tracked-change review, and generation from a brief."
 description_zh: "读取、编辑或创建Microsoft Word .docx 文件。当用户提到Word文档、.docx文件、合同、报告、简报、备忘录，或要求提取文本、修改现有文档、根据简报生成文档或审查修订记录时触发。支持三种执行路径：文本与结构提取、按run就地编辑（保留样式）、用python-docx从零创建；处理python-docx无法完成的排版时回退到OOXML解压补丁。"
 homepage: https://python-docx.readthedocs.io/

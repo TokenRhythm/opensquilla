@@ -35,7 +35,7 @@ test.describe('Console clarity', () => {
     await expect(settingsRow).toHaveAttribute('data-icon', 'settings')
     await expect(page.locator('.sidebar-nav-group-toggle')).toHaveCount(0)
     await expect(page.locator('.sidebar-core .sidebar-fn-label')).toHaveText([
-      'Skills & Channels', 'Cron', 'View usage',
+      'Skills & Channels', 'Market', 'Cron', 'View usage',
     ])
     await expect(page.locator('.sidebar-core').getByRole('link', { name: /^(Overview|Logs)$/ })).toHaveCount(0)
   })

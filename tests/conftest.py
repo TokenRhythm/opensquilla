@@ -31,6 +31,15 @@ os.environ.setdefault(
     str(_PYTEST_STATE_ROOT / "profile-lock-state"),
 )
 
+# Composition-root wiring for tests: mirror cli.gateway_cmd so any test that
+# imports the gateway market.* RPC surface sees a wired provider. The gateway
+# owns the registration surface but not the market implementation (architecture
+# import contract); inject it here at conftest import time.
+from opensquilla.gateway.market_seam import set_market_rpc_provider  # noqa: E402
+from opensquilla.market import gateway_rpc as _market_gateway_rpc  # noqa: E402
+
+set_market_rpc_provider(_market_gateway_rpc)
+
 _XDIST_SCOPE_ENV = "OPENSQUILLA_PYTEST_XDIST_SCOPE"
 _WINDOWS_RESERVED_COMPONENTS = frozenset(
     {

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "demo.broken-sandbox",
+  "name": "Broken Sandbox",
+  "entry": "demo_broken.impl",
+  "tools": [
+    {
+      "name": "demo_run",
+      "description": "Declared without an explicit sandbox domain — must be refused (P1).",
+      "sandbox_domain": "custom"
+    }
+  ]
+}

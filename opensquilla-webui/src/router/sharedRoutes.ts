@@ -6,6 +6,7 @@ const ChatView = () => import('@/views/ChatView.vue')
 const CronView = () => import('@/views/CronView.vue')
 const UsageView = () => import('@/views/UsageView.vue')
 const SkillsChannelsHubView = () => import('@/views/SkillsChannelsHubView.vue')
+const MarketView = () => import('@/views/market/MarketView.vue')
 
 export function defaultRootRedirect(): string {
   if (detectPlatformId() === 'desktop') return '/chat'
@@ -43,6 +44,8 @@ export const sharedRoutes: RouteRecordRaw[] = [
   // Skills and Channels form one primary destination. /skills remains the
   // rail target while both canonical routes share the same kept-alive hub.
   { path: '/skills',    name: 'skills',    component: SkillsChannelsHubView, meta: { title: 'Skills', group: 'Work', icon: 'skills', nav: 'primary', navOrder: 40, navLabelKey: 'nav.skillsChannels', platforms: ['web', 'desktop'], keepAlive: true, viewKey: 'skills-channels-hub' } },
+  // Marketplace: discover / install listings over the gateway market.* RPCs.
+  { path: '/market',    name: 'market',    component: MarketView,    meta: { title: 'Market', group: 'Work', icon: 'store', nav: 'primary', navOrder: 45, navLabelKey: 'market.navLabel', platforms: ['web', 'desktop'], keepAlive: true } },
   { path: '/channels',  name: 'channels',  component: SkillsChannelsHubView, meta: { title: 'Channels', icon: 'channels', platforms: ['web', 'desktop'], keepAlive: true, viewKey: 'skills-channels-hub' } },
   { path: '/cron',      name: 'cron',      component: CronView,      meta: { title: 'Cron', group: 'Work', icon: 'cron', nav: 'primary', navOrder: 50, platforms: ['web', 'desktop'], keepAlive: true } },
   { path: '/health', redirect: '/usage' },

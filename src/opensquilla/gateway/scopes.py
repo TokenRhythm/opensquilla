@@ -383,6 +383,16 @@ METHOD_SCOPES: dict[str, str] = {
     "skills.reload": ADMIN_SCOPE,
     "skills.setEnabled": ADMIN_SCOPE,
     "skills.deps.install": ADMIN_SCOPE,
+    # Marketplace namespace (SPEC-006 §2): reads are operator.read; anything
+    # that writes managed state (install/uninstall/index build) mirrors
+    # skills.install and stays operator.admin.
+    "market.search": READ_SCOPE,
+    "market.info": READ_SCOPE,
+    "market.outdated": READ_SCOPE,
+    "market.sources": READ_SCOPE,
+    "market.install": ADMIN_SCOPE,
+    "market.uninstall": ADMIN_SCOPE,
+    "market.index.build": ADMIN_SCOPE,
     # Optional developer runtimes execute native, catalog-pinned payloads and
     # mutate profile-local managed state, so every lifecycle mutation remains
     # authenticated admin in addition to the handlers' local-owner proof.

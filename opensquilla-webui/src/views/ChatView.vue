@@ -592,6 +592,7 @@
       :safe-setup-available="composerSafeSetupAvailable"
       :run-mode-locked="runModeLocked"
       :run-mode-lock-message="t('chat.composer.runModeLocked')"
+      :mounted-expert-label="mountedExpertLabel"
       :session-routing-mode="sessionViewCache.presentation.value?.modelRoutingMode ?? modelRoutingMode"
       :session-routing-busy="modelRoutingMutationBusy"
       :session-routing-control-blocked="preparingHostSession || goalBusy || modelRoutingSettingsBusy || sessionViewCache.showingPreview.value"
@@ -632,6 +633,7 @@
       :has-context="Boolean(visualizeDraft.snapshot.value)"
       :can-close-project="isDraftRoute() && pendingWorkspaceId !== null"
       :can-choose-project="gatewayAccess.canChooseProject"
+      :can-choose-expert="canChooseExpert"
       :plan-mode-available="planUiAvailable"
       :collaboration-mode="collaboration.mode"
       :plan-mode-busy="planModeBusy || workbenchSessionPreparing"
@@ -680,6 +682,7 @@
       @stop="onComposerStop"
       @choose-project="openProjectPicker"
       @close-project="closeProjectDraft"
+      @choose-expert="openExpertPicker"
       @update-prompt-annotation="updatePromptAnnotation"
       @discard-prompt-annotation="discardPromptAnnotation"
       @jump-prompt-annotation="jumpPromptAnnotation"
@@ -715,6 +718,15 @@
       :initial-path="activeWorkspace?.path"
       @close="cancelDraftProjectChoice"
       @choose="chooseProjectPath"
+    />
+    <ChatExpertPickerDialog
+      v-if="canChooseExpert"
+      :open="expertPickerOpen"
+      :enabled="canChooseExpert"
+      :anchor="expertPickerAnchor"
+      @close="expertPickerOpen = false"
+      @choose="chooseExpertAgent"
+      @browse="browseExpertMarket"
     />
     </div>
 
@@ -811,6 +823,8 @@ import VisualizeContextChip from '@/components/chat/VisualizeContextChip.vue'
 import { acceptsVisualizeContext, useVisualizeDraft } from '@/visualize/useVisualizeDraft'
 import ChatModelSetupNotice from '@/components/chat/ChatModelSetupNotice.vue'
 import ProjectWorkspacePickerDialog from '@/components/ProjectWorkspacePickerDialog.vue'
+import ChatExpertPickerDialog from '@/components/chat/ChatExpertPickerDialog.vue'
+import { MARKET_CATALOG_KEY } from '@/modules/marketCatalog'
 import ChatMessageList from '@/components/chat/ChatMessageList.vue'
 import ChatSessionRecoveryStatus from '@/components/chat/ChatSessionRecoveryStatus.vue'
 import { useChatRecoveryNotice } from '@/composables/chat/useChatRecoveryNotice'
@@ -839,6 +853,7 @@ import { useChatAttachments } from '@/composables/chat/useChatAttachments'
 import { useLocalPathPicker } from '@/composables/chat/useLocalPathPicker'
 import { useChatCompaction } from '@/composables/chat/useChatCompaction'
 import { useChatComposerShortcuts } from '@/composables/chat/useChatComposerShortcuts'
+import { useMountedExpert } from '@/composables/chat/useMountedExpert'
 import { useDeliverableUpdateIndicator } from '@/composables/chat/useDeliverableUpdateIndicator'
 import { useChatRouteHeaderBridge, type ChatRouteHeaderAction } from '@/composables/chat/useChatRouteHeaderBridge'
 import { configureWorkbenchSessionCollaboration, configureWorkbenchSessionRouting, useWorkbenchSessionPreparation } from '@/composables/chat/useWorkbenchSessionPreparation'
@@ -1231,6 +1246,15 @@ const toolResultModal = ref<{
 const injectedGatewayAccess = inject(GATEWAY_ACCESS_KEY)
 if (!injectedGatewayAccess) throw new Error('GatewayAccess was not provided')
 const gatewayAccess = injectedGatewayAccess
+// Q1 select-to-activate: the composer "choose expert" entry is offered only when
+// the existing market.search RPC is available and this is a routed (non-embedded)
+// chat surface. No new RPC method or HTTP endpoint is introduced.
+const marketCatalog = inject(MARKET_CATALOG_KEY, null)
+const canChooseExpert = computed(() => Boolean(marketCatalog?.supports('market.search')) && !props.embedded)
+const expertPickerOpen = ref(false)
+// The composer affordance the picker popover anchors to (the landing chooser or
+// the mounted-expert chip); null only when opened without a trigger element.
+const expertPickerAnchor = ref<HTMLElement | null>(null)
 const deliveryIdentity = computed(() => gatewayAccess.deliveryIdentity)
 const gatewayConnectionState = computed(() => {
   if (gatewayAccess.availability === 'available') {
@@ -1359,7 +1383,7 @@ const artifactDocumentsStore = useArtifactDocumentsStore()
 const artifactImageLightbox = useArtifactImageLightbox()
 const platform = usePlatform()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { pushToast } = useToasts()
 const { confirm } = useConfirm()
 const projectWorkspaces = useProjectWorkspaces()
@@ -2339,6 +2363,18 @@ const {
 const composerDefaultModel = computed(() => defaultModelForAgent(
   isProvisionalDraftSession() ? draftAgentId() : agentIdFromSessionKey(sessionKey.value),
 ))
+
+// Mounted expert persona shown next to the composer controls. The agents.list
+// roster is the only source the GUI already reads, and an expert is registered
+// under its profession title at install time (agent_install.role_display_name),
+// so switching personas is reflected without an extra RPC.
+const mountedExpertAgentId = computed(() => (
+  isProvisionalDraftSession() ? draftAgentId() : agentIdFromSessionKey(sessionKey.value)
+))
+const mountedExpert = useMountedExpert(mountedExpertAgentId, { locale })
+const mountedExpertLabel = computed(() => mountedExpert.label.value)
+// The initial roster fetch is registered next to the live-phase watchers below:
+// optional persona metadata must not race the critical startup frames.
 
 const chatSessionModel = useChatSessionModel({
   directory: sessionDirectory,
@@ -3420,6 +3456,28 @@ watch(livePhase, (phase, previousPhase) => {
   ) return
   schedulePendingDrainAfterTerminal()
   flushDeferredPendingDrain()
+})
+// Optional persona metadata (agents.list) may start only once the critical
+// startup frames are queued: optionalSessionRpcAllowed opens only after
+// subscribe/snapshot/chat.history have been queued for admission. The phase
+// becoming 'loading' alone is too early on its own (the hint would race ahead
+// of the gateway's serial dispatch queue).
+// Draft surfaces have no session bootstrap: the chip resolves from the recents
+// roster/i18n cache, and the picker refreshes the live roster when it opens.
+watch(
+  [optionalSessionRpcAllowed, () => chatSessionBootstrap.historyPhase.value, sessionKey],
+  ([admitted, historyPhaseNow, key]) => {
+    if (admitted && historyPhaseNow !== 'idle' && key) void mountedExpert.load()
+  },
+)
+watch(mountedExpertAgentId, () => {
+  if (
+    optionalSessionRpcAllowed.value
+    && chatSessionBootstrap.historyPhase.value !== 'idle'
+    && sessionKey.value
+  ) {
+    void mountedExpert.load()
+  }
 })
 watch(activeWorkspaceStatus, (status, previousStatus) => {
   if (
@@ -7626,6 +7684,57 @@ async function chooseProjectPath(path: string) {
 function openProjectPicker() {
   if (!beginDraftProjectChoice()) return
   projectPickerOpen.value = true
+}
+
+// Expert/team entry. Two affordances land here: the landing chooser and the
+// clickable mounted-expert chip, so the picker is reachable from an existing
+// conversation as well. Choosing then opens a new draft instead of rewriting the
+// current history entry (see chooseExpertAgent).
+//
+// The clicked affordance travels with the emit so the picker can anchor its
+// popover to that exact button rather than centering a modal.
+function openExpertPicker(anchor: HTMLElement | null = null) {
+  if (!canChooseExpert.value) {
+    // The capability is negotiated asynchronously and drops while the gateway
+    // reconnects; a click in that window used to do nothing at all. Always say
+    // why the picker did not open instead of returning silently, and never open
+    // the dialog while its load path cannot work.
+    pushToast(t('chat.expertPicker.gatewayConnecting'), { tone: 'info' })
+    return
+  }
+  expertPickerAnchor.value = anchor
+  expertPickerOpen.value = true
+}
+
+// Footer hand-off from the picker: the full catalog lives on the market's expert
+// board, so close the popover and route there with the board preselected.
+function browseExpertMarket() {
+  expertPickerOpen.value = false
+  void Promise.resolve(router.push({ path: '/market', query: { kind: 'expert' } })).catch(() => {})
+}
+
+// The dialog is v-if'd on the same capability: if it disappears while open (the
+// gateway dropped its methods mid-flight) the user sees the reason instead of a
+// modal that vanishes on its own.
+watch(canChooseExpert, available => {
+  if (available || !expertPickerOpen.value) return
+  expertPickerOpen.value = false
+  pushToast(t('chat.expertPicker.gatewayConnecting'), { tone: 'info' })
+})
+
+// The picker emits the resolved agent id (already activated, or activated on
+// demand through the existing market.install). Switch the draft to it and refresh
+// the mounted-expert roster so the profession title reflects a just-activated agent.
+//
+// Replace only on the draft route itself, where there is no conversation to lose.
+// From a mounted conversation the switch pushes a new draft on top of the history
+// so Back returns to the session the picker was opened from; replacing there used
+// to swallow that history entry.
+async function chooseExpertAgent(agentId: string) {
+  expertPickerOpen.value = false
+  if (!agentId) return
+  goToDraft({ agentId, replace: isDraftRoute() })
+  await mountedExpert.refresh()
 }
 
 async function closeProjectDraft() {
