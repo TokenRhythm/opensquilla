@@ -91,6 +91,7 @@ from opensquilla.engine.runtime_recovery import (
     supports_reasoning_prefill_replay,
 )
 from opensquilla.engine.session_sanitize import (
+    _HISTORICAL_TOOL_RESULT_MAX_CHARS,
     SessionSanitizeResult,
     project_historical_tool_payloads,
     recoverable_tool_result_reference,
@@ -3125,7 +3126,7 @@ class Agent:
         return CompactionRequestContext(
             chat_config=chat_config.model_copy(deep=True),
             tools=tuple(tool.model_copy(deep=True) for tool in tools) if tools else None,
-            recoverable_reference_resolver=self._verified_tool_result_references,
+            recoverable_reference_resolver=self._historical_projection_references,
         )
 
     def _project_durable_consumer_final_request(
@@ -3274,7 +3275,7 @@ class Agent:
         thinking_enabled, _thinking_budget = self.config.resolve_thinking(active_user_message)
         preserve_reasoning_content = True
         history, _sanitize_result = sanitize_session_messages(history)
-        references = self._verified_tool_result_references(
+        references = self._historical_projection_references(
             limit_turns(history, self.config.max_history_turns),
         )
         history, _projection_result = project_historical_tool_payloads(
@@ -4207,13 +4208,12 @@ class Agent:
         return str(session_id), str(session_key), str(agent_id)
 
     @staticmethod
-    def _tool_result_record_matches_reference(
+    def _tool_result_record_digest_for_session(
         record: ToolResultRecord,
         *,
         session_id: str,
-        sha256: str,
-    ) -> bool:
-        """Verify a projection reference inside the active session bucket.
+    ) -> str | None:
+        """Return the stored digest for comparison with a projection's claimed SHA.
 
         ``session_key`` and ``agent_id`` on a Store record describe the writer;
         they are not a second authorization boundary. Direct children share the
@@ -4221,7 +4221,7 @@ class Agent:
         and ``retrieve_tool_result`` addresses the same bucket by ``session_id``.
         """
 
-        return bool(record.session_id == session_id and record.sha256 == sha256)
+        return record.sha256 if record.session_id == session_id else None
 
     @staticmethod
     def _provider_schema_has_tool_result_retrieval(
@@ -4229,9 +4229,21 @@ class Agent:
     ) -> bool:
         return bool(tools and any(tool.name == "retrieve_tool_result" for tool in tools))
 
+    def _historical_projection_references(
+        self,
+        messages: list[Message],
+    ) -> frozenset[tuple[str, str]]:
+        # The historical projector leaves short envelopes intact. Do not read
+        # their full snapshots or spend the bounded probes needed by larger ones.
+        return self._verified_tool_result_references(
+            messages, skip_up_to_chars=_HISTORICAL_TOOL_RESULT_MAX_CHARS,
+        )
+
     def _verified_tool_result_references(
         self,
         messages: list[Message],
+        *,
+        skip_up_to_chars: int = 0,
     ) -> frozenset[tuple[str, str]]:
         """Return references readable in this Agent's session with the claimed SHA."""
 
@@ -4243,36 +4255,34 @@ class Agent:
             return frozenset()
         store = ToolResultStore(store_dir)
         verified: set[tuple[str, str]] = set()
-        records_by_handle: dict[str, ToolResultRecord | None] = {}
+        # Retain only the digest proven by the session-scoped read, not the
+        # decompressed body. A forged claim must not poison a later valid one.
+        digests: dict[str, str | None] = {}
         for message in reversed(messages):
             if not isinstance(message.content, list):
                 continue
             for block in reversed(message.content):
                 if not isinstance(block, ContentBlockToolResult):
                     continue
-                if not isinstance(block.content, str):
+                if not isinstance(block.content, str) or len(block.content) <= skip_up_to_chars:
                     continue
                 reference = recoverable_tool_result_reference(block.content)
                 if reference is None or reference in verified:
                     continue
                 handle, sha256 = reference
-                if handle in records_by_handle:
-                    record = records_by_handle[handle]
-                else:
-                    if len(records_by_handle) >= _MAX_HISTORICAL_TOOL_RESULT_REFERENCE_PROBES:
+                if handle not in digests:
+                    if len(digests) >= _MAX_HISTORICAL_TOOL_RESULT_REFERENCE_PROBES:
                         return frozenset(verified)
                     try:
                         record = store.read(handle, session_id=session_id)
                     except Exception:  # noqa: BLE001 - stale references remain visible
-                        record = None
-                    records_by_handle[handle] = record
-                if record is None:
-                    continue
-                if self._tool_result_record_matches_reference(
-                    record,
-                    session_id=session_id,
-                    sha256=sha256,
-                ):
+                        digests[handle] = None
+                    else:
+                        digests[handle] = self._tool_result_record_digest_for_session(
+                            record, session_id=session_id,
+                        )
+                        del record
+                if digests[handle] == sha256:
                     verified.add(reference)
         return frozenset(verified)
 
@@ -4316,11 +4326,8 @@ class Agent:
                     )
                     next_content.append(block)
                     continue
-                if not self._tool_result_record_matches_reference(
-                    record,
-                    session_id=session_id,
-                    sha256=sha256,
-                ):
+                digest = self._tool_result_record_digest_for_session(record, session_id=session_id)
+                if digest != sha256:
                     logger.warning(
                         "tool_result_projection.restore_reference_mismatch",
                         tool_use_id=block.tool_use_id,
@@ -4588,6 +4595,7 @@ class Agent:
 
         replacements: dict[tuple[int, int], ContentBlockToolResult] = {}
         stored_handles: list[str] = []
+        before_tokens = total_tool_result_tokens
 
         hint_checkpoint = store.yield_projection_lock_if_due if store is not None else None
         batch = (
@@ -4598,51 +4606,50 @@ class Agent:
             for message_index, block_index, block, content, original_tokens in items:
                 if total_tool_result_tokens <= budget_tokens:
                     break
-                digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-                stored = self._store_tool_result_snapshot(
-                    content,
-                    tool_use_id=block.tool_use_id,
-                    tool_name=tool_name_by_use_id.get(block.tool_use_id, "tool"),
-                )
-                if stored is None and self.config.tool_result_store_dir:
-                    continue
-                if stored is not None:
-                    stored_handles.append(stored.handle)
                 head = content[:240]
                 tail = content[-240:] if len(content) > 240 else ""
                 omitted = max(0, len(content) - len(head) - len(tail))
-                handle_line = f"tool_result_handle: {stored.handle}\n" if stored is not None else ""
-                retrieve_hint = _TOOL_RESULT_RETRIEVE_HINT if stored is not None else ""
-                search_hints = (
-                    _tool_result_search_hints(content, checkpoint=hint_checkpoint)
-                    if stored is not None else ""
-                )
-                compacted = (
+                header = (
                     "[aggregate_tool_result_compacted]\n"
                     f"tool_use_id: {block.tool_use_id}\n"
                     f"original_chars: {len(content)}\n"
                     f"original_tokens_estimate: {original_tokens}\n"
-                    f"sha256: {digest}\n"
-                    f"{handle_line}"
-                    f"{retrieve_hint}"
-                    f"{search_hints}"
+                )
+                preview = (
                     f"omitted_chars: {omitted}\n"
                     f"preview_complete: {str(omitted == 0).lower()}\n"
                     "reason: older non-error tool result compacted for provider context budget.\n"
                     f"head:\n{head}"
                 )
                 if tail and tail != head:
-                    compacted += f"\n...\ntail:\n{tail}"
-                replacement: ContentBlockToolResult | None
-                replacement = ContentBlockToolResult(
+                    preview += f"\n...\ntail:\n{tail}"
+                # Skip obvious losses before doing any Store I/O. The handle,
+                # digest and diagnostic hints can only increase this lower bound.
+                if len(header) + len(_TOOL_RESULT_RETRIEVE_HINT) + len(preview) >= len(content):
+                    continue
+                stored = self._store_tool_result_snapshot(
+                    content,
                     tool_use_id=block.tool_use_id,
-                    content=compacted,
-                    is_error=block.is_error,
+                    tool_name=tool_name_by_use_id.get(block.tool_use_id, "tool"),
                 )
+                if stored is None:
+                    continue
+                compacted = (
+                    f"{header}sha256: {stored.sha256}\n"
+                    f"tool_result_handle: {stored.handle}\n"
+                    f"{_TOOL_RESULT_RETRIEVE_HINT}"
+                    f"{_tool_result_search_hints(content, checkpoint=hint_checkpoint)}"
+                    f"{preview}"
+                )
+                replacement_tokens = _tool_result_budget_tokens(compacted)
+                if len(compacted) >= len(content) or replacement_tokens >= original_tokens:
+                    continue
+                stored_handles.append(stored.handle)
+                replacement: ContentBlockToolResult | None
+                replacement = block.model_copy(update={"content": compacted})
                 replacements[(message_index, block_index)] = replacement
                 self._freeze_provider_tool_result_projection(replacement)
-                replacement_tokens = _tool_result_budget_tokens(compacted)
-                total_tool_result_tokens -= max(0, original_tokens - replacement_tokens)
+                total_tool_result_tokens -= original_tokens - replacement_tokens
 
         if not replacements:
             return messages
@@ -4668,25 +4675,8 @@ class Agent:
                 message.model_copy(update={"content": next_content})
             )
 
-        before_tokens = sum(
-            _tool_result_budget_tokens(
-                block.content if isinstance(block.content, str) else str(block.content)
-            )
-            for _message_index, _block_index, block in tool_result_refs
-        )
-        after_tokens = 0
-        for message in compacted_messages:
-            if not isinstance(message.content, list):
-                continue
-            for block in message.content:
-                if isinstance(block, ContentBlockToolResult):
-                    content = (
-                        block.content if isinstance(block.content, str) else str(block.content)
-                    )
-                    after_tokens += _tool_result_budget_tokens(content)
-        saved_tokens = max(0, before_tokens - after_tokens)
-        if saved_tokens == 0 and replacements:
-            saved_tokens = 1
+        after_tokens = total_tool_result_tokens
+        saved_tokens = before_tokens - after_tokens
 
         self.config.metadata["tool_aggregate_projection_applied"] = True
         self.config.metadata["tool_aggregate_projection_calls"] = (
@@ -4952,7 +4942,9 @@ class Agent:
         max_preview_chars = max(0, int(max_preview_chars))
         if max_preview_chars > 0:
             max_preview_chars = max(1, min(max_preview_chars, 4_000))
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if len(content) <= max_preview_chars:
+            # Including the whole body plus a retrieval envelope cannot save space.
+            return None
         stored = self._store_tool_result_snapshot(
             content,
             tool_use_id=tool_use_id,
@@ -4966,9 +4958,6 @@ class Agent:
         if max_preview_chars <= 0:
             head = ""
             tail = ""
-        elif len(content) <= max_preview_chars:
-            head = content
-            tail = ""
         else:
             head_chars = max(1, int(max_preview_chars * 0.65))
             tail_chars = max(0, max_preview_chars - head_chars)
@@ -4980,7 +4969,7 @@ class Agent:
             f"tool: {tool_name}\n"
             f"tool_use_id: {tool_use_id}\n"
             f"original_chars: {len(content)}\n"
-            f"sha256: {digest}\n"
+            f"sha256: {stored.sha256}\n"
             f"{handle_line}"
             f"{retrieve_hint}"
             f"{search_hints}"
@@ -6232,7 +6221,7 @@ class Agent:
             self.config.max_history_turns,
         )
         recoverable_references = await asyncio.to_thread(
-            self._verified_tool_result_references,
+            self._historical_projection_references,
             verification_history,
         )
         sanitized_history, historical_projection_result = project_historical_tool_payloads(
@@ -7776,7 +7765,7 @@ class Agent:
 
                         self._compaction_request_context = CompactionRequestContext(
                             chat_config=call_chat_cfg.model_copy(deep=True),
-                            recoverable_reference_resolver=self._verified_tool_result_references,
+                            recoverable_reference_resolver=self._historical_projection_references,
                             tools=(
                                 tuple(
                                     tool.model_copy(deep=True) for tool in provider_tools_for_call

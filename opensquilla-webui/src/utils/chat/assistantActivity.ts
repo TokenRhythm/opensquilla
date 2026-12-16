@@ -951,7 +951,7 @@ function clusterKey(
 }
 
 function makeCluster(
-  call: ChatToolCallRenderItem,
+  calls: ChatToolCallRenderItem[],
   semantic: ActivitySemantic,
   state: AssistantActivityClusterState,
   lifecycle: AssistantActivityLifecycle,
@@ -959,28 +959,18 @@ function makeCluster(
   const isCurrentLifecycle = lifecycle === 'working' || lifecycle === 'answering'
   const isCurrent = isCurrentLifecycle && (state === 'running' || state === 'pending')
   return {
-    key: clusterKey(semantic, call),
+    key: clusterKey(semantic, calls[0]),
     purpose: codeDescriptor(
       isCurrent ? RUNNING_PURPOSE_CODES[semantic.purpose] : semantic.purpose,
-      { count: 1 },
+      { count: calls.length },
     ),
-    footprint: footprintDescriptor(semantic, [call]),
+    footprint: footprintDescriptor(semantic, calls),
     state,
     isCurrent,
     isFailure: state === 'failed',
-    callCount: 1,
-    calls: [call],
+    callCount: calls.length,
+    calls,
   }
-}
-
-function appendCall(
-  cluster: AssistantActivityCluster,
-  call: ChatToolCallRenderItem,
-): void {
-  cluster.calls.push(call)
-  cluster.callCount += 1
-  cluster.purpose = codeDescriptor(cluster.purpose.code, { count: cluster.callCount })
-  cluster.footprint = footprintDescriptor(callSemantic(cluster.calls[0]), cluster.calls)
 }
 
 function summarizeCodes<Code extends string>(
@@ -1301,8 +1291,8 @@ function projectStatusSteps(
 
 /**
  * Build a deterministic, presentation-neutral activity model from an ordered
- * timeline. Only stable localization codes and numeric parameters are derived;
- * display labels, command text, paths, inputs, and results are never parsed.
+ * timeline. File targets are parsed only for counting within a cluster.
+ * Summary descriptors contain only localization codes and numeric parameters.
  */
 export function projectAssistantActivityTimeline(
   timeline: ChatStreamTimelineItem[],
@@ -1310,35 +1300,39 @@ export function projectAssistantActivityTimeline(
 ): AssistantActivityTimelineProjection {
   const lifecycle = options.lifecycle ?? 'settled'
   const activityClusters: AssistantActivityCluster[] = []
-  let mergeTarget: AssistantActivityCluster | null = null
+  let pending: { semantic: ActivitySemantic, calls: ChatToolCallRenderItem[] } | null = null
+
+  // Finalize the current run once, including the live tail of this projection.
+  function flushCompleted() {
+    if (!pending) return
+    activityClusters.push(makeCluster(pending.calls, pending.semantic, 'complete', lifecycle))
+    pending = null
+  }
 
   for (const item of timeline) {
     if (item.type !== 'tool-group') {
-      mergeTarget = null
+      flushCompleted()
       continue
     }
 
     for (const call of item.group.calls) {
       const semantic = callSemantic(call)
       const state = callState(call)
-      const mergeSemantic = mergeTarget?.calls[0]
-        ? callSemantic(mergeTarget.calls[0])
-        : null
-      const canMerge = state === 'complete'
-        && mergeTarget?.state === 'complete'
-        && mergeTarget.purpose.code === semantic.purpose
-        && mergeSemantic?.footprintKind === semantic.footprintKind
-
-      if (canMerge && mergeTarget) {
-        appendCall(mergeTarget, call)
-        continue
+      if (state !== 'complete') {
+        flushCompleted()
+        activityClusters.push(makeCluster([call], semantic, state, lifecycle))
+      } else if (
+        pending && pending.semantic.purpose === semantic.purpose
+        && pending.semantic.footprintKind === semantic.footprintKind
+      ) {
+        pending.calls.push(call)
+      } else {
+        flushCompleted()
+        pending = { semantic, calls: [call] }
       }
-
-      const cluster = makeCluster(call, semantic, state, lifecycle)
-      activityClusters.push(cluster)
-      mergeTarget = state === 'complete' ? cluster : null
     }
   }
+  flushCompleted()
 
   const currentCluster = [...activityClusters].reverse().find(cluster => cluster.isCurrent)
   const statusSteps = projectStatusSteps(

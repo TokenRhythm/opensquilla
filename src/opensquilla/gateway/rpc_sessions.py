@@ -1664,57 +1664,65 @@ async def _bootstrap_agent_identity(ctx: RpcContext, agent_id: str) -> dict[str,
     return payload
 
 
-def _normalize_workspace_display_path(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text:
-        return None
-    try:
-        return str(Path(text).expanduser().resolve(strict=False))
-    except (OSError, RuntimeError, ValueError):
-        return text
+class _SessionListWorkspaces:
+    """Display paths for one list request. Never reuse for execution or across requests."""
+
+    def __init__(self, config: Any) -> None:
+        self.config = config
+        self.default = str(default_workspace_dir())
+        self._agents: dict[str, str] = {}
+        self._paths: dict[str, Path | None] = {}
+
+    def agent_dir(self, agent_id: str) -> str:
+        if agent_id not in self._agents:
+            self._agents[agent_id] = str(resolve_agent_workspace_dir(agent_id, self.config)).strip()
+        return self._agents[agent_id]
+
+    def resolve(self, text: str) -> Path | None:
+        if text not in self._paths:
+            try:
+                self._paths[text] = Path(text).expanduser().resolve(strict=False)
+            except (OSError, RuntimeError, ValueError):
+                self._paths[text] = None
+        return self._paths[text]
 
 
-def _same_workspace_path(left: str, right: str | Path) -> bool:
-    try:
-        return Path(left).expanduser().resolve(strict=False) == Path(right).expanduser().resolve(
-            strict=False
-        )
-    except (OSError, RuntimeError, ValueError):
-        return str(left).rstrip("/\\") == str(right).rstrip("/\\")
-
-
-def _is_default_opensquilla_workspace(workspace: str) -> bool:
-    return _same_workspace_path(workspace, default_workspace_dir())
-
-
-def _workspace_metadata_for_session(session: Any, config: Any) -> dict[str, str]:
+def _workspace_metadata_for_session(
+    session: Any, workspaces: _SessionListWorkspaces,
+) -> dict[str, str]:
     origin = getattr(session, "origin", None)
     origin_map = origin if isinstance(origin, dict) else {}
     context_payload = origin_map.get(RUN_CONTEXT_ORIGIN_KEY)
     workspace = context_payload.get("workspace") if isinstance(context_payload, dict) else None
-    workspace_path = _normalize_workspace_display_path(workspace)
-
     binding = getattr(session, "execution_workspace", None)
-    if binding is not None and not getattr(session, "workspace_id", None):
+    bound = binding is not None and not getattr(session, "workspace_id", None)
+    if bound:
         from opensquilla.execution_workspaces import normalize_execution_workspace
 
         try:
-            # Listing metadata must not probe the filesystem. A missing task
-            # directory still belongs to this task; execution validates it later.
+            # Retain the binding's original spelling even if its directory is
+            # unavailable. Execution validates the binding separately.
             workspace_path = normalize_execution_workspace(binding)["root"]
         except ProjectWorkspaceStateError:
             return {}
+    else:
+        workspace_path = workspace.strip() if isinstance(workspace, str) else ""
 
-    if workspace_path is None:
+    if not workspace_path:
         session_key = str(getattr(session, "session_key", "") or "")
         agent_id = _effective_agent_id_for_session(session, session_key)
-        workspace_path = _normalize_workspace_display_path(
-            str(resolve_agent_workspace_dir(agent_id, config))
-        )
+        workspace_path = workspaces.agent_dir(agent_id)
+        if not workspace_path:
+            return {}
 
-    if workspace_path is None or _is_default_opensquilla_workspace(workspace_path):
+    resolved = workspaces.resolve(workspace_path)
+    default = workspaces.resolve(workspaces.default)
+    if resolved is not None and not bound:
+        workspace_path = str(resolved)
+    if resolved is not None and default is not None:
+        if resolved == default:
+            return {}
+    elif workspace_path.rstrip("/\\") == workspaces.default.rstrip("/\\"):
         return {}
 
     label = Path(workspace_path).name or workspace_path
@@ -2816,6 +2824,7 @@ async def _handle_sessions_list(params: dict | None, ctx: RpcContext) -> dict:
             entry_counts = {}
 
     result = []
+    workspaces = _SessionListWorkspaces(ctx.config)
     for s in sessions:
         # Fetch entry count for metadata
         entry_count = entry_counts.get(s.session_id, 0)
@@ -2884,7 +2893,7 @@ async def _handle_sessions_list(params: dict | None, ctx: RpcContext) -> dict:
             title=row.get("title") or row.get("display_name"),
             run_status=row.get("runStatus"),
         )
-        row.update(_workspace_metadata_for_session(s, ctx.config))
+        row.update(_workspace_metadata_for_session(s, workspaces))
         result.append(row)
 
     payload = {"sessions": result, "count": len(result), "ts": now_ms}

@@ -1305,6 +1305,32 @@ describe('projectAssistantActivityTimeline', () => {
     expect(JSON.stringify(projection.footprintSummary)).not.toContain('/private/project')
   })
 
+  it('parses each file input once per projection and handles a late malformed input', () => {
+    const calls = Array.from({ length: 100 }, (_, i) => call(`edit-${i}`, {
+      name: 'edit_file',
+      inputRaw: JSON.stringify({ path: `file-${i % 10}.ts`, content: 'x'.repeat(4096) }),
+    }))
+    const timeline = [toolGroup(calls.slice(0, 50)), toolGroup(calls.slice(50))]
+    const parse = vi.spyOn(JSON, 'parse')
+    try {
+      const live = projectAssistantActivityTimeline(timeline, { lifecycle: 'working' })
+      expect(parse).toHaveBeenCalledTimes(calls.length)
+      expect(live.activityClusters).toHaveLength(1)
+      expect(live.activityClusters[0]?.footprint).toEqual({
+        code: 'chat.activity.footprint.files', params: { count: 10 },
+      })
+    } finally {
+      parse.mockRestore()
+    }
+    const updated = projectAssistantActivityTimeline([
+      ...timeline,
+      toolGroup([call('partial', { name: 'edit_file', inputRaw: '{"path":' })]),
+    ])
+    expect(updated.activityClusters[0]?.footprint).toEqual({
+      code: 'chat.activity.footprint.fileOperations', params: { count: 101 },
+    })
+  })
+
   it('counts unstructured file work as operations rather than invented files', () => {
     const projection = projectAssistantActivityTimeline([
       toolGroup([

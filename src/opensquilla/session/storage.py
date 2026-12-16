@@ -1226,6 +1226,13 @@ CREATE INDEX IF NOT EXISTS idx_agent_tasks_session_status
 ON agent_tasks(session_key, status)
 """
 
+# A reverse scan within one session reads created_at DESC, rowid DESC.
+# Keep rowid as the implicit tie-breaker, with no intervening status column.
+_CREATE_IDX_AGENT_TASKS_SESSION_CREATED = """
+CREATE INDEX IF NOT EXISTS idx_agent_tasks_session_created
+ON agent_tasks(session_key, created_at)
+"""
+
 _CREATE_IDX_AGENT_TASKS_STATUS_UPDATED = """
 CREATE INDEX IF NOT EXISTS idx_agent_tasks_status_updated
 ON agent_tasks(status, updated_at)
@@ -2975,6 +2982,11 @@ class SessionStorage:
         await self._conn.execute(_CREATE_AGENT_TASKS)
         await self._conn.execute(_CREATE_IDX_AGENT_TASKS_SESSION_STATUS)
         await self._conn.execute(_CREATE_IDX_AGENT_TASKS_STATUS_UPDATED)
+        # Sparse legacy recovery databases may have no creation timestamps.
+        async with self._conn.execute("PRAGMA table_info(agent_tasks)") as cur:
+            task_columns = {row[1] for row in await cur.fetchall()}
+        if "created_at" in task_columns:
+            await self._conn.execute(_CREATE_IDX_AGENT_TASKS_SESSION_CREATED)
         await self._conn.execute(_CREATE_ACTIVATION_PERMITS)
         await self._conn.execute(_CREATE_IDX_ACTIVATION_PERMITS_STATE)
         await self._conn.execute(_CREATE_SESSION_READ_RECOVERY_RECEIPTS)

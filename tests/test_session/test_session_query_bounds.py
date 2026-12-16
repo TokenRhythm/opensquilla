@@ -136,6 +136,45 @@ async def test_directory_tasks_filter_inside_recent_window_before_fetch(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_directory_tasks_use_recency_index_after_reopening_existing_store(
+    tmp_path, monkeypatch,
+):
+    path = str(tmp_path / "sessions.db")
+    key = "agent:main:webchat:long-history"
+    async with SessionStorage(path) as storage:
+        await seed_tasks(storage, [key], 1000)
+        await storage.conn.execute("DROP INDEX IF EXISTS idx_agent_tasks_session_created")
+
+    async with SessionStorage(path) as storage:
+        async with storage.conn.execute(
+            "EXPLAIN QUERY PLAN SELECT rowid, created_at, status FROM agent_tasks "
+            "WHERE session_key = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (key, 100),
+        ) as cur:
+            plan = " ".join(row[3] for row in await cur.fetchall())
+        assert "idx_agent_tasks_session_created" in plan
+        assert "TEMP B-TREE" not in plan
+
+        # Check the real query too. Its outer sort over the bounded rows is allowed.
+        queries = []
+        connection_class = type(storage.conn)
+        execute = connection_class.execute
+
+        def record_query(connection, sql, parameters=()):
+            if "FROM agent_tasks" in sql:
+                queries.append((sql, parameters))
+            return execute(connection, sql, parameters)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection_class, "execute", record_query)
+            tasks = await storage.list_session_directory_tasks([key])
+        assert [task.task_id for task in tasks[key]] == [f"{key}-0999"]
+        [(sql, parameters)] = queries
+        async with storage.conn.execute("EXPLAIN QUERY PLAN " + sql, parameters) as cur:
+            assert any("idx_agent_tasks_session_created" in row[3] for row in await cur.fetchall())
+
+
+@pytest.mark.asyncio
 async def test_directory_tasks_respect_read_deadline(tmp_path):
     key = "agent:main:webchat:directory"
     async with SessionStorage(str(tmp_path / "sessions.db")) as storage:
