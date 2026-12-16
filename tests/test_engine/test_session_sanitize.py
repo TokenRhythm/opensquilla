@@ -643,6 +643,59 @@ def test_historical_reference_verification_bounds_unique_store_reads(
 
 
 @pytest.mark.asyncio
+async def test_run_turn_skips_short_references_without_spending_probe_budget(
+    tmp_path, monkeypatch,
+) -> None:
+    provider = CapturingProvider()
+    agent = _recoverable_projection_agent(tmp_path, provider=provider)
+    store = ToolResultStore(tmp_path / "tool-results")
+    messages = []
+    originals = []
+    handles = []
+    for index, size in enumerate((4097, 4096, 224)):
+        tool_id = f"call-{index}"
+        record = store.write(
+            f"raw-{index}", tool_use_id=tool_id, tool_name="execute_code",
+            session_id="session-1", session_key="agent:main:session-1", agent_id="main",
+        )
+        handles.append(record.handle)
+        body = (
+            f"[tool_result_projection]\ntool_result_handle: {record.handle}\n"
+            f"sha256: {record.sha256}\n"
+        ).ljust(size, "x")
+        originals.append(body)
+        messages.extend([
+            Message(role="assistant", content=[
+                ContentBlockToolUse(id=tool_id, name="execute_code", input={}),
+            ]),
+            Message(role="user", content=[
+                ContentBlockToolResult(tool_use_id=tool_id, content=body),
+            ]),
+        ])
+    agent.set_history(messages)
+    reads = []
+    read = ToolResultStore.read
+
+    def counted_read(self, handle, *, session_id):
+        reads.append(handle)
+        return read(self, handle, session_id=session_id)
+
+    monkeypatch.setattr(ToolResultStore, "read", counted_read)
+    monkeypatch.setattr("opensquilla.engine.agent._MAX_HISTORICAL_TOOL_RESULT_REFERENCE_PROBES", 1)
+    events = [event async for event in agent.run_turn("continue")]
+    assert any(event.kind == "done" for event in events)
+    assert reads == [handles[0]]
+    projected = [
+        block.content for message in provider.calls[0]["messages"]
+        if isinstance(message.content, list) for block in message.content
+        if isinstance(block, ContentBlockToolResult)
+    ]
+    assert projected[1:] == originals[1:]
+    assert len(projected[0]) < len(originals[0])
+    assert handles[0] in projected[0]
+
+
+@pytest.mark.asyncio
 async def test_run_turn_verifies_only_retained_history_turns(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,
@@ -668,7 +721,7 @@ async def test_run_turn_verifies_only_retained_history_turns(
         verified_messages.extend(messages)
         return frozenset()
 
-    monkeypatch.setattr(agent, "_verified_tool_result_references", capture_verification)
+    monkeypatch.setattr(agent, "_historical_projection_references", capture_verification)
 
     events = [event async for event in agent.run_turn("continue")]
 
@@ -1173,12 +1226,104 @@ def test_agent_provider_backstop_preserves_historical_exec_source_context(
     assert "tool_provider_guard_projection_applied" not in agent.config.metadata
 
 
+@pytest.mark.parametrize("missing", ["directory", "scope"])
+def test_aggregate_projection_requires_recoverable_snapshot(tmp_path, missing) -> None:
+    agent = _recoverable_projection_agent(tmp_path, context_window_tokens=128_000)
+    if missing == "directory":
+        agent.config.tool_result_store_dir = None
+    else:
+        agent.config.tool_result_store_session_id = None
+        agent.config.tool_result_store_session_key = None
+        agent.config.tool_result_store_agent_id = None
+        assert agent._tool_result_store_scope() is None
+
+    bodies = [f"{i:04}" + "x" * 3996 for i in range(50)]
+    messages = [
+        Message(role="user", content=[ContentBlockToolResult(tool_use_id=str(i), content=body)])
+        for i, body in enumerate(bodies)
+    ]
+    projected = agent._compact_aggregate_tool_results_for_provider(messages)
+    assert [message.content[0].content for message in projected] == bodies
+    assert not agent._provider_tool_result_frozen_overrides
+    assert not agent.config.metadata.get("tool_aggregate_projection_applied")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("window", "count"), [(64_000, 80), (200_000, 250)])
+async def test_aggregate_projection_never_expands_short_results(
+    tmp_path, monkeypatch, window, count,
+) -> None:
+    provider = CapturingProvider()
+    agent = _recoverable_projection_agent(
+        tmp_path, provider=provider, context_window_tokens=window, tool_names=("execute_code",),
+    )
+    bodies = [f"out{i:04}\n" + ("x" * 800) for i in range(count)]
+    messages = []
+    for i, body in enumerate(bodies):
+        tool_id = f"tool-{i:04}"
+        messages.extend([
+            Message(role="assistant", content=[
+                ContentBlockToolUse(id=tool_id, name="execute_code", input={}),
+            ]),
+            Message(role="user", content=[
+                ContentBlockToolResult(tool_use_id=tool_id, content=body),
+            ]),
+        ])
+    agent.set_history(messages)
+    writes = []
+    write = ToolResultStore.write
+
+    def counted_write(self, content, **kwargs):
+        writes.append(kwargs["tool_use_id"])
+        return write(self, content, **kwargs)
+
+    monkeypatch.setattr(ToolResultStore, "write", counted_write)
+    events = [event async for event in agent.run_turn("continue")]
+    assert any(event.kind == "done" for event in events)
+    assert writes == []
+    assert [
+        block.content for message in provider.calls[0]["messages"]
+        if isinstance(message.content, list) for block in message.content
+        if isinstance(block, ContentBlockToolResult)
+    ] == bodies
+    assert not agent._provider_tool_result_frozen_overrides
+    assert not agent.config.metadata.get("tool_aggregate_projection_applied")
+    assert agent.config.metadata.get("tool_aggregate_projection_tokens_saved", 0) == 0
+
+
+def test_aggregate_projection_counts_only_recoverable_net_savings(tmp_path) -> None:
+    agent = _recoverable_projection_agent(
+        tmp_path, context_window_tokens=1200, tool_result_provider_request_max_chars=100_000,
+    )
+    # The variable search hints make an otherwise viable preview exceed its input.
+    diagnostic = "".join(f"error {i} " + "e" * 130 + "\n" for i in range(12))
+    bodies = ["tiny", diagnostic, "old\n" + "x" * 4000, "recent" * 500, "latest" * 500]
+    messages = [
+        Message(role="user", content=[ContentBlockToolResult(tool_use_id=str(i), content=body)])
+        for i, body in enumerate(bodies)
+    ]
+    projected = agent._compact_aggregate_tool_results_for_provider(messages)
+    results = [message.content[0].content for message in projected]
+    assert results[:2] == bodies[:2]
+    assert results[3:] == bodies[3:]
+    assert set(agent._provider_tool_result_frozen_overrides) == {"2"}
+    handle, digest = recoverable_tool_result_reference(results[2])
+    record = ToolResultStore(tmp_path / "tool-results").read(handle, session_id="session-1")
+    assert record.content == bodies[2] and record.sha256 == digest
+    before = sum(len(body) // 4 for body in bodies)
+    after = sum(len(body) // 4 for body in results)
+    assert 0 < before - after == agent.config.metadata["tool_aggregate_projection_tokens_saved"]
+    assert agent.config.metadata["tool_aggregate_projection_tokens_before"] == before
+    assert agent.config.metadata["tool_aggregate_projection_tokens_after"] == after
+
+
 def test_agent_aggregate_tool_result_budget_uses_total_not_single_result_size(
     tmp_path,
 ) -> None:
+    # Each individual result fits the budget and is larger than its envelope.
     agent = _recoverable_projection_agent(
         tmp_path,
-        context_window_tokens=1200,
+        context_window_tokens=3200,
     )
     messages: list[Message] = []
     for index in range(5):
@@ -1196,7 +1341,7 @@ def test_agent_aggregate_tool_result_budget_uses_total_not_single_result_size(
                     content=[
                         ContentBlockToolResult(
                             tool_use_id=tool_id,
-                            content=f"chunk {index}\n" + ("x" * 800),
+                            content=f"chunk {index}\n" + ("x" * 1600),
                             is_error=False,
                         )
                     ],
@@ -1257,7 +1402,7 @@ def test_agent_aggregate_projection_preserves_historical_read_file_source_contex
                     content=[
                         ContentBlockToolResult(
                             tool_use_id=tool_id,
-                            content=f"chunk {index}\n" + ("x" * 800),
+                            content=f"chunk {index}\n" + ("x" * 1600),
                             is_error=False,
                         )
                     ],

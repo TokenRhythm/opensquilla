@@ -1984,6 +1984,66 @@ class TestSessionsList:
         assert row["workspaceDisplayPath"] == str(workspace)
 
     @pytest.mark.asyncio
+    async def test_list_resolves_shared_paths_once_per_request(
+        self, dispatcher, tmp_path, monkeypatch,
+    ):
+        default = tmp_path / "default"
+        shared = tmp_path / "shared"
+        monkeypatch.setattr(rpc_sessions, "default_workspace_dir", lambda: default)
+        sessions = [
+            FakeSession(session_key=f"agent:main:webchat:{i}", session_id=str(i))
+            for i in range(20)
+        ]
+        sessions[-1].origin = {RUN_CONTEXT_ORIGIN_KEY: {"workspace": str(default)}}
+        ctx = make_ctx(
+            session_manager=FakeSessionManager(sessions),
+            config=GatewayConfig(workspace_dir=str(shared)),
+        )
+        calls = []
+        resolve = Path.resolve
+
+        def resolve_path(path, strict=False):
+            if path in (default, shared):
+                calls.append(path)
+                return target if path == shared else default
+            return resolve(path, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve_path)
+        params = {"view": "session-list-v1", "limit": 200, "includeTasks": False}
+        for target in (tmp_path / "first", tmp_path / "second"):
+            calls.clear()
+            result = await dispatcher.dispatch("page", "sessions.list", params, ctx)
+            assert result.ok
+            assert calls.count(shared) == calls.count(default) == 1
+            rows = result.payload["sessions"]
+            assert len(rows) == 20
+            assert all(row["workspace"] == str(target) for row in rows[:-1])
+            assert "workspace" not in rows[-1]
+
+    def test_list_workspace_resolution_isolates_agents_and_falls_back_on_errors(
+        self, tmp_path, monkeypatch,
+    ):
+        root = tmp_path / "team"
+        ops = root / "agents" / "ops"
+        resolved = tmp_path / "resolved"
+        calls = []
+
+        def resolve_path(path, strict=False):
+            calls.append(path)
+            if path == ops:
+                raise OSError("unavailable workspace")
+            return resolved if path == root else path
+
+        workspaces = rpc_sessions._SessionListWorkspaces(GatewayConfig(workspace_dir=str(root)))
+        monkeypatch.setattr(Path, "resolve", resolve_path)
+        for agent, expected in (("main", resolved), ("ops", ops), ("ops", ops)):
+            # The canonical key wins over an old row's stale main agent id.
+            session = FakeSession(session_key=f"agent:{agent}:webchat:task", agent_id="main")
+            row = rpc_sessions._workspace_metadata_for_session(session, workspaces)
+            assert row["workspace"] == str(expected)
+        assert calls.count(ops) == 1
+
+    @pytest.mark.asyncio
     async def test_list_uses_explicit_config_workspace(self, dispatcher, tmp_path):
         workspace = tmp_path / "project-beta"
         workspace.mkdir()
@@ -2057,7 +2117,8 @@ class TestSessionsList:
             origin={RUN_CONTEXT_ORIGIN_KEY: {"workspace": str(tmp_path / "old-shared")}},
         )
 
-        assert rpc_sessions._workspace_metadata_for_session(session, GatewayConfig()) == {}
+        workspaces = rpc_sessions._SessionListWorkspaces(GatewayConfig())
+        assert rpc_sessions._workspace_metadata_for_session(session, workspaces) == {}
 
     @pytest.mark.asyncio
     async def test_list_keeps_default_opensquilla_workspace_flat(
