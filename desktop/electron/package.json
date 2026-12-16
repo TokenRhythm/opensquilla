@@ -125,6 +125,7 @@
   "overrides": {
     "glob": "14.0.9",
     "minimatch": "11.0.12",
+    "semver@7": "7.8.6",
     "tar": "8.1.7",
     "global-agent@3.0.0": {
       "roarr": {
