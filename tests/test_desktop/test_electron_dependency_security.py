@@ -62,6 +62,20 @@ def test_all_locked_parser_and_session_copies_include_security_fixes(
     assert all(version >= minimum for version in versions), (name, versions)
 
 
+def test_electron_semver_floors_cover_runtime_and_build_dependencies() -> None:
+    copies = {
+        path: package
+        for path, package in _packages().items()
+        if path == "node_modules/semver" or path.endswith("/node_modules/semver")
+    }
+    assert any(package.get("dev") is not True for package in copies.values())
+    # tiny-async-pool and the builder's @electron/get still use 5.x and 6.x.
+    floors = {5: (5, 7, 3), 6: (6, 3, 2)}
+    for path, package in copies.items():
+        version = _version_tuple(package["version"])
+        assert version >= floors.get(version[0], (7, 8, 6)), (path, version)
+
+
 def test_undici_security_floors_preserve_supported_parent_major_versions() -> None:
     versions = [
         _version_tuple(package["version"])
