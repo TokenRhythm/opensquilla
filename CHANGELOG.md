@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Optional Context.dev Highlights web search through existing search configuration, tools, and onboarding.
+
 ## [0.5.8] - 2026-11-05
 
 ### Added

@@ -17,6 +17,7 @@ Runtime-supported providers in this build include:
 - Alibaba Cloud IQS
 - Bocha
 - Brave Search
+- Context.dev
 - DuckDuckGo
 - Tavily
 - Exa
@@ -52,6 +53,21 @@ export BRAVE_SEARCH_API_KEY="..."
 opensquilla configure search --search-provider brave --api-key-env BRAVE_SEARCH_API_KEY
 ```
 
+Context.dev:
+
+```sh
+export CONTEXT_DEV_API_KEY="..."
+opensquilla configure search --search-provider context --api-key-env CONTEXT_DEV_API_KEY
+```
+
+Context requests query-relevant Highlights by default and labels description-only
+results when Highlights are unavailable. It does not fetch full pages. API calls
+consume Context credits; reported credits are measured when provided, and
+no USD price is inferred. Context has the lowest keyed priority in automatic
+general/technical searches; use `--provider context` to select it explicitly.
+Recency uses the existing query-hint diagnostic rather than a server-side date
+filter; domain constraints are applied by the existing result filter.
+
 Tavily:
 
 ```sh
@@ -73,7 +89,7 @@ export IQS_SEARCH_API_KEY="..."
 opensquilla configure search --search-provider iqs --api-key-env IQS_SEARCH_API_KEY
 ```
 
-In configuration files, `search_provider` can be `"duckduckgo", "bocha", "brave", "iqs", "tavily", or "exa"`.
+In configuration files, `search_provider` can be `"duckduckgo", "bocha", "brave", "context", "iqs", "tavily", or "exa"`.
 It identifies the provider tied to `search_api_key` and
 `search_api_key_env`; automatic searches without `--provider` still rank all
 available providers by mode, recency needs, and provider capabilities. Use
@@ -106,7 +122,7 @@ Configuration matrix:
   the runtime uses that provider when it is available and can still use DuckDuckGo
   for no-key fallback paths.
 - **all-key**: expose `BOCHA_SEARCH_API_KEY`, `BRAVE_SEARCH_API_KEY`,
-  `IQS_SEARCH_API_KEY`, `TAVILY_API_KEY`, and `EXA_API_KEY`; runtime selection
+  `CONTEXT_DEV_API_KEY`, `IQS_SEARCH_API_KEY`, `TAVILY_API_KEY`, and `EXA_API_KEY`; runtime selection
   ranks providers by mode, recency needs, and provider capabilities unless the
   request names an explicit provider.
 

@@ -43,6 +43,7 @@ class SearchProviderSetupSpec:
 _SEARCH_PROVIDER_LABELS: dict[str, str] = {
     "bocha": "Bocha",
     "brave": "Brave Search",
+    "context": "Context.dev",
     "duckduckgo": "DuckDuckGo",
     "iqs": "Alibaba Cloud IQS",
     "tavily": "Tavily",

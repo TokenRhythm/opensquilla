@@ -88,7 +88,7 @@ def response_measurement(
     request_id = data.get("request_id") or data.get("requestId") or data.get("generation_id")
     response_headers = {str(k).lower(): v for k, v in (headers or {}).items()}
     request_id = request_id or response_headers.get("request-id")
-    if isinstance(request_id, str) and len(request_id) <= 256:
+    if provider != "context" and isinstance(request_id, str) and len(request_id) <= 256:
         metadata["provider_request_id"] = request_id
     meters = [replace(m, dimensions={**m.dimensions, **metadata}) for m in requested_meters]
     settlement = None
@@ -178,6 +178,15 @@ def response_measurement(
             reason_code="provider_response",
             **settlement_fx_evidence(currency, "1"),
         )
+    if provider == "context" and operation == "web_search":
+        key_metadata = data.get("key_metadata")
+        if isinstance(key_metadata, Mapping) and "credits_consumed" in key_metadata:
+            meters.append(
+                _provider_meter(
+                    "search_credits", "credit", key_metadata["credits_consumed"],
+                    dimensions=metadata,
+                )
+            )
     if provider == "tavily" and "credits" in usage:
         meters.append(
             _provider_meter("search_credits", "credit", usage["credits"], dimensions=metadata)

@@ -18,6 +18,12 @@ _provider_specs: dict[str, SearchProviderSpec] = {
         env_key="BRAVE_SEARCH_API_KEY",
         capabilities=frozenset({"web", "freshness"}),
     ),
+    "context": SearchProviderSpec(
+        provider_id="context",
+        requires_api_key=True,
+        env_key="CONTEXT_DEV_API_KEY",
+        capabilities=frozenset({"web", "content"}),
+    ),
     "duckduckgo": SearchProviderSpec(
         provider_id="duckduckgo",
         capabilities=frozenset({"web", "no_key"}),

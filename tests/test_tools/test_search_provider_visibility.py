@@ -15,11 +15,14 @@ from opensquilla.search.types import SearchProviderSpec
 from opensquilla.tools.registry import ToolRegistry, get_default_registry
 from opensquilla.tools.types import CallerKind, ToolContext, ToolSpec, current_tool_context
 
-_PUBLIC_PROVIDER_IDS = ["auto", "bocha", "tavily", "brave", "duckduckgo", "exa", "iqs"]
+_PUBLIC_PROVIDER_IDS = [
+    "auto", "bocha", "tavily", "brave", "context", "duckduckgo", "exa", "iqs",
+]
 _KEYED_PROVIDERS = {
     "bocha": "BOCHA_SEARCH_API_KEY",
     "tavily": "TAVILY_API_KEY",
     "brave": "BRAVE_SEARCH_API_KEY",
+    "context": "CONTEXT_DEV_API_KEY",
     "exa": "EXA_API_KEY",
     "iqs": "IQS_SEARCH_API_KEY",
 }
