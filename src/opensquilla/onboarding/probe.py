@@ -62,6 +62,14 @@ log = structlog.get_logger(__name__)
 _PROBE_TIMEOUT_SECONDS = 30.0
 REACHABILITY_PROBE_TIMEOUT_SECONDS = 8.0
 MODEL_PROBE_TIMEOUT_SECONDS = 60.0
+# A probe must exercise a request shape a real turn can produce. A one-token
+# budget is degenerate: thinking-first models on Anthropic-compatible endpoints
+# spend the single token inside a hidden reasoning block and close it without
+# ever emitting ``content_block_start`` (MiniMax-M4 does this deterministically),
+# which the strict Messages lifecycle contract correctly rejects. Sixteen tokens
+# lets such a model open and close its first block while staying negligible in
+# cost; the probe still ignores the completion's text content.
+_PROBE_COMPLETION_TOKENS = 16
 _PROBE_STREAM_CLOSE_TIMEOUT_SECONDS = 1.0
 _MODEL_LISTING_ERROR_BODY_INSPECTION_BYTES = 4096
 PROBE_TIMEOUT_FAILURE_KIND = "probe_timeout"
@@ -246,10 +254,10 @@ async def probe_llm_provider(
         provider,
         provider_id=provider_id,
         model=model,
-        max_output_tokens=1,
+        max_output_tokens=_PROBE_COMPLETION_TOKENS,
     )
     cfg = ChatConfig(
-        max_tokens=1,
+        max_tokens=_PROBE_COMPLETION_TOKENS,
         timeout=timeout,
         thinking=False,
         provider_request_max_chars=request_budget.provider_request_max_chars,
