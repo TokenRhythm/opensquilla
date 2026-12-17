@@ -23,6 +23,7 @@ function formModel(): CronJobFormModel {
     at: '',
     tz: '',
     payloadKind: 'reminder',
+    requiresDesktopBrowser: false,
     agentId: 'main',
     workspaceId: '',
     workspaceRequired: false,
@@ -89,6 +90,23 @@ function mountPanel() {
 }
 
 describe('CronJobPanel friendly schedule contracts', () => {
+  it('shows a labeled Desktop Browser requirement only for agent jobs', async () => {
+    const { form } = mountPanel()
+    const selector = 'input[aria-describedby="cp-requires-desktop-browser-hint"]'
+    expect(document.querySelector(selector)).toBeNull()
+
+    form.payloadKind = 'agent_turn'
+    await nextTick()
+
+    const input = document.querySelector<HTMLInputElement>(selector)!
+    expect(input).not.toBeNull()
+    expect(input.getAttribute('aria-label')).toBe('cronSkills.panel.requiresDesktopBrowser')
+    expect(input.checked).toBe(false)
+    input.click()
+    await nextTick()
+    expect(form.requiresDesktopBrowser).toBe(true)
+  })
+
   it('keeps focus in the dialog and ignores Escape while saving', async () => {
     const { saving, close } = mountPanel()
     saving.value = true

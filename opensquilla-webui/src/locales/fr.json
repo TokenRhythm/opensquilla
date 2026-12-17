@@ -3185,6 +3185,8 @@
       "modeSystemEvent": "Événement système (Principal)",
       "agentId": "ID d'agent",
       "sessionTarget": "Session cible",
+      "requiresDesktopBrowser": "Nécessite le navigateur de bureau",
+      "requiresDesktopBrowserHint": "Les tâches planifiées ne peuvent pas utiliser le navigateur de bureau, même dans la conversation actuelle. Si cette option est activée, l’exécution échoue avant le démarrage de l’agent.",
       "targetMain": "Session principale de l'agent",
       "targetCurrent": "Session de chat actuelle",
       "targetIsolated": "Session cron isolée",

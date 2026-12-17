@@ -12,6 +12,7 @@ export interface CronJob {
   expression?: string
   schedule?: string
   payloadKind?: string
+  requiresDesktopBrowser?: boolean
   payload_kind?: string
   message?: string
   prompt?: string
@@ -120,6 +121,7 @@ export interface CronJobFormModel {
   at: string
   tz: string
   payloadKind: string
+  requiresDesktopBrowser: boolean
   agentId: string
   workspaceId: string
   workspaceRequired: boolean

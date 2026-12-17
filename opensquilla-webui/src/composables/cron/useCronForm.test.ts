@@ -112,6 +112,60 @@ describe('cron form default schedule', () => {
     expect(form.saving.value).toBe(false)
   })
 
+  it('declares a required Desktop Browser only when selected for an agent job', async () => {
+    const form = cronForm()
+    form.openPanel(null)
+    form.form.name = 'Browser check'
+    form.form.message = 'Check updates'
+    form.form.requiresDesktopBrowser = true
+
+    await form.saveJob()
+
+    expect(rpcCall).toHaveBeenCalledWith('cron.create', expect.objectContaining({
+      requiresDesktopBrowser: true,
+    }))
+  })
+
+  it('loads the browser requirement and allows clearing it on an existing job', async () => {
+    const form = cronForm()
+    form.openPanel({
+      id: 'existing',
+      name: 'Browser check',
+      message: 'Check updates',
+      expression: '0 9 * * *',
+      payloadKind: 'agent_turn',
+      requiresDesktopBrowser: true,
+    })
+    expect(form.form.requiresDesktopBrowser).toBe(true)
+    form.form.requiresDesktopBrowser = false
+
+    await form.saveJob()
+
+    expect(rpcCall).toHaveBeenCalledWith('cron.update', expect.objectContaining({
+      id: 'existing',
+      requiresDesktopBrowser: false,
+    }))
+  })
+
+  it('does not send the agent-only browser requirement on conversion to reminder', async () => {
+    const form = cronForm()
+    form.openPanel({
+      id: 'existing',
+      name: 'Browser check',
+      message: 'Check updates',
+      expression: '0 9 * * *',
+      payloadKind: 'agent_turn',
+      requiresDesktopBrowser: true,
+    })
+    form.form.payloadKind = 'reminder'
+    form.onPayloadKindChange()
+
+    await form.saveJob()
+
+    expect(rpcCall).toHaveBeenCalledTimes(1)
+    expect(rpcCall.mock.calls[0]?.[1]).not.toHaveProperty('requiresDesktopBrowser')
+  })
+
   it('posts the disabled state selected for a new job', async () => {
     const form = cronForm()
     form.openPanel(null)

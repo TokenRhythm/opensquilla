@@ -3185,6 +3185,8 @@
       "modeSystemEvent": "Systemereignis (Main)",
       "agentId": "Agent-ID",
       "sessionTarget": "Sitzungsziel",
+      "requiresDesktopBrowser": "Desktop-Browser erforderlich",
+      "requiresDesktopBrowserHint": "Geplante Aufgaben verwenden den Desktop-Browser auch im aktuellen Chat nicht. Ist diese Option aktiv, endet jeder Lauf mit einem Fehler, bevor der Agent startet.",
       "targetMain": "Hauptsitzung des Agenten",
       "targetCurrent": "Aktuelle Chat-Sitzung",
       "targetIsolated": "Isolierte Cron-Sitzung",

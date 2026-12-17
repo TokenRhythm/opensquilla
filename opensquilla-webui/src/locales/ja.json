@@ -3185,6 +3185,8 @@
       "modeSystemEvent": "システムイベント（メイン）",
       "agentId": "エージェント ID",
       "sessionTarget": "セッションの対象",
+      "requiresDesktopBrowser": "デスクトップブラウザーが必要",
+      "requiresDesktopBrowserHint": "現在のチャットでも、スケジュール済みタスクはデスクトップブラウザーを利用できません。この設定をオンにすると、エージェントの起動前にエラーで停止します。",
       "targetMain": "エージェントのメインセッション",
       "targetCurrent": "現在のチャットセッション",
       "targetIsolated": "分離されたスケジュールセッション",

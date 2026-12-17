@@ -86,6 +86,17 @@
                 <div class="cron-field"><label class="cron-field__label" for="cp-cron">{{ t('cronSkills.panel.cronExpression') }}</label><input id="cp-cron" v-model="form.cron" :aria-invalid="fieldErrors?.cron ? true : undefined" :aria-describedby="fieldErrors?.cron ? 'cp-cron-error' : undefined" class="cron-field__input cron-field__input--mono" type="text" placeholder="0 9 * * 1-5" autocomplete="off" spellcheck="false" @input="emit('cronInput')"><p v-if="fieldErrors?.cron" id="cp-cron-error" class="cron-field__error" role="alert">{{ fieldErrors.cron }}</p><div class="cron-field__hint">{{ t('cronSkills.panel.advancedTimeHint') }}</div><div v-if="cronExplainHuman" class="cron-explain" :class="{ 'is-valid': cronExplainValid, 'is-invalid': cronExplainInvalid }"><div class="cron-explain__human">{{ cronExplainHuman }}</div></div></div>
                 <div class="cron-field"><label class="cron-field__label" for="cp-agent-id">{{ t('cronSkills.panel.agentId') }}</label><input id="cp-agent-id" v-model="form.agentId" class="cron-field__input" type="text" placeholder="main"></div>
                 <div v-show="form.payloadKind === 'agent_turn'" class="cron-field"><label class="cron-field__label" for="cp-session-target">{{ t('cronSkills.panel.sessionTarget') }}</label><CronSelect id="cp-session-target" v-model="form.sessionTarget" :options="sessionTargetOptions" :aria-label="t('cronSkills.panel.sessionTarget')" @change="emit('sessionTargetChange')" /><div class="cron-field__hint">{{ sessionTargetHint }}</div></div>
+                <div v-if="form.payloadKind === 'agent_turn'" class="cron-field">
+                  <label class="cron-toggle">
+                    <ControlSwitch
+                      v-model:checked="form.requiresDesktopBrowser"
+                      :aria-label="t('cronSkills.panel.requiresDesktopBrowser')"
+                      aria-describedby="cp-requires-desktop-browser-hint"
+                    />
+                    <span class="cron-toggle__label">{{ t('cronSkills.panel.requiresDesktopBrowser') }}</span>
+                  </label>
+                  <div id="cp-requires-desktop-browser-hint" class="cron-field__hint">{{ t('cronSkills.panel.requiresDesktopBrowserHint') }}</div>
+                </div>
                 <div v-show="showTargetSessionRow" class="cron-field"><label class="cron-field__label" for="cp-target-session-key">{{ targetSessionLabel }}</label><input id="cp-target-session-key" v-model="form.targetSessionKey" :aria-invalid="fieldErrors?.targetSessionKey ? true : undefined" :aria-describedby="fieldErrors?.targetSessionKey ? 'cp-target-session-key-error' : undefined" class="cron-field__input" type="text" placeholder="agent:main:webchat:abc123"><p v-if="fieldErrors?.targetSessionKey" id="cp-target-session-key-error" class="cron-field__error" role="alert">{{ fieldErrors.targetSessionKey }}</p><div class="cron-field__hint">{{ targetSessionHint }}</div></div>                <details class="cron-advanced">
                 <summary class="cron-advanced__summary">{{ t('cronSkills.panel.advancedSummary') }}</summary>
                 <div class="cron-advanced__body">

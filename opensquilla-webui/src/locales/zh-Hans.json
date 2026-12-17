@@ -3285,6 +3285,8 @@
       "modeSystemEvent": "系统事件（Main）",
       "agentId": "智能体 ID",
       "sessionTarget": "会话目标",
+      "requiresDesktopBrowser": "此任务需要桌面浏览器",
+      "requiresDesktopBrowserHint": "定时任务即使在当前会话中也不能使用桌面浏览器。开启后，任务会在智能体启动前停止并提示原因。",
       "targetMain": "智能体主会话",
       "targetCurrent": "当前聊天会话",
       "targetIsolated": "独立定时任务会话",

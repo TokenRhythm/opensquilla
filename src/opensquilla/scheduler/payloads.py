@@ -100,6 +100,7 @@ def deserialize(data: dict[str, Any]) -> DeliveryReport:
 AGENT_TURN_KIND = "agent_turn"
 REMINDER_KIND = "reminder"
 SYSTEM_EVENT_KIND = "system_event"
+REQUIRES_DESKTOP_BROWSER = "requiresDesktopBrowser"
 _VALID_PAYLOAD_KINDS = frozenset({AGENT_TURN_KIND, REMINDER_KIND, SYSTEM_EVENT_KIND})
 _KNOWN_HANDLER_KEYS = frozenset({"agent_run", "static_message", "system_event"})
 _PERSISTED_EXTENSION_KEYS = (
@@ -111,9 +112,9 @@ _PERSISTED_EXTENSION_KEYS = (
 
 
 def _preserve_extensions(
-    canonical: dict[str, str],
+    canonical: dict[str, Any],
     source: dict[str, Any],
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Keep validated scheduler metadata while dropping arbitrary payload fields."""
     for key in _PERSISTED_EXTENSION_KEYS:
         value = source.get(key)
@@ -150,6 +151,11 @@ def payload_text(payload: dict[str, Any] | None, session_target: SessionTarget |
     return value if isinstance(value, str) else str(value)
 
 
+def payload_requires_desktop_browser(payload: dict[str, Any] | None) -> bool:
+    """Read a capability requirement (never an access grant)."""
+    return (payload or {}).get(REQUIRES_DESKTOP_BROWSER) is True
+
+
 def payload_agent_id(payload: dict[str, Any] | None, default: str = "main") -> str:
     data = payload or {}
     raw = data.get("agent_id", default)
@@ -171,12 +177,17 @@ def normalize_origin_session_key(
     return origin_session_key or ""
 
 
-def make_agent_turn_payload(task: str, agent_id: str = "main") -> dict[str, str]:
-    return {
+def make_agent_turn_payload(
+    task: str, agent_id: str = "main", *, requires_desktop_browser: bool = False,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "kind": AGENT_TURN_KIND,
         "task": task,
         "agent_id": agent_id or "main",
     }
+    if requires_desktop_browser:
+        payload[REQUIRES_DESKTOP_BROWSER] = True
+    return payload
 
 
 def make_reminder_payload(text: str, agent_id: str = "main") -> dict[str, str]:
@@ -203,7 +214,7 @@ def normalize_contract(
     session_key: str = "",
     origin_session_key: str = "",
     strict: bool = True,
-) -> tuple[str, dict[str, str], SessionTarget, str]:
+) -> tuple[str, dict[str, Any], SessionTarget, str]:
     """Normalize a job contract into the supported cron execution modes."""
     target = (
         session_target
@@ -222,6 +233,12 @@ def normalize_contract(
     kind = payload_kind(data, target)
     agent_id = payload_agent_id(data)
     text = payload_text(data, target)
+    required = payload_requires_desktop_browser(data)
+    if strict and REQUIRES_DESKTOP_BROWSER in data:
+        if not isinstance(data[REQUIRES_DESKTOP_BROWSER], bool):
+            raise ValueError(f"{REQUIRES_DESKTOP_BROWSER} must be a boolean")
+        if required and kind != AGENT_TURN_KIND:
+            raise ValueError(f"{REQUIRES_DESKTOP_BROWSER} requires an agent_turn payload")
 
     if strict and not text.strip():
         raise ValueError("Cron payload text is required")
@@ -263,7 +280,9 @@ def normalize_contract(
 
     return (
         "agent_run",
-        _preserve_extensions(make_agent_turn_payload(text, agent_id), data),
+        _preserve_extensions(
+            make_agent_turn_payload(text, agent_id, requires_desktop_browser=required), data,
+        ),
         target,
         bound_session_key,
     )
@@ -272,6 +291,7 @@ def normalize_contract(
 __all__ = [
     "AGENT_TURN_KIND",
     "REMINDER_KIND",
+    "REQUIRES_DESKTOP_BROWSER",
     "SYSTEM_EVENT_KIND",
     "DeliveryReport",
     "deserialize",
@@ -282,6 +302,7 @@ __all__ = [
     "normalize_origin_session_key",
     "payload_agent_id",
     "payload_kind",
+    "payload_requires_desktop_browser",
     "payload_text",
     "serialize",
 ]

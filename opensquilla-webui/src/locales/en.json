@@ -3286,6 +3286,8 @@
       "modeSystemEvent": "System Event (Main)",
       "agentId": "Agent ID",
       "sessionTarget": "Session target",
+      "requiresDesktopBrowser": "Requires Desktop Browser",
+      "requiresDesktopBrowserHint": "Scheduled jobs cannot use Desktop Browser, even in the current chat. If selected, the run stops with an error before the agent starts.",
       "targetMain": "Agent main session",
       "targetCurrent": "Current chat session",
       "targetIsolated": "Isolated cron session",
