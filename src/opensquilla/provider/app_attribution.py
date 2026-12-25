@@ -7,7 +7,9 @@ from urllib.parse import urlparse
 OPENSQUILLA_APP_REFERER = "https://opensquilla.ai"
 OPENSQUILLA_APP_TITLE = "OpenSquilla"
 
-_APP_ATTRIBUTION_ROOT_HOSTS = frozenset({"openrouter.ai", "tokenrhythm.studio"})
+_APP_ATTRIBUTION_ROOT_HOSTS = frozenset(
+    {"openrouter.ai", "tokenrhythm.studio", "trustedrouter.com"}
+)
 _APP_ATTRIBUTION_HOST_MARKERS = frozenset({"tokenrhythm"})
 
 
