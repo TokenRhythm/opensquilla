@@ -95,6 +95,7 @@ COMPAT_THINKING_MODELS: dict[str, tuple[str, str]] = {
     "qianfan": (_NEUTRAL_MODEL, "none"),
     "siliconflow": (_NEUTRAL_MODEL, "none"),
     "aihubmix": (_NEUTRAL_MODEL, "none"),
+    "trustedrouter": (_NEUTRAL_MODEL, "none"),
     # doubao-seed-1-6 ladder (model_catalog volcengine branch) ->
     # "volcengine"; the ark policy also strips bounded-schema keywords.
     "volcengine": ("doubao-seed-1-6", "volcengine"),

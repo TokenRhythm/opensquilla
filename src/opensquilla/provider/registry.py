@@ -456,6 +456,18 @@ for _provider_spec in [
         "AIHUBMIX_API_KEY",
         "https://aihubmix.com/v1",
     ),
+    # TrustedRouter — hosted OpenAI-compatible aggregator. Its keyless public
+    # listing feeds both the model picker and the live catalog layer.
+    _spec(
+        "trustedrouter",
+        "openai_compat",
+        "trustedrouter",
+        "TRUSTEDROUTER_API_KEY",
+        "https://api.trustedrouter.com/v1",
+        live_catalog_url="https://api.trustedrouter.com/v1/models",
+        live_catalog_shape="trustedrouter",
+        selectable_model_catalog="verified_live",
+    ),
     _spec(
         "volcengine",
         "openai_compat",
