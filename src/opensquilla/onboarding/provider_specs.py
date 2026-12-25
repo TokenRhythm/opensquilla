@@ -81,6 +81,7 @@ _PROVIDER_LABELS: dict[str, str] = {
     "qianfan": "Baidu Qianfan",
     "siliconflow": "SiliconFlow",
     "aihubmix": "AIHubMix",
+    "trustedrouter": "TrustedRouter",
     "volcengine": "Volcengine Ark",
     "byteplus": "BytePlus Ark",
     "tencent_tokenhub": "Tencent TokenHub",

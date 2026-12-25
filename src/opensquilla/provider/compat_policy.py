@@ -590,6 +590,10 @@ _POLICIES_BY_KIND: dict[str, OpenAICompatPolicy] = {
     "qianfan": OpenAICompatPolicy(display_name="Qianfan"),
     "siliconflow": OpenAICompatPolicy(display_name="SiliconFlow"),
     "aihubmix": OpenAICompatPolicy(display_name="AiHubMix"),
+    "trustedrouter": OpenAICompatPolicy(
+        display_name="TrustedRouter",
+        official_host="api.trustedrouter.com",
+    ),
     "volcengine": OpenAICompatPolicy(
         display_name="Volcengine",
         tool_schema_unsupported_keywords=_ARK_UNSUPPORTED_TOOL_SCHEMA_KEYWORDS,
