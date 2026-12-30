@@ -187,12 +187,12 @@ SOFTWARE.
 
 ## Mermaid source HTML parsing
 
-The Web UI bundles [`parse5`](https://github.com/inikulin/parse5) 8.0.1 to inspect
+The Web UI bundles [`parse5`](https://github.com/inikulin/parse5) 8.1.1 to inspect
 Mermaid source as a plain HTML syntax tree without constructing browser DOM.
-Its [entities](https://github.com/fb55/entities) dependency is locked to 8.1.0.
+Its [entities](https://github.com/fb55/entities) dependency is locked to 9.0.0.
 The following notices reproduce the license files from those npm packages.
 
-### parse5 8.0.1 (MIT)
+### parse5 8.1.1 (MIT)
 
 ```text
 Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
@@ -216,7 +216,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### entities 8.1.0 (BSD-2-Clause)
+### entities 9.0.0 (BSD-2-Clause)
 
 ```text
 Copyright (c) Felix Böhm
@@ -761,7 +761,7 @@ resolved versions are recorded by `opensquilla-webui/package.json` and
 | DOMPurify (`dompurify`) | npm dependency used by `opensquilla-webui/src/composables/chat/useChatTextRendering.ts`; generated JavaScript under `src/opensquilla/gateway/static/dist/assets/` | MPL-2.0 OR Apache-2.0. OpenSquilla distributes this component under the Apache-2.0 option. Copyright belongs to Cure53 and other contributors. |
 | highlight.js (`highlight.js`) | npm dependency used by `opensquilla-webui/src/composables/chat/useChatTextRendering.ts`; generated JavaScript under `src/opensquilla/gateway/static/dist/assets/` | BSD-3-Clause. Copyright (c) 2006, Ivan Sagalaev. |
 | PDF.js (`pdfjs-dist` 5.4.296; [mozilla/pdf.js](https://github.com/mozilla/pdf.js)) | PDF reader runtime, worker, CMaps, standard fonts and WebAssembly resources used by `opensquilla-webui/src/workbench/pdfPreview.ts`; generated assets under `src/opensquilla/gateway/static/dist/assets/` | Core: Apache-2.0, Copyright 2024 Mozilla Foundation. Bundled resource licenses and copyright notices are reproduced below. |
-| Papa Parse (`papaparse` 5.5.3; [mholt/PapaParse](https://github.com/mholt/PapaParse)) | CSV/TSV parsing runtime used by `opensquilla-webui/src/workbench/csvPreview.ts`; generated Web UI JavaScript | MIT. Copyright (c) 2015 Matthew Holt. |
+| Papa Parse (`papaparse` 5.7.2; [mholt/PapaParse](https://github.com/mholt/PapaParse)) | CSV/TSV parsing runtime used by `opensquilla-webui/src/workbench/csvPreview.ts`; generated Web UI JavaScript | MIT. Copyright (c) 2015 Matthew Holt. |
 | IBM Plex Sans and IBM Plex Mono | `opensquilla-webui/src/assets/fonts/ibm-plex-*.woff2` and generated Web UI font assets | SIL Open Font License 1.1. Copyright 2017 IBM Corp. with Reserved Font Name "Plex". |
 | Space Grotesk | `opensquilla-webui/src/assets/fonts/space-grotesk-*.woff2` and generated Web UI font assets | SIL Open Font License 1.1. Copyright 2020 The Space Grotesk Project Authors. |
 
@@ -775,7 +775,7 @@ The pinned `pdfjs-dist` package includes resources emitted by the PDF preview
 build in addition to its Apache-2.0 runtime and worker. The package's core
 license is Apache License 2.0 (reproduced in the repository `LICENSE`); the
 resource-specific notices below are copied from that same 5.4.296 package.
-Papa Parse's MIT notice is copied from its pinned 5.5.3 package.
+Papa Parse's MIT notice is copied from its pinned 5.7.2 package.
 
 #### PDF.js Adobe CMaps
 
@@ -1465,8 +1465,8 @@ supports the updated API.
 
 The local `desktop/electron/scripts/build-glob-compat.cjs` preserves legacy
 glob callbacks and path handling. The lockfile selects unmodified `glob`
-14.0.9, `minimatch` 11.0.12, `@isaacs/nonrecursive-glob-match` 1.1.0 and
-`tar` 8.1.7 (BlueOak-1.0.0). The bundled PDF toolkit's pypdf attribution
+14.0.9, `minimatch` 11.0.31, `@isaacs/nonrecursive-glob-match` 1.1.14 and
+`tar` 8.2.3 (BlueOak-1.0.0). The bundled PDF toolkit's pypdf attribution
 remains in `src/opensquilla/skills/bundled/pdf-toolkit/THIRD_PARTY_NOTICES.md`.
 
 The following notice covers the adapted node-gyp code.
