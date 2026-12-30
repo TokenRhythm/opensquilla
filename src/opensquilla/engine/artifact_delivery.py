@@ -13,7 +13,7 @@ from typing import Any
 from opensquilla.artifact_archives import validate_html_archive
 from opensquilla.artifact_validation import (
     ArtifactValidationError,
-    is_pptx_candidate,
+    delivery_format,
     validate_artifact_for_delivery,
 )
 from opensquilla.artifacts import (
@@ -321,23 +321,23 @@ def auto_publish_omitted_workspace_artifacts(
                 if ctx.artifact_max_bytes is not None
                 else DEFAULT_ARTIFACT_MAX_BYTES,
             )
-            pptx_payload: bytes | None = None
-            target_is_pptx = is_pptx_candidate(
+            validated_payload: bytes | None = None
+            checked_format = delivery_format(
                 source_name=target.name,
                 name=target.name,
                 mime=artifact_mime,
             )
-            if target_is_pptx:
+            if checked_format:
                 target_size = target.stat().st_size
                 if publish_max_bytes is not None and target_size > publish_max_bytes:
                     raise ArtifactBudgetError(
                         "artifact exceeds per-file budget "
                         f"({target_size} > {publish_max_bytes})"
                     )
-                pptx_payload = target.read_bytes()
+                validated_payload = target.read_bytes()
                 try:
                     validate_artifact_for_delivery(
-                        pptx_payload,
+                        validated_payload,
                         source_name=target.name,
                         name=target.name,
                         mime=artifact_mime,
@@ -363,7 +363,7 @@ def auto_publish_omitted_workspace_artifacts(
                 )
             else:
                 target_sha256 = hashlib.sha256(
-                    pptx_payload if pptx_payload is not None else target.read_bytes()
+                    validated_payload if validated_payload is not None else target.read_bytes()
                 ).hexdigest()
             artifact_key = (target_sha256, _safe_filename(target.name))
             target_key = artifact_delivery_publish_target_key(
@@ -425,9 +425,9 @@ def auto_publish_omitted_workspace_artifacts(
                         max_bytes=publish_max_bytes,
                         disk_budget_bytes=disk_budget_bytes,
                     )
-                elif pptx_payload is not None:
+                elif validated_payload is not None:
                     ref = store.publish_bytes(
-                        pptx_payload,
+                        validated_payload,
                         session_id=ctx.artifact_session_id,
                         session_key=ctx.session_key,
                         name=target.name,

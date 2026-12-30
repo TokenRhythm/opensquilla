@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import zipfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,7 @@ from opensquilla.artifacts import (
     artifact_payload,
     strip_artifact_markers_from_text,
 )
+from opensquilla.engine.artifact_delivery import auto_publish_omitted_workspace_artifacts
 from opensquilla.engine.types import ToolCall
 from opensquilla.paths import native_io_path
 from opensquilla.tools.builtin.artifacts import publish_artifact
@@ -1698,6 +1700,47 @@ async def test_publish_artifact_tool_hides_local_path_from_non_owner_channel(
     assert list(ctx.artifact_source_paths.values()) == [
         ArtifactSource(str(output.resolve()), artifact_id=payload["artifact"]["id"])
     ]
+
+
+@pytest.mark.parametrize("suffix", ["pdf", "xlsx", "json"])
+@pytest.mark.parametrize("auto", [True, False])
+async def test_publish_checks_generated_formats_before_delivery(tmp_path, suffix, auto):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    target = workspace / f"report.{suffix}"
+    target.write_bytes(b"<html>export failed</html>")
+    if suffix == "xlsx":
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+    ctx = ToolContext(
+        workspace_dir=str(workspace), artifact_media_root=str(tmp_path / "media"),
+        artifact_session_id="s1", session_key="agent:main:webchat:s1",
+    )
+    ctx.workspace_file_writes.append({
+        "created": True, "path": str(target), "relative_path": target.name, "name": target.name,
+    })
+    token = current_tool_context.set(ctx)
+    try:
+        if auto:
+            failed = auto_publish_omitted_workspace_artifacts(ctx, final_text=target.name)
+            assert not failed.artifacts and len(failed.failure_summaries) == 1
+        else:
+            with pytest.raises(RetryableToolInputError, match=suffix.upper()):
+                await publish_artifact(path=target.name)
+        assert not ctx.published_artifacts
+
+        if suffix == "xlsx":
+            with zipfile.ZipFile(target, "a") as archive:
+                archive.writestr("xl/workbook.xml", "<workbook/>")
+        else:
+            target.write_bytes(b"%PDF-1.4\n%%EOF\n" if suffix == "pdf" else b'{"ok":true}')
+        if auto:
+            result = auto_publish_omitted_workspace_artifacts(ctx, final_text=target.name)
+            assert len(result.artifacts) == 1 and not result.failure_summaries
+        else:
+            assert json.loads(await publish_artifact(path=target.name))["status"] == "published"
+    finally:
+        current_tool_context.reset(token)
 
 
 @pytest.mark.asyncio

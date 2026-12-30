@@ -52,7 +52,7 @@ def make_agent(provider, handler):
         config=AgentConfig(timeout=2, max_provider_retries=0),
         tool_definitions=[
             ToolDefinition(name=name, description="Synthetic tool", input_schema=ToolInputSchema())
-            for name in ("probe", "repair", "exec_command")
+            for name in ("probe", "repair", "exec_command", "read_file", "list_dir")
         ],
         tool_handler=handler,
     )
@@ -60,6 +60,49 @@ def make_agent(provider, handler):
 
 def failure(call, **fields):
     return ToolResult(call.tool_use_id, call.tool_name, json.dumps(fields), is_error=True)
+
+
+@pytest.mark.parametrize("paths,limit", [("A" * 12, 6), ("AB" * 6, 10)])
+@pytest.mark.parametrize("honors_stop", [True, False])
+async def test_unchanged_reads_hint_once_then_finalize(paths, limit, honors_stop):
+    provider = ScriptedProvider(
+        [[("read_file", {"path": path})] for path in paths], honors_stop=honors_stop,
+    )
+    reads = []
+
+    async def handler(call):
+        reads.append(call.arguments["path"])
+        return ToolResult(call.tool_use_id, call.tool_name, reads[-1])
+
+    events = [event async for event in make_agent(provider, handler).run_turn("Read files.")]
+    assert "".join(reads) == paths[:limit]
+    assert len(provider.requests) == limit + 1
+    assert provider.requests[-1]["tools"] is None
+    assert sum(
+        "Try a different approach" in str(request["messages"]) for request in provider.requests
+    ) == 1
+    errors = [event.code for event in events if isinstance(event, ErrorEvent)]
+    assert errors == ([] if honors_stop else ["tool_read_loop_exhausted"])
+
+
+@pytest.mark.parametrize("change", ["contents", "other_tool", "batch"])
+async def test_read_progress_keeps_tools_available(change):
+    read = ("list_dir", {"path": "."})
+    calls = [[read] for _ in range(12)]
+    if change == "other_tool":
+        calls[3::4] = [[("repair", {})]] * 3
+    if change == "batch":
+        calls = [[read, ("probe", {})] for _ in calls]
+    provider = ScriptedProvider(calls)
+
+    async def handler(call):
+        output = str(len(provider.requests) % 2) if change == "contents" else "same"
+        return ToolResult(call.tool_use_id, call.tool_name, output)
+
+    events = [event async for event in make_agent(provider, handler).run_turn("Check files.")]
+    assert len(provider.requests) == len(calls) + 1
+    assert all(request["tools"] for request in provider.requests)
+    assert not any(isinstance(event, ErrorEvent) for event in events)
 
 
 @pytest.mark.parametrize("honors_stop", [False, True])

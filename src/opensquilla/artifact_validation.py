@@ -1,13 +1,13 @@
 """Format-aware validation for generated artifacts before delivery.
 
-The artifact store intentionally remains format-agnostic.  This module owns
-the narrower contract that a generated ``.pptx`` must be an objectively
-readable OOXML presentation before a delivery surface can call it published.
+The artifact store stays format-agnostic. Delivery checks presentation
+structure and catches obvious format mistakes in PDFs, workbooks and JSON.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import posixpath
 import struct
 import xml.etree.ElementTree as ET
@@ -29,6 +29,7 @@ __all__ = [
     "ArtifactValidationError",
     "ArtifactValidationReport",
     "is_pptx_candidate",
+    "delivery_format",
     "validate_pptx_bytes",
     "validate_artifact_for_delivery",
 ]
@@ -222,6 +223,46 @@ def is_pptx_candidate(
     return mime.split(";", 1)[0].strip().casefold() == PPTX_MIME
 
 
+def delivery_format(*, source_name: str | None, name: str, mime: str) -> str | None:
+    """Select the delivery check before reading the publication snapshot."""
+    if is_pptx_candidate(source_name=source_name, name=name, mime=mime):
+        return "pptx"
+    for filename in (name, source_name):
+        suffix = posixpath.splitext(filename or "")[1].casefold()
+        if suffix in {".pdf", ".xlsx", ".json"}:
+            return suffix[1:]
+    return None
+
+
+def _check_basic_format(payload: bytes, kind: str) -> None:
+    if kind == "pdf":
+        if b"%PDF-" in payload[:1024]:
+            return
+    elif kind == "xlsx":
+        # Use the bounded directory reader without inflating the workbook.
+        try:
+            entries = _validate_zip_envelope(payload)
+        except ArtifactValidationError:
+            pass
+        else:
+            names = {entry.decoded_name.casefold() for entry in entries}
+            if {"[content_types].xml", "xl/workbook.xml"} <= names:
+                return
+    elif kind == "json":
+        if len(payload) > 1024 * 1024:
+            return
+        try:
+            json.loads(payload)
+            return
+        except (ValueError, RecursionError):
+            pass
+    raise ArtifactValidationError(
+        f"invalid_{kind}",
+        f"The file was not attached because its contents do not match {kind.upper()}. "
+        "Repair or regenerate it and try again.",
+    )
+
+
 def validate_artifact_for_delivery(
     payload: bytes,
     *,
@@ -232,12 +273,15 @@ def validate_artifact_for_delivery(
 ) -> ArtifactValidationReport:
     """Validate a generated artifact at the final format-aware delivery boundary.
 
-    Non-PPTX artifacts intentionally remain opaque.  Logs contain only bounded
+    Unrecognized formats remain opaque. Logs contain only bounded
     operational metadata; names, paths, exception strings, and content are not
     emitted.
     """
 
-    if not is_pptx_candidate(source_name=source_name, name=name, mime=mime):
+    kind = delivery_format(source_name=source_name, name=name, mime=mime)
+    if kind != "pptx":
+        if kind:
+            _check_basic_format(payload, kind)
         return ArtifactValidationReport()
 
     try:

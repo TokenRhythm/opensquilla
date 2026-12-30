@@ -2061,7 +2061,7 @@ def _resolve_tool_call_index(
     return tools_acc.next_int_key(), True
 
 
-def _dashscope_tool_call_chunk_is_empty(tc: Mapping[str, Any]) -> bool:
+def _tool_call_chunk_is_empty(tc: Mapping[str, Any]) -> bool:
     function = tc.get("function")
     if not isinstance(function, Mapping):
         function = {}
@@ -4400,7 +4400,24 @@ class OpenAIProvider:
                         return
 
                     trace_tool_calls: list[dict[str, Any]] = []
-                    async for line in response.aiter_lines():
+                    # HTTPX resets its read timeout on every network chunk, even
+                    # SSE comments. Charge only time waiting for upstream data,
+                    # never time the caller spends handling a yielded event.
+                    lines = response.aiter_lines()
+                    clock = asyncio.get_running_loop().time
+                    remaining = cfg.timeout
+                    while True:
+                        started = clock()
+                        try:
+                            if remaining <= 0:
+                                raise TimeoutError
+                            async with asyncio.timeout(remaining):
+                                line = await anext(lines, None)
+                        except TimeoutError as exc:
+                            raise httpx.ReadTimeout("Timed out waiting for model output") from exc
+                        if line is None:
+                            break
+                        remaining -= clock() - started
                         if not line.startswith("data:"):
                             continue
                         stream_frame_index += 1
@@ -4729,6 +4746,7 @@ class OpenAIProvider:
                             if isinstance(native_reasoning_content, str):
                                 native_reasoning_content_parts.append(native_reasoning_content)
                             if delta.get("reasoning_details"):
+                                remaining = cfg.timeout
                                 # Opaque reasoning is still response progress;
                                 # do not retry and replace it as an empty stream.
                                 emitted_stream_event = True
@@ -4736,6 +4754,7 @@ class OpenAIProvider:
                                 reasoning_event = reasoning.emit(fragment)
                                 if reasoning_event is None:
                                     continue
+                                remaining = cfg.timeout
                                 emitted_stream_event = True
                                 if text_tool_normalizer.native_lifecycle_deferred:
                                     _append_coalesced_stream_event(
@@ -4762,6 +4781,7 @@ class OpenAIProvider:
                             # thinking block must open before visible answer text.
                             text = delta.get("content")
                             if text:
+                                remaining = cfg.timeout
                                 emitted_stream_event = True
                                 assistant_text_parts.append(text)
                                 for visible_text in text_tool_normalizer.push(text):
@@ -4861,9 +4881,11 @@ class OpenAIProvider:
                                             reason="tool_call_not_object",
                                         )
                                     continue
-                                if (
+                                if not _tool_call_chunk_is_empty(tc):
+                                    remaining = cfg.timeout
+                                    emitted_stream_event = True
+                                elif (
                                     self._provider_kind == "dashscope"
-                                    and _dashscope_tool_call_chunk_is_empty(tc)
                                     and (
                                         not inert_candidate_output
                                         or _candidate_malformed_tool_wrapper(tc) is None
@@ -5183,6 +5205,7 @@ class OpenAIProvider:
                                     tools_acc.set_metadata(idx, "thought_signature", sig)
 
                             if finish:
+                                remaining = cfg.timeout
                                 choice_terminal_seen = True
                                 terminal_frame_index = stream_frame_index
                                 terminal_finish_reason = finish

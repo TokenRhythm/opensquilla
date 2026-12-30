@@ -347,6 +347,69 @@ def test_coordinator_attempt_does_not_retry_stream_timeout(
     assert any(isinstance(event, ErrorEvent) and event.code == "timeout" for event in events)
 
 
+@pytest.mark.parametrize("delta", [
+    {},
+    {"content": "partial"},
+    {"reasoning_content": "thinking"},
+    {"tool_calls": [{"index": 0, "id": "t", "function": {"name": "search"}}]},
+])
+def test_stream_keepalives_do_not_renew_output_timeout(monkeypatch, delta):
+    calls: list[httpx.Request] = []
+
+    class KeepaliveBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            chunk = {"choices": [{"delta": delta, "finish_reason": None}]}
+            yield f"data: {json.dumps(chunk)}\n\n".encode()
+            for _ in range(8):
+                await asyncio.sleep(0.025)
+                yield b': keepalive\n\ndata: {"choices":[],"usage":{"prompt_tokens":1}}\n\n'
+            yield _openai_sse([{"choices": [{"delta": {"content": "late"}}]}])
+
+    _patch_transport(
+        monkeypatch, "openai",
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=KeepaliveBody()),
+        calls=calls,
+    )
+    provider = OpenAIProvider(api_key="k", model="kimi-for-coding", provider_kind="moonshot")
+    events = _collect(
+        provider, tools=[_SEARCH_TOOL],
+        config=ChatConfig(timeout=0.1, physical_attempt_limit=0 if delta else 1),
+    )
+    assert len(calls) == 1
+    assert isinstance(events[-1], ErrorEvent) and events[-1].code == "timeout"
+    assert not any(isinstance(e, DoneEvent | ToolUseEndEvent) for e in events)
+    if "content" in delta:
+        assert [e.text for e in events if isinstance(e, TextDeltaEvent)] == ["partial"]
+
+
+async def test_native_reasoning_renews_output_timeout(monkeypatch):
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+
+    class ReasoningBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal now
+            for _ in range(6):
+                now += 10  # Each gap is below the timeout, but the total exceeds it.
+                yield b'data: {"choices":[{"delta":{"reasoning_content":"step"}}]}\n\n'
+            yield _openai_sse([
+                {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+            ])
+
+    _patch_transport(
+        monkeypatch, "openai",
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=ReasoningBody()),
+    )
+    provider = OpenAIProvider(api_key="k", model="m")
+    with monkeypatch.context() as clock:
+        clock.setattr(loop, "time", lambda: now)
+        events = [e async for e in provider.chat(
+            [Message(role="user", content="hi")], config=ChatConfig(timeout=30),
+        )]
+    assert sum(isinstance(e, ReasoningDeltaEvent) for e in events) == 6
+    assert isinstance(events[-1], DoneEvent)
+
+
 def test_openai_auth_failure_uses_one_physical_request(monkeypatch: Any) -> None:
     calls: list[httpx.Request] = []
     _patch_transport(

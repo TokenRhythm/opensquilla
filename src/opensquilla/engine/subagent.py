@@ -568,17 +568,20 @@ class SubagentRegistry:
         return [h for h in self._runs.values() if h.status == status]
 
     def drain_usage(self) -> list[SubagentUsage]:
+        return self.completed_usage(consume=True)
+
+    def completed_usage(self, *, consume: bool) -> list[SubagentUsage]:
         """Return captured child usage not yet rolled into a parent turn.
 
-        Marks each returned handle consumed so every child run is reported
-        at most once. Archived handles are included: archiving moves a handle
-        out of the active map without settling its usage.
+        Budget checks only peek. Terminal reporting consumes each handle
+        once, including runs archived before their parent finished.
         """
         drained: list[SubagentUsage] = []
         for handle in list(self._runs.values()) + list(self._archived.values()):
             if handle.usage is None or handle.usage_rolled_up:
                 continue
-            handle.usage_rolled_up = True
+            if consume:
+                handle.usage_rolled_up = True
             if handle.usage.has_usage:
                 drained.append(handle.usage)
         return drained
@@ -768,6 +771,10 @@ class SubagentManager:
         task.add_done_callback(_on_done)
         self.registry.register(handle)
         return handle
+
+    def peek_completed_usage(self) -> list[SubagentUsage]:
+        """Read the same settled costs the terminal event will report."""
+        return self.registry.completed_usage(consume=False)
 
     def drain_completed_usage(self) -> list[SubagentUsage]:
         """Return child usage snapshots not yet rolled into a parent turn."""

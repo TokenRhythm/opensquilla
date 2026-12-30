@@ -15,7 +15,7 @@ from typing import Any
 from opensquilla.artifact_archives import validate_html_archive
 from opensquilla.artifact_validation import (
     ArtifactValidationError,
-    is_pptx_candidate,
+    delivery_format,
     validate_artifact_for_delivery,
 )
 from opensquilla.artifacts import (
@@ -328,7 +328,7 @@ async def publish_artifact(
         name=name,
         mime=mime,
     )
-    target_is_pptx = is_pptx_candidate(
+    checked_format = delivery_format(
         source_name=target.name,
         name=artifact_name,
         mime=artifact_mime,
@@ -343,7 +343,7 @@ async def publish_artifact(
         configured_max_bytes,
     )
     target_payload: bytes | None = None
-    if target_is_pptx:
+    if checked_format:
         target_size = target.stat().st_size
         if max_bytes is not None and target_size > max_bytes:
             budget_error = ArtifactBudgetError(

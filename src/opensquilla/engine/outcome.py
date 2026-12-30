@@ -28,6 +28,7 @@ _BUDGET_CODES = frozenset(
         "turn_input_token_budget_exceeded",
         "turn_output_token_budget_exceeded",
         "turn_billed_cost_budget_exceeded",
+        "turn_cost_budget_exceeded",
     }
 )
 _PARTIAL_CODES = frozenset(
@@ -37,6 +38,7 @@ _PARTIAL_CODES = frozenset(
         "provider_output_truncated",
         "turn_tool_error_budget_exceeded",
         "tool_failure_loop_exhausted",
+        "tool_read_loop_exhausted",
     }
 )
 _INTERRUPTED_CODES = frozenset(

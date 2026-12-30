@@ -1,4 +1,4 @@
-"""Per-turn recovery limits for failed tool operations."""
+"""Per-turn recovery limits for failed operations and stalled reads."""
 
 from __future__ import annotations
 
@@ -102,6 +102,50 @@ class ToolFailureRecovery:
     _failure_generation: dict[str, int] = field(default_factory=dict)
     _seen_evidence: dict[str, set[str]] = field(default_factory=dict)
     _progress_renewals: dict[str, int] = field(default_factory=dict)
+    _reads: list[tuple[str, int]] = field(default_factory=list)
+    read_hint: bool = False
+    read_stalled: bool = False
+
+    def observe_reads(self, calls: list[ToolCall], results: list[ToolResult]) -> None:
+        """Recognize only consecutive A or AB cycles, after actually reading."""
+        self.read_hint = False
+        if (
+            len(calls) != 1 or len(results) != 1
+            or calls[0].tool_name not in {"read_file", "list_dir"}
+            or results[0].is_error
+            or (
+                results[0].execution_status is not None
+                and results[0].execution_status.get("status") != "success"
+            )
+        ):
+            self._reads.clear()
+            return
+
+        # Keep neither paths nor file contents. A new result for the same
+        # arguments is progress, even if the contents alternate.
+        entry = (self.call_key(calls[0]), hash(results[0].content))
+        self._reads = [*self._reads[-9:], entry]
+        reads = self._reads
+        if len(reads) >= 3 and reads[-3:] == [entry] * 3:
+            self.read_hint = len(reads) == 3 or reads[-4] != entry
+            self.read_stalled = reads[-6:] == [entry] * 6
+        elif len(reads) >= 6 and reads[-2][0] != entry[0] and reads[-6:] == reads[-2:] * 3:
+            self.read_hint = len(reads) == 6 or reads[-7] != entry
+            self.read_stalled = reads == reads[-2:] * 5
+        self.exhausted |= self.read_stalled
+
+    @property
+    def terminal_code(self) -> str:
+        return "tool_read_loop_exhausted" if self.read_stalled else FAILURE_RECOVERY_CODE
+
+    @property
+    def final_instruction(self) -> str:
+        if self.read_stalled:
+            return (
+                "Repeated reads returned unchanged results. Do not call more tools. "
+                "Summarize the available evidence and explain anything still unresolved."
+            )
+        return FAILURE_RECOVERY_INSTRUCTION
 
     @staticmethod
     def call_key(call: ToolCall) -> str:
@@ -127,6 +171,8 @@ class ToolFailureRecovery:
 
     @property
     def terminal_message(self) -> str:
+        if self.read_stalled:
+            return "Repeated reads returned unchanged results and no final answer was provided."
         prerequisite = (
             " A required runtime is unavailable; install it or correct the execution PATH."
             if self.last_code == "RUNTIME_UNAVAILABLE" else " Resolve the reported tool failure."

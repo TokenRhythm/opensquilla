@@ -68,6 +68,7 @@ _BUDGET_CLASSES = frozenset(
         "turn_input_token_budget_exceeded",
         "turn_output_token_budget_exceeded",
         "turn_billed_cost_budget_exceeded",
+        "turn_cost_budget_exceeded",
     }
 )
 

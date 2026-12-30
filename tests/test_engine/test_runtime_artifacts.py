@@ -2569,7 +2569,7 @@ def test_auto_publish_nested_target_does_not_report_basename_as_resolved(tmp_pat
     reports = workspace / "reports"
     reports.mkdir(parents=True)
     target = reports / "deck.pdf"
-    target.write_text("<title>Deck</title>", encoding="utf-8")
+    target.write_bytes(b"%PDF-1.4\n%%EOF\n")
     ctx = ToolContext(
         is_owner=True,
         caller_kind=CallerKind.WEB,
@@ -2646,7 +2646,7 @@ def test_auto_publish_dedupes_current_artifact_by_store_safe_name(
     workspace = root / "w"
     workspace.mkdir()
     target = workspace / target_name
-    payload = b"<title>Already published</title>"
+    payload = b"%PDF-1.4\nAlready published\n%%EOF\n"
     target.write_bytes(payload)
     media_root = root / "m"
     store = ArtifactStore(media_root)
