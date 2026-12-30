@@ -18,11 +18,11 @@ SCRIPTS = ROOT / "src/opensquilla/skills/bundled/pdf-toolkit/scripts"
 
 def test_pdf_toolkit_dependency_floor_includes_parser_security_fixes() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert "pypdf>=6.21.4" in project["project"]["dependencies"]
+    assert "pypdf>=7.2.0" in project["project"]["dependencies"]
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     versions = [p["version"] for p in lock["package"] if p["name"] == "pypdf"]
     assert versions
-    assert all(tuple(map(int, version.split("."))) >= (6, 21, 4) for version in versions)
+    assert all(tuple(map(int, version.split("."))) >= (7, 2, 0) for version in versions)
 
 
 def test_pdf_toolkit_extract_merge_split_and_form_fill(tmp_path: Path) -> None:

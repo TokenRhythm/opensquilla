@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import runpy
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -22,6 +24,62 @@ BASELINE_SUITES = {"dependency-audit", "readme-locale", "workflow-lint"}
 
 AUDIT = runpy.run_path(".github/scripts/audit_dependencies.py", run_name="dependency_audit")
 AuditError = AUDIT["AuditError"]
+
+PILLOW = {
+    "name": "pillow", "version": "13.0.0", "id": "CVE-2026-137940",
+    "aliases": ["GHSA-rr9w-vmjp-9cg9"], "fix_versions": [],
+}
+LIGHTGBM = {
+    "name": "lightgbm", "version": "4.7.0", "id": "CVE-2026-92786",
+    "aliases": ["GHSA-fhjh-xqqj-cjf5"], "fix_versions": [],
+}
+
+
+@pytest.mark.parametrize(("record", "day"), [(PILLOW, 6), (LIGHTGBM, 13)])
+def test_ci_acceptance_deadline_is_exclusive(monkeypatch, record, day):
+    monkeypatch.setenv("GITHUB_WORKFLOW", "CI")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    evaluate = AUDIT["ci_risk_acceptances"]
+    report = {"coverage_complete": True, "vulnerability_count": 1, "findings": [record]}
+    deadline = datetime(2027, 1, day, tzinfo=UTC)
+    before = deadline - timedelta(seconds=1)
+    for profile in ("locked", "recommended", "installed", "core"):
+        valid = profile != "core" or record == PILLOW
+        assert bool(evaluate(report, profile, before)) == valid
+        assert not evaluate(report, profile, deadline)
+        assert not evaluate(report, profile, deadline + timedelta(days=1))
+    assert not evaluate(report, None, before)
+    for change in (
+        {"name": "other"}, {"version": "0"}, {"id": "other"}, {"aliases": []},
+        {"aliases": [*record["aliases"], "other"]}, {"fix_versions": ["1"]},
+        {"fix_versions": None},
+    ):
+        assert not evaluate({**report, "findings": [{**record, **change}]}, "locked", before)
+
+
+@pytest.mark.parametrize(("event", "ref", "expected"), [
+    ("push", "refs/heads/main", 1),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", 1),
+    ("push", "refs/tags/v1.0", 0), ("release", "refs/tags/v1.0", 0),
+    ("schedule", "refs/heads/main", 0), ("workflow_dispatch", "refs/heads/main", 0),
+])
+def test_ci_acceptance_leaves_other_findings_blocking(monkeypatch, event, ref, expected):
+    monkeypatch.setenv("GITHUB_WORKFLOW", "CI")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("GITHUB_REF", ref)
+    report = {"coverage_complete": True, "vulnerability_count": 2,
+              "findings": [PILLOW, {**PILLOW, "id": "new"}]}
+    now = datetime(2026, 12, 31, tzinfo=UTC)
+    assert len(AUDIT["ci_risk_acceptances"](report, "locked", now)) == expected
+    monkeypatch.setenv("GITHUB_WORKFLOW", "Release")
+    assert not AUDIT["ci_risk_acceptances"](report, "locked", now)
+
+
+def test_conflicting_fix_information_cannot_be_deduplicated():
+    package = {**PILLOW, "vulns": [PILLOW, {**PILLOW, "fix_versions": ["13.1.0"]}]}
+    with pytest.raises(AuditError, match="Conflicting"):
+        AUDIT["validate_python_report"]({"dependencies": [package]}, {("pillow", "13.0.0")})
 
 
 def test_python_audit_covers_optional_platform_and_multiple_locked_versions() -> None:
@@ -318,6 +376,8 @@ def test_dependency_audit_tool_timeout_is_an_error(
 
 @pytest.mark.parametrize("scenario,expected", [
     ("clean", 0), ("vulnerable", 1), ("network", 2), ("input-changed", 2),
+    ("accepted", 0), ("mixed", 1), ("strict", 1),
+    ("installed", 0), ("core", 1), ("recommended", 0), ("wrong-profile", 2),
 ])
 def test_dependency_audit_cli_records_fail_closed_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, expected: int,
@@ -335,19 +395,46 @@ def test_dependency_audit_cli_records_fail_closed_evidence(
             raise AuditError("network unavailable")
         if scenario == "input-changed":
             (repo / "uv.lock").write_text("different lock", encoding="utf-8")
+        if scenario in ("accepted", "mixed", "strict", "installed", "core", "recommended"):
+            records = [PILLOW, LIGHTGBM]
+            if scenario == "mixed":
+                records.append({**PILLOW, "id": "another-advisory"})
+            return {"coverage_complete": True, "findings": records,
+                    "vulnerability_count": len(records)}
         return {"coverage_complete": True, "vulnerability_count": int(scenario == "vulnerable")}
 
     globals_ = AUDIT["main"].__globals__
+    monkeypatch.setenv("GITHUB_WORKFLOW", "CI")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 31, tzinfo=UTC)
+    monkeypatch.setitem(globals_, "datetime", clock)
     monkeypatch.setitem(globals_, "run_command", fake_command)
     monkeypatch.setitem(globals_, "audit_python", fake_audit)
+    flags = [] if scenario == "strict" else ["--ci-profile", "locked"]
+    if scenario in ("installed", "core", "recommended", "wrong-profile"):
+        inventory = tmp_path / "inventory.json"
+        metadata = {"kind": "wheelhouse", "profile": scenario}
+        if scenario == "installed":
+            metadata = {"kind": "pyinstaller"}
+        elif scenario == "wrong-profile":
+            metadata["profile"] = "core"
+        profile = "recommended" if scenario == "wrong-profile" else scenario
+        inventory.write_text(json.dumps(metadata), encoding="utf-8")
+        flags = ["--python-inventory", str(inventory), "--ci-profile", profile]
     assert AUDIT["main"]([
-        "--repo", str(repo), "--output-dir", str(output), "--python-only",
+        "--repo", str(repo), "--output-dir", str(output), "--python-only", *flags,
     ]) == expected
     summary = json.loads((output / "summary.json").read_text(encoding="utf-8"))
     assert summary["exit_code"] == expected
     assert summary["started_at"] and summary["finished_at"]
     assert "uv.lock" in summary["inputs"]
     assert bool(summary["errors"]) == (expected == 2)
+    if scenario in ("accepted", "mixed", "strict"):
+        assert summary["results"]["python"]["vulnerability_count"] == 2 + (scenario == "mixed")
+        assert len(summary["accepted_risks"]) == (0 if scenario == "strict" else 2)
+        assert summary["blocking_count"] == {"accepted": 0, "mixed": 1, "strict": 2}[scenario]
 
 
 def _env_for(suites: set[str]) -> dict[str, str]:

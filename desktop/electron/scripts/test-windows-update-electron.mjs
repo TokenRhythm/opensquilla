@@ -29,7 +29,10 @@ await mkdir(outputRoot, { recursive: true })
 const reportPath = join(outputRoot, 'report.json')
 const runId = randomUUID()
 await writeFile(reportPath, `${JSON.stringify({ ok: false, status: 'running', runId, startedAt: new Date().toISOString() }, null, 2)}\n`)
-const isolationRoot = await mkdtemp(join(tmpdir(), 'opensquilla-update-electron-'))
+// Vite resolves its root to a real path. Use the same spelling for the HTML
+// entry when Windows supplies a short (8.3) path for the temp directory.
+const temporaryRoot = await realpath(tmpdir())
+const isolationRoot = await mkdtemp(join(temporaryRoot, 'opensquilla-update-electron-'))
 let runningApp
 const results = []
 
@@ -330,7 +333,7 @@ async function launchCase(name, { installEnabled = true } = {}) {
 } finally {
   if (runningApp) await closeFixtureAfterFailure(runningApp).catch(() => {})
   const cleanup = resolve(isolationRoot)
-  const fromTemp = relative(resolve(tmpdir()), cleanup)
+  const fromTemp = relative(temporaryRoot, cleanup)
   assert.ok(fromTemp && !fromTemp.startsWith('..') && !fromTemp.includes(':'))
   await rm(cleanup, { recursive: true, force: true }).catch(() => {})
 }

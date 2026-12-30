@@ -52,7 +52,7 @@ jobs:
       - name: Install pinned npm audit tool
         run: npm install --global npm@11.12.1 --ignore-scripts
       - name: Audit all locked dependency variants
-        run: python .github/scripts/audit_dependencies.py --repo . --output-dir "${RUNNER_TEMP}/dependency-audit"
+        run: python .github/scripts/audit_dependencies.py --repo . --output-dir "${RUNNER_TEMP}/dependency-audit" --ci-profile locked
       - name: Exercise WeasyPrint presentational hints security regression
         run: |
           sudo apt-get update
