@@ -6,9 +6,11 @@ import argparse
 import json
 import os
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from audit_dependencies import ci_risk_acceptances
 
 PROBES = ("dependency-audit", "gateway-smoke", "first-interaction")
 STAGES = ("installer-identity", "install", "installed-identity", "check", "uninstall")
@@ -59,14 +61,28 @@ def _check_mode_evidence(directory: Path, proof: dict[str, Any]) -> None:
     probe, candidate = proof["probe"], proof["candidate"]
     if probe == "dependency-audit":
         audit = read_json(directory / "dependency-audit" / "summary.json")
+        results = audit.get("results") if isinstance(audit, dict) else None
+        if not isinstance(results, dict) or not isinstance(results.get("python"), dict):
+            raise ValueError("missing or malformed frozen dependency audit results")
+        python = results["python"]
+        findings = python.get("findings")
+        # Recheck current time and every raw record. Only the unsigned CI
+        # candidate validated by verify_reports may carry an acceptance.
+        accepted = ci_risk_acceptances(python, "installed", datetime.now(UTC))
         if (
             audit.get("schema_version") != 1 or audit.get("mode") != "artifact"
             or audit.get("exit_code") != 0 or audit.get("errors") != []
             or audit.get("commit") != candidate["sourceSha"]
             or audit.get("inputs", {}).get("python_inventory")
             != candidate["dependencyInventorySha256"]
-            or set(audit.get("results", {})) != {"python"}
-            or audit["results"]["python"].get("vulnerability_count") != 0
+            or set(results) != {"python"}
+            or python.get("coverage_complete") is not True
+            or not isinstance(findings, list)
+            or python.get("vulnerability_count") != len(findings)
+            or len(findings) != len(accepted)
+            or audit.get("accepted_risks") != accepted
+            or (accepted and audit.get("ci_profile") != "installed")
+            or audit.get("blocking_count") != 0
         ):
             raise ValueError(
                 "frozen dependency audit is incomplete or differs from installed bytes"

@@ -7,15 +7,18 @@ import runpy
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
 
 import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github/scripts/nsis_packaged_proof.py"
-MODULE = runpy.run_path(str(SCRIPT))
+with patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+    MODULE = runpy.run_path(str(SCRIPT))
 PROBES = MODULE["PROBES"]
 verify_reports = MODULE["verify_reports"]
 IDENTITY = {
@@ -66,13 +69,48 @@ def _reports(tmp_path: Path) -> dict[str, Path]:
         _write(path, _proof(probe))
     _write(paths["dependency-audit"].parent / "dependency-audit/summary.json", {
         "schema_version": 1, "mode": "artifact", "exit_code": 0, "errors": [],
+        "accepted_risks": [], "blocking_count": 0,
         "commit": CANDIDATE["sourceSha"],
         "inputs": {"python_inventory": CANDIDATE["dependencyInventorySha256"]},
-        "results": {"python": {"vulnerability_count": 0}},
+        "results": {"python": {
+            "coverage_complete": True, "findings": [], "vulnerability_count": 0,
+        }},
     })
     (paths["gateway-smoke"].parent / "gateway-smoke.log").write_text(SMOKE, encoding="utf-8")
     _write(paths["first-interaction"].parent / "first-send.log", FIRST_SEND)
     return paths
+
+
+def test_unsigned_ci_proof_rechecks_raw_findings_and_expiry(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_WORKFLOW", "CI")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    path = _reports(tmp_path)["dependency-audit"].parent / "dependency-audit/summary.json"
+    audit = json.loads(path.read_text())
+    record = {"name": "pillow", "version": "13.0.0", "id": "CVE-2026-137940",
+              "aliases": ["GHSA-rr9w-vmjp-9cg9"], "fix_versions": []}
+    audit["results"]["python"].update(vulnerability_count=1, findings=[record])
+    audit.update(ci_profile="installed", blocking_count=0, accepted_risks=[
+        {"id": record["id"], "expires_at": "2027-01-06T00:00:00+00:00"},
+    ])
+    with patch.dict(verify_reports.__globals__) as namespace:
+        clock = namespace["datetime"] = Mock(wraps=datetime)
+        clock.now.return_value = datetime(2027, 1, 1, tzinfo=UTC)
+        _write(path, audit)
+        assert verify_reports(tmp_path)["coverage_complete"]
+        for change in ({"ci_profile": "locked"}, {"accepted_risks": []}, {"blocking_count": 1}):
+            _write(path, {**audit, **change})
+            with pytest.raises(ValueError, match="frozen dependency audit"):
+                verify_reports(tmp_path)
+        record["fix_versions"] = ["13.1.0"]
+        _write(path, audit)
+        with pytest.raises(ValueError, match="frozen dependency audit"):
+            verify_reports(tmp_path)
+        record["fix_versions"] = []
+        _write(path, audit)
+        clock.now.return_value = datetime(2027, 1, 6, tzinfo=UTC)
+        with pytest.raises(ValueError, match="frozen dependency audit"):
+            verify_reports(tmp_path)
 
 
 def test_three_complete_checks_cover_one_installed_candidate(tmp_path: Path) -> None:
