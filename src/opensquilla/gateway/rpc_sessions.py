@@ -2035,6 +2035,7 @@ def _normalize_terminal_event_payload(event_name: str, payload: dict[str, Any]) 
         # omission would let a later pass trust the surviving top-level id.
         outcome["error_id"] = None
     sensitive_provider_fields = {
+        "preparation_failed",
         "provider_error_message",
         "provider_response_body",
         "raw_error_body",

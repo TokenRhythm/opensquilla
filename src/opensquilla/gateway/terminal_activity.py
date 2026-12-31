@@ -146,6 +146,28 @@ class RequestProgress:
             "retries": 0 if pre_dispatch else self._retries,
         })
 
+    def failure(self, event: Any) -> dict[str, Any] | None:
+        """A local failure or a provider terminal needs positive stage evidence."""
+        code = str(getattr(event, "code", "") or "").lower()
+        if is_usage_accounting_barrier(code):
+            proof = usage_barrier_replay_proof(
+                usage_call_index=getattr(event, "usage_call_index", None),
+                no_prior_provider_dispatch=getattr(event, "no_prior_provider_dispatch", None),
+                replay_safe=getattr(event, "replay_safe", None),
+            )
+            if proof["no_prior_provider_dispatch"] is not True:
+                return None
+            return self.snapshot(pre_dispatch=True)
+        if getattr(event, "preparation_failed", False) is True:
+            return self.snapshot(pre_dispatch=True)
+        if (
+            getattr(event, "failure_kind", None)
+            or code == "provider_output_truncated"
+            or code == "timeout" or code.endswith("_timeout")
+        ):
+            return self.snapshot(buffered_error=True)
+        return None
+
     async def track_timeouts(self, stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
         """Legacy idle timeouts can bypass the normal error event."""
         try:

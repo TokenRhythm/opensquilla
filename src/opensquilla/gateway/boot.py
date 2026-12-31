@@ -2039,7 +2039,7 @@ async def _emit_task_runtime_stream_events(
             ):
                 event_dict["http_status"] = observed_http_status
         if event_kind == "error":
-            request_diagnostics = None
+            request_diagnostics = progress.failure(event)
             http_status = observed_http_status
             raw_message = event_dict.get("message")
             error_message = (
@@ -2098,12 +2098,6 @@ async def _emit_task_runtime_stream_events(
                     replay_safe=raw_replay_safe,
                 )
                 terminal_payload.update(replay_proof)
-                if replay_proof.get("no_prior_provider_dispatch") is True:
-                    request_diagnostics = progress.snapshot(pre_dispatch=True)
-            elif getattr(event, "preparation_failed", False) is True:
-                request_diagnostics = progress.snapshot(pre_dispatch=True)
-            elif is_timeout or failure_kind or is_output_truncated:
-                request_diagnostics = progress.snapshot(buffered_error=True)
             if request_diagnostics is not None:
                 event_dict["request_diagnostics"] = dict(request_diagnostics)
             if model_capacity is not None:
