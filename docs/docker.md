@@ -30,11 +30,11 @@ Python, no Git, no build tools.
 
 Prebuilt multi-arch images are published to
 [`ghcr.io/tokenrhythm/opensquilla`](https://github.com/TokenRhythm/opensquilla/pkgs/container/opensquilla)
-for each release tag. Once published, the immutable `v0.5.8` tag identifies the
-0.5.8 stable release; `latest` follows the most recently pushed release tag, including previews and
-backports. If a backport moves `latest`, the newest release workflow is rerun to
-restore the intended ordering. If the release you want predates image
-publishing, use
+for each release tag. Once published, the immutable `v0.5.9` tag identifies the
+0.5.9 stable release. The `latest` tag follows the most recently pushed release
+tag, including previews and backports. If a backport moves `latest`, maintainers
+rerun the newest release workflow to restore the intended ordering. If the
+release you want predates image publishing, use
 [Build the Image Yourself](#build-the-image-yourself) instead. A pull that
 fails with `denied` or `manifest unknown` means the image for that tag has
 not been published (or the package is not public yet) — check the package
@@ -45,8 +45,8 @@ Create a directory for the deployment and write this `compose.yaml`:
 ```yaml
 services:
   gateway:
-    # Pin v0.5.8 for reproducibility; latest follows the most recent tag push.
-    image: ghcr.io/tokenrhythm/opensquilla:v0.5.8
+    # Pin v0.5.9 for reproducibility.
+    image: ghcr.io/tokenrhythm/opensquilla:v0.5.9
     environment:
       # In-container bind. Keep it 0.0.0.0 — what the network can reach is
       # decided by `ports` below, not by this value.

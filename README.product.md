@@ -11,10 +11,13 @@ This guide is the product and usage entry point. The existing
 
 ## Start Here
 
+OpenSquilla 0.5.9 is in preparation. Until the wheel below is available,
+download [OpenSquilla 0.5.8](https://github.com/TokenRhythm/opensquilla/releases/tag/v0.5.8), the current stable release.
+
 1. Install OpenSquilla:
 
    ```sh
-   uv tool install --python 3.12 "opensquilla[recommended] @ https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.8/opensquilla-0.5.8-py3-none-any.whl"
+   uv tool install --python 3.12 "opensquilla[recommended] @ https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.9/opensquilla-0.5.9-py3-none-any.whl"
    ```
 
 2. Configure your provider:
