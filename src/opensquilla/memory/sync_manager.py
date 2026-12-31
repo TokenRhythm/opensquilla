@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import errno
+import os
+import stat
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,6 +24,50 @@ from .store import LongTermMemoryStore
 from .types import MemorySource
 
 logger = structlog.get_logger(__name__)
+
+
+class _MemoryScanError(OSError):
+    """A failed source listing cannot be used to reconcile the durable index."""
+
+
+def _stat_if_present(path: Path) -> os.stat_result | None:
+    # Path.is_file/is_dir also return False on access errors in Python 3.14.
+    try:
+        return path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return None
+        raise
+
+
+def _note_files(root: Path) -> Iterator[Path]:
+    # rglob suppresses listing errors. A partial tree would make reconciliation
+    # remove valid index entries. Let the caller discard the whole scan instead.
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            listing = os.scandir(directory)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        with listing as entries:
+            for entry in entries:
+                if entry.name.startswith(".") or entry.is_junction():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(directory / entry.name)
+                elif entry.name.endswith(".md"):
+                    path = directory / entry.name
+                    if entry.is_symlink():
+                        # The legacy-capture probe reads before the indexer's path check.
+                        try:
+                            if not path.resolve().is_relative_to(root):
+                                continue
+                        except RuntimeError:  # Python 3.12 symlink loop
+                            continue
+                    yield path
 
 
 @dataclass
@@ -156,7 +203,11 @@ class MemorySyncManager:
                         await self._do_ttl_sweep(initial=True)
                     if not self._accepts_generation(generation):
                         return
-                    await self._do_file_sync()
+                    try:
+                        await self._do_file_sync()
+                    except _MemoryScanError as exc:
+                        # Keep the watcher alive so access can recover after startup.
+                        logger.warning("sync_manager.initial_scan_failed", error=str(exc))
                     if self._accepts_generation(generation):
                         await self._do_session_sync(reason="initial")
             except BaseException:
@@ -285,7 +336,12 @@ class MemorySyncManager:
         if self._stopped or session_key in self._warmed_sessions:
             return
         self._warmed_sessions.add(session_key)
-        await self.sync(reason="session-start")
+        try:
+            await self.sync(reason="session-start")
+        except _MemoryScanError as exc:
+            # Leave reconciliation to the next warmup and let this turn continue.
+            self._warmed_sessions.discard(session_key)
+            logger.warning("sync_manager.warmup_scan_failed", error=str(exc))
 
     def mark_dirty(self) -> None:
         """Trigger 6: flag that a sync is needed (e.g. after compaction)."""
@@ -300,34 +356,44 @@ class MemorySyncManager:
 
     # --- Internal ---
 
+    async def _scan_snapshot(self) -> dict[str, float]:
+        try:
+            return await run_memory_io(self._scan_files)
+        except OSError as exc:
+            # Only source scans are optional during startup and session warmup.
+            self._dirty = True
+            raise _MemoryScanError(type(exc).__name__) from exc
+
     def _scan_files(self) -> dict[str, float]:
         """Scan watched paths and return {relative_path: mtime}."""
         result: dict[str, float] = {}
-        memory_md = self._workspace_dir / "MEMORY.md"
-        if memory_md.is_file():
-            result["MEMORY.md"] = memory_md.stat().st_mtime
-        if self._memory_dir.is_dir():
-            for path in self._memory_dir.rglob("*.md"):
-                if path.is_file():
-                    rel_to_memory = path.relative_to(self._memory_dir)
-                    if any(part.startswith(".") for part in rel_to_memory.parts[:-1]):
-                        continue
-                    rel = (Path("memory") / rel_to_memory).as_posix()
-                    if not is_memory_source_path(rel):
-                        continue
-                    try:
-                        if is_legacy_memory_capture_file(path, relative_path=rel):
-                            continue
-                    except OSError:
-                        # An unreadable candidate must not retain generated raw
-                        # content in the curated index. A later scan can retry.
-                        continue
-                    result[rel] = path.stat().st_mtime
+        memory_md = _stat_if_present(self._workspace_dir / "MEMORY.md")
+        if memory_md and stat.S_ISREG(memory_md.st_mode):
+            result["MEMORY.md"] = memory_md.st_mtime
+        directory = _stat_if_present(self._memory_dir)
+        if directory is None or not stat.S_ISDIR(directory.st_mode):
+            return result
+        for path in _note_files(self._memory_dir):
+            info = _stat_if_present(path)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                continue
+            rel = (Path("memory") / path.relative_to(self._memory_dir)).as_posix()
+            if not is_memory_source_path(rel):
+                continue
+            try:
+                if is_legacy_memory_capture_file(path, relative_path=rel):
+                    continue
+            except OSError:
+                # An unreadable candidate must not retain generated raw
+                # content in the curated index. A later scan can retry.
+                continue
+            result[rel] = info.st_mtime
         return result
 
     @staticmethod
     def _read_file(path: Path) -> str | None:
-        if not path.is_file():
+        info = _stat_if_present(path)
+        if info is None or not stat.S_ISREG(info.st_mode):
             return None
         return path.read_text(encoding="utf-8", errors="replace")
 
@@ -350,7 +416,7 @@ class MemorySyncManager:
         if not self._accepts_generation(generation):
             return set()
         if changes is None or deletes is None:
-            current = await run_memory_io(self._scan_files)
+            current = await self._scan_snapshot()
             if not self._accepts_generation(generation):
                 return set()
 
@@ -495,7 +561,7 @@ class MemorySyncManager:
                     generation = self._generation
                     if not self._running:
                         break
-                    current = await run_memory_io(self._scan_files)
+                    current = await self._scan_snapshot()
                     if not self._accepts_generation(generation):
                         break
                     now = asyncio.get_running_loop().time()
@@ -525,6 +591,9 @@ class MemorySyncManager:
 
             except asyncio.CancelledError:
                 raise
+            except _MemoryScanError:
+                # Retry on the next tick without logging every poll.
+                continue
             except Exception:
                 logger.exception("sync_manager.poll_error")
 

@@ -19,6 +19,7 @@ import json
 import math
 import os
 import platform
+import stat
 import tempfile
 import time
 import uuid
@@ -4741,6 +4742,7 @@ class MemorySnapshot:
 
     memory_md: str | None = None
     daily_notes: dict[str, str] = field(default_factory=dict)
+    retry_memory_md: bool = False
 
 
 @dataclass
@@ -5331,19 +5333,29 @@ class TurnRunner:
         self._turn_compaction_failed_sessions.discard(session_key)
         self._turn_compacted_sessions.discard(session_key)
 
+    def _read_memory_snapshot(
+        self, agent_id: str, *, previous: MemorySnapshot | None = None,
+    ) -> MemorySnapshot:
+        workspace = self._resolve_memory_source_dir(agent_id)
+        snapshot = MemorySnapshot(
+            daily_notes=previous.daily_notes if previous is not None else self._load_daily_notes(
+                workspace, notes_dir=self._resolve_memory_notes_dir(agent_id),
+            ),
+        )
+        try:
+            snapshot.memory_md = self._load_memory_md(workspace)
+        except OSError:
+            # Distinguish temporary denial from a legitimately empty or absent file.
+            snapshot.retry_memory_md = True
+        return snapshot
+
     def refresh_memory_snapshot(self, agent_id: str) -> None:
         """Refresh frozen snapshots for all sessions of the given agent.
 
         Called by the on_memory_write callback when agent writes to
         MEMORY.md or daily notes via memory_save.
         """
-        ws = self._resolve_memory_source_dir(agent_id)
-        new_snap = MemorySnapshot(
-            memory_md=self._load_memory_md(ws),
-            daily_notes=self._load_daily_notes(
-                ws, notes_dir=self._resolve_memory_notes_dir(agent_id),
-            ),
-        )
+        new_snap = self._read_memory_snapshot(agent_id)
         for key in list(self._memory_snapshots):
             if key[0] == agent_id:
                 self._memory_snapshots[key] = new_snap
@@ -10144,7 +10156,9 @@ class TurnRunner:
             if bootstrap_snap_key is not None
             else None
         )
-        if bootstrap_snap is not None:
+        if bootstrap_snap is not None and not any(
+            report.skipped_reason for report in bootstrap_snap.report
+        ):
             workspace_files = dict(bootstrap_snap.workspace_files)
             visible_bootstrap_report = list(bootstrap_snap.report)
         else:
@@ -10159,11 +10173,21 @@ class TurnRunner:
                 bootstrap_filenames = tuple(
                     name for name in bootstrap_filenames if name == "AGENTS.md"
                 )
+            frozen = None
+            if bootstrap_snap is not None:
+                # Retry only failed reads, keeping other session inputs frozen.
+                bootstrap_filenames = tuple(report.filename for report in bootstrap_snap.report)
+                frozen = {
+                    report.filename: (bootstrap_snap.workspace_files[report.filename], report)
+                    for report in bootstrap_snap.report
+                    if report.filename in bootstrap_snap.workspace_files
+                }
             loaded_workspace_files, bootstrap_report = load_workspace_files_budgeted_with_report(
                 str(bootstrap_workspace_dir),
                 per_file_max_chars=self._resolve_bootstrap_max_chars(),
                 total_max_chars=self._resolve_bootstrap_total_max_chars(),
                 filenames=bootstrap_filenames,
+                frozen=frozen,
                 injection_scan_mode=getattr(safety_cfg, "injection_scan_mode", "report"),
             )
             workspace_files = filter_workspace_files_for_session(
@@ -10182,14 +10206,14 @@ class TurnRunner:
                     if name == "AGENTS.md"
                 }
             visible_bootstrap_report = [
-                report for report in bootstrap_report if report.filename in workspace_files
+                report for report in bootstrap_report
+                if report.filename in workspace_files or report.skipped_reason
             ]
             if bootstrap_snap_key is not None:
                 self._bootstrap_snapshots[bootstrap_snap_key] = BootstrapSnapshot(
                     workspace_files=dict(workspace_files),
                     report=list(visible_bootstrap_report),
                 )
-        memory_source_dir = self._resolve_memory_source_dir(agent_id)
         if (
             project_rules_snapshot is None and workspace_dir and include_project_rules
             and bootstrap_context_mode not in {"stateless", "heartbeat_light"}
@@ -10210,7 +10234,8 @@ class TurnRunner:
         ):
             workspace_files.pop("AGENTS.md", None)
             visible_bootstrap_report = [
-                report for report in visible_bootstrap_report if report.filename != "AGENTS.md"
+                report for report in visible_bootstrap_report
+                if report.filename != "AGENTS.md" or report.skipped_reason
             ]
         stateless_prompt = bootstrap_context_mode in {
             "stateless",
@@ -10226,14 +10251,14 @@ class TurnRunner:
         if not private_memory_allowed:
             memory_text = None
             daily = {}
-        elif snap is not None:
+        else:
+            if snap is None:
+                snap = self._read_memory_snapshot(agent_id)
+            elif snap.retry_memory_md and snap_key is not None:
+                snap = self._read_memory_snapshot(agent_id, previous=snap)
+                self._memory_snapshots[snap_key] = snap
             memory_text = snap.memory_md
             daily = snap.daily_notes
-        else:
-            daily = self._load_daily_notes(
-                memory_source_dir, notes_dir=self._resolve_memory_notes_dir(agent_id),
-            )
-            memory_text = self._load_memory_md(memory_source_dir)
         daily_notes_count_before_omit = len(daily)
         daily_notes_omitted = daily_notes_count_before_omit > 0
         if daily_notes_omitted:
@@ -10414,26 +10439,30 @@ class TurnRunner:
 
     def _load_memory_md(self, workspace_dir: Any, max_chars: int | None = None) -> str | None:
         """Load MEMORY.md from agent workspace for system prompt injection."""
-        from pathlib import Path
-
         if max_chars is None:
             max_chars = getattr(getattr(self._config, "memory", None), "inject_limit", 4000)
         root = Path(workspace_dir)
-        memory_file = root / "MEMORY.md"
-        if not memory_file.is_file():
-            memory_file = root / "memory.md"
-        if not memory_file.is_file():
+        for memory_file in (root / "MEMORY.md", root / "memory.md"):
+            # is_file() can hide an access error and freeze the fallback in the session.
+            try:
+                mode = memory_file.stat().st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if stat.S_ISREG(mode):
+                # A failed read may be retried after the file has been replaced.
+                # Apply the memory indexer's source boundary on every read.
+                memory_file = memory_file.resolve(strict=True)
+                if not memory_file.is_relative_to(root.resolve(strict=True)):
+                    return None
+                break
+        else:
             return None
-        try:
-            content = memory_file.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            return None
+        content = memory_file.read_text(encoding="utf-8", errors="replace").strip()
         if not content:
             return None
         if len(content) > max_chars:
             return content[:max_chars] + "\n..."
         return content
-
 
     def _load_daily_notes(self, workspace_dir: Any, *, notes_dir: Any = None) -> dict[str, str]:
         from opensquilla.identity.workspace import load_daily_notes

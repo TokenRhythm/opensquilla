@@ -1,11 +1,136 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from opensquilla.bootstrap_types import BootstrapFileReport
 from opensquilla.engine.runtime import BootstrapSnapshot, MemorySnapshot, TurnRunner
 from opensquilla.identity.workspace import filter_workspace_filenames_for_session
 from opensquilla.tools.types import ToolContext
+
+
+@pytest.mark.parametrize("operation", ["stat", "open"])
+async def test_denied_memory_recovers_after_session_warmup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str,
+) -> None:
+    from opensquilla.engine.turn_runner.harness import _TurnRunnerMemorySnapshotAdapter
+
+    runner = TurnRunner(
+        provider_selector=None,
+        config=SimpleNamespace(
+            workspace_dir=str(tmp_path), memory=SimpleNamespace(source="workspace"),
+        ),
+    )
+    memory = tmp_path / "MEMORY.md"
+    memory.write_text("recoverable note", encoding="utf-8")
+    original = getattr(Path, operation)
+    session = "agent:main:webchat:memory"
+
+    def deny(path, *args, **kwargs):
+        if path.name == "MEMORY.md":
+            raise PermissionError("unavailable")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as denied:
+        denied.setattr(Path, operation, deny)
+        assert "recoverable note" not in str(runner._assemble_prompt("main", [], session))
+        await _TurnRunnerMemorySnapshotAdapter(runner).warm_and_capture(
+            agent_id="main", session_key=session,
+        )
+        assert runner._memory_snapshots[("main", session)].retry_memory_md
+    assert "recoverable note" in str(runner._assemble_prompt("main", [], session))
+    assert not runner._memory_snapshots[("main", session)].retry_memory_md
+    memory.write_text("later edit", encoding="utf-8")
+    assert "recoverable note" in str(runner._assemble_prompt("main", [], session))
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_memory_fallback_distinguishes_missing_and_denied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError],
+) -> None:
+    runner = TurnRunner(
+        provider_selector=None,
+        config=SimpleNamespace(
+            workspace_dir=str(tmp_path), memory=SimpleNamespace(source="workspace"),
+        ),
+    )
+    (tmp_path / "memory.md").write_text("legacy note", encoding="utf-8")
+    original = Path.stat
+
+    def stat_candidate(path, *args, **kwargs):
+        # Simulate case-sensitive lookup even on case-insensitive filesystems.
+        if path.name == "MEMORY.md":
+            raise error("unavailable")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_candidate)
+    snapshot = runner._read_memory_snapshot("main")
+    if error is PermissionError:
+        assert snapshot.memory_md is None
+        assert snapshot.retry_memory_md
+    else:
+        assert snapshot.memory_md == "legacy note"
+        assert not snapshot.retry_memory_md
+
+
+@pytest.mark.parametrize("filename", ["MEMORY.md", "memory.md"])
+def test_memory_retry_rechecks_source_boundary(tmp_path: Path, filename: str) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside note", encoding="utf-8")
+    try:
+        (workspace / filename).symlink_to(outside)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("creating symlinks requires Windows developer mode or privilege")
+        raise
+    runner = TurnRunner(
+        provider_selector=None,
+        config=SimpleNamespace(
+            workspace_dir=str(workspace), memory=SimpleNamespace(source="workspace"),
+        ),
+    )
+    session = "agent:main:webchat:retry"
+    runner._memory_snapshots[("main", session)] = MemorySnapshot(retry_memory_md=True)
+    assert "outside note" not in str(runner._assemble_prompt("main", [], session))
+    assert runner._memory_snapshots[("main", session)].memory_md is None
+
+
+def test_retry_only_affected_bootstrap_files_within_total_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = TurnRunner(
+        provider_selector=None,
+        config=SimpleNamespace(
+            workspace_dir=str(tmp_path), memory=SimpleNamespace(source="workspace"),
+            bootstrap_total_max_chars=100,
+        ),
+    )
+    (tmp_path / "AGENTS.md").write_text("a" * 50, encoding="utf-8")
+    (tmp_path / "SOUL.md").write_text("s" * 20, encoding="utf-8")
+    (tmp_path / "USER.md").write_text("u" * 40, encoding="utf-8")
+    session = "agent:main:webchat:retry"
+    key = ("main", session, "full")
+    original = Path.open
+
+    def deny(path, *args, **kwargs):
+        if path.name == "AGENTS.md":
+            raise PermissionError("unavailable")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as denied:
+        denied.setattr(Path, "open", deny)
+        runner._assemble_prompt("main", [], session)
+        (tmp_path / "SOUL.md").write_text("later edit", encoding="utf-8")
+        runner._assemble_prompt("main", [], session)
+        assert runner._bootstrap_snapshots[key].workspace_files["SOUL.md"] == "s" * 20
+    runner._assemble_prompt("main", [], session)
+    snapshot = runner._bootstrap_snapshots[key]
+    assert snapshot.workspace_files == {"AGENTS.md": "a" * 50, "SOUL.md": "s" * 20}
+    assert not any(report.skipped_reason for report in snapshot.report)
 
 
 def test_bootstrap_write_evicts_only_matching_agent_snapshots() -> None:

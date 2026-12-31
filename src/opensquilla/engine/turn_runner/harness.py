@@ -962,7 +962,6 @@ class _TurnRunnerMemorySnapshotAdapter(MemorySnapshotPort):
         agent_id: str,
         session_key: str,
     ) -> _MemorySnapshotResult:
-        from opensquilla.engine.runtime import MemorySnapshot
         from opensquilla.session.keys import (
             allows_private_memory_prompt_injection,
         )
@@ -979,13 +978,7 @@ class _TurnRunnerMemorySnapshotAdapter(MemorySnapshotPort):
         private_memory_allowed = allows_private_memory_prompt_injection(session_key)
         snap_key = (agent_id, session_key)
         if private_memory_allowed and snap_key not in runner._memory_snapshots:
-            workspace = runner._resolve_memory_source_dir(agent_id)
-            runner._memory_snapshots[snap_key] = MemorySnapshot(
-                memory_md=runner._load_memory_md(workspace),
-                daily_notes=runner._load_daily_notes(
-                    workspace, notes_dir=runner._resolve_memory_notes_dir(agent_id),
-                ),
-            )
+            runner._memory_snapshots[snap_key] = runner._read_memory_snapshot(agent_id)
         return _MemorySnapshotResult(
             sync_manager=sync_manager,
             private_memory_allowed=private_memory_allowed,
@@ -1499,16 +1492,10 @@ class _TurnRunnerMemorySnapshotRefreshAdapter(MemorySnapshotRefreshPort):
         session_key: str,
         private_memory_allowed: bool,
     ) -> None:
-        from opensquilla.engine.runtime import MemorySnapshot
-
         runner = self._runner
-        workspace = runner._resolve_memory_source_dir(agent_id)
         if private_memory_allowed:
-            runner._memory_snapshots[(agent_id, session_key)] = MemorySnapshot(
-                memory_md=runner._load_memory_md(workspace),
-                daily_notes=runner._load_daily_notes(
-                    workspace, notes_dir=runner._resolve_memory_notes_dir(agent_id),
-                ),
+            runner._memory_snapshots[(agent_id, session_key)] = runner._read_memory_snapshot(
+                agent_id,
             )
 
 class _TurnRunnerSystemPromptRefreshAdapter(SystemPromptRefreshPort):

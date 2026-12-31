@@ -3,7 +3,8 @@
 import asyncio
 import json
 import re
-from collections.abc import Iterable
+import stat
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from opensquilla.bootstrap_types import BootstrapFileReport
@@ -41,17 +42,20 @@ def _is_within_root(root: Path, target: Path) -> bool:
         resolved_target = native_io_path(target).resolve()
         resolved_target.relative_to(resolved_root)
         return True
-    except ValueError:
+    except (ValueError, RuntimeError):  # outside the root, or a symlink loop on Python 3.12
         return False
 
 
-def _read_file_sync(path: Path) -> str | None:
-    """Read a single bootstrap file, enforcing size limit."""
-    native_path = native_io_path(path)
-    if not native_path.is_file():
+def _read_file_sync(root: Path, path: Path) -> str | None:
+    """Read one optional file only after checking its boundary and size."""
+    if not _is_within_root(root, path):
         return None
-    size = native_path.stat().st_size
-    if size > _MAX_FILE_BYTES:
+    native_path = native_io_path(path)
+    try:
+        info = native_path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_FILE_BYTES:
         return None
     return native_path.read_text(encoding="utf-8", errors="replace")
 
@@ -88,6 +92,16 @@ def filter_workspace_filenames_for_session(
     return tuple(name for name in ordered if name in allowlist)
 
 
+def _read_optional_file(root: Path, path: Path) -> tuple[str | None, str | None]:
+    """Report temporary failures without exposing paths or exception text."""
+    try:
+        return _read_file_sync(root, path), None
+    except PermissionError:
+        return None, "permission_denied"
+    except OSError:
+        return None, "read_error"
+
+
 def load_workspace_files(
     workspace_dir: str | Path,
     *,
@@ -99,17 +113,11 @@ def load_workspace_files(
     and pass the boundary + size guards.
     """
     root = Path(workspace_dir).expanduser()
-    result: dict[str, str] = {}
-
+    result = {}
     for filename in filter_workspace_filenames_for_session(filenames, None):
-        candidate = root / filename
-        if not _is_within_root(root, candidate):
-            continue
-
-        content = _read_file_sync(candidate)
+        content, _ = _read_optional_file(root, root / filename)
         if content is not None:
             result[filename] = content
-
     return result
 
 
@@ -123,10 +131,16 @@ def _normalize_budget(value: int, default: int) -> int:
     return max(1, numeric)
 
 
-def _truncate_with_marker(content: str, filename: str, max_chars: int) -> str:
+def _truncate_with_marker(
+    content: str, filename: str, max_chars: int, *, raw_chars: int | None = None,
+) -> str:
     if len(content) <= max_chars:
         return content
-    marker = f"[TRUNCATED: {filename} from {len(content)} chars]\n"
+    # Keep the marker width stable when shrinking a frozen excerpt so that
+    # both slices stay inside the previously retained head and tail.
+    if raw_chars is None:
+        raw_chars = len(content)
+    marker = f"[TRUNCATED: {filename} from {raw_chars} chars]\n"
     if max_chars <= len(marker):
         return marker[:max_chars]
     keep_chars = max_chars - len(marker)
@@ -180,8 +194,10 @@ def load_workspace_files_budgeted_with_report(
     filenames: Iterable[str] | None = None,
     injection_scan_mode: str = "off",
     safety_log_path: str | Path | None = None,
+    frozen: Mapping[str, tuple[str, BootstrapFileReport]] | None = None,
 ) -> tuple[dict[str, str], list[BootstrapFileReport]]:
     """Load bootstrap files with budgets plus content-safe diagnostics."""
+    root = Path(workspace_dir).expanduser()
     per_file_limit = _normalize_budget(per_file_max_chars, DEFAULT_BOOTSTRAP_MAX_CHARS)
     remaining = _normalize_budget(total_max_chars, DEFAULT_BOOTSTRAP_TOTAL_MAX_CHARS)
     result: dict[str, str] = {}
@@ -190,18 +206,29 @@ def load_workspace_files_budgeted_with_report(
     normalized_scan_mode = (
         injection_scan_mode if injection_scan_mode in {"off", "report", "enforce"} else "report"
     )
-    for filename, content in load_workspace_files(workspace_dir, filenames=filenames).items():
+    for filename in filter_workspace_filenames_for_session(filenames, None):
         if remaining < _MIN_BOOTSTRAP_FILE_BUDGET_CHARS:
             break
         file_limit = min(per_file_limit, remaining)
-        raw_chars = len(content)
-        content, findings = scan_for_injection(
-            content,
-            f"workspace:{filename}",
-            mode=normalized_scan_mode,
-        )
-        _write_injection_findings(findings, safety_log_path=safety_log_path)
-        injected = _truncate_with_marker(content, filename, file_limit)
+        if frozen is not None and filename in frozen:
+            # Already scanned in this session. A recovered earlier file can
+            # reduce the remaining budget, so still apply the size limit.
+            content, previous = frozen[filename]
+            raw_chars = previous.raw_chars
+        else:
+            text, reason = _read_optional_file(root, root / filename)
+            if text is None:
+                if reason:
+                    report.append(BootstrapFileReport(filename=filename, skipped_reason=reason))
+                continue
+            raw_chars = len(text)
+            content, findings = scan_for_injection(
+                text,
+                f"workspace:{filename}",
+                mode=normalized_scan_mode,
+            )
+            _write_injection_findings(findings, safety_log_path=safety_log_path)
+        injected = _truncate_with_marker(content, filename, file_limit, raw_chars=raw_chars)
         if not injected:
             continue
         result[filename] = injected
@@ -268,8 +295,12 @@ def load_daily_notes(
 
     root = Path(workspace_dir).expanduser()
     memory_dir = Path(notes_dir).expanduser() if notes_dir is not None else root / "memory"
+    boundary = memory_dir if notes_dir is not None else root
     native_memory_dir = native_io_path(memory_dir)
-    if not native_memory_dir.is_dir():
+    try:
+        if not native_memory_dir.is_dir():
+            return {}
+    except OSError:
         return {}
     per_note_limit = (
         int(per_note_max_chars)
@@ -291,19 +322,20 @@ def load_daily_notes(
         prefix = d.isoformat()
         # Canonical file first, then slugged variants (alphabetical).
         canonical_name = f"{prefix}.md"
-        matches = sorted(
-            (memory_dir / candidate.name for candidate in native_memory_dir.glob(f"{prefix}*.md")),
-            key=lambda path: (path.name != canonical_name, path.name),
-        )
+        try:
+            matches = sorted(
+                (memory_dir / item.name for item in native_memory_dir.glob(f"{prefix}*.md")),
+                key=lambda path: (path.name != canonical_name, path.name),
+            )
+        except OSError:
+            continue
         for candidate in matches:
             name = candidate.name
             if not _DATED_BASENAME_RE.fullmatch(name):
                 continue
             if not name.startswith(prefix):
                 continue
-            if not _is_within_root(memory_dir if notes_dir is not None else root, candidate):
-                continue
-            content = _read_file_sync(candidate)
+            content, _ = _read_optional_file(boundary, candidate)
             if content is not None:
                 if remaining is not None:
                     if remaining < _MIN_BOOTSTRAP_FILE_BUDGET_CHARS:
