@@ -382,31 +382,84 @@ def test_stream_keepalives_do_not_renew_output_timeout(monkeypatch, delta):
         assert [e.text for e in events if isinstance(e, TextDeltaEvent)] == ["partial"]
 
 
-async def test_native_reasoning_renews_output_timeout(monkeypatch):
+async def _timed_stream(monkeypatch, deltas, *, consumer_delay=0, finish="stop"):
     loop = asyncio.get_running_loop()
     now = loop.time()
 
-    class ReasoningBody(httpx.AsyncByteStream):
+    class TimedBody(httpx.AsyncByteStream):
         async def __aiter__(self):
             nonlocal now
-            for _ in range(6):
+            for delta in deltas:
                 now += 10  # Each gap is below the timeout, but the total exceeds it.
-                yield b'data: {"choices":[{"delta":{"reasoning_content":"step"}}]}\n\n'
-            yield _openai_sse([
-                {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
-            ])
+                chunk = {"choices": [{"delta": delta}]}
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
+            final = {"content": "ok"} if finish == "stop" else {}
+            yield _openai_sse([{"choices": [{"delta": final, "finish_reason": finish}]}])
 
     _patch_transport(
         monkeypatch, "openai",
-        httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=ReasoningBody()),
+        httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=TimedBody()),
     )
     provider = OpenAIProvider(api_key="k", model="m")
+    events = []
     with monkeypatch.context() as clock:
         clock.setattr(loop, "time", lambda: now)
-        events = [e async for e in provider.chat(
-            [Message(role="user", content="hi")], config=ChatConfig(timeout=30),
-        )]
+        async for event in provider.chat(
+            [Message(role="user", content="hi")],
+            tools=[_SEARCH_TOOL],
+            config=ChatConfig(timeout=30),
+        ):
+            events.append(event)
+            now += consumer_delay
+    return events
+
+
+async def test_native_reasoning_renews_output_timeout(monkeypatch):
+    events = await _timed_stream(monkeypatch, [{"reasoning_content": "step"}] * 6)
     assert sum(isinstance(e, ReasoningDeltaEvent) for e in events) == 6
+    assert isinstance(events[-1], DoneEvent)
+
+
+@pytest.mark.parametrize("delta", [
+    {"reasoning_details": [{}]},
+    {"reasoning_details": [{"type": "reasoning.text", "text": "", "index": 0}]},
+    {"reasoning_details": [{"type": "reasoning.text", "text": None, "id": "r"}]},
+    {"tool_calls": [{"index": 0, "function": {"arguments": ""}}]},
+    {"tool_calls": [{"index": 0, "id": "t", "function": {"name": "search", "arguments": ""}}]},
+])
+async def test_empty_or_repeated_metadata_does_not_renew_output_timeout(monkeypatch, delta):
+    events = await _timed_stream(monkeypatch, [delta] * 6)
+    assert isinstance(events[-1], ErrorEvent) and events[-1].code == "timeout"
+    assert not any(isinstance(e, TextDeltaEvent | ToolUseEndEvent | DoneEvent) for e in events)
+
+
+@pytest.mark.parametrize("detail", [
+    {"type": "reasoning.text", "text": None, "signature": "sig"},
+    {"type": "reasoning.encrypted", "data": "opaque"},
+    {"type": "reasoning.summary", "summary": "step"},
+])
+async def test_non_displayed_reasoning_renews_output_timeout(monkeypatch, detail):
+    events = await _timed_stream(monkeypatch, [{"reasoning_details": [detail]}] * 6)
+    assert isinstance(events[-1], DoneEvent)
+
+
+async def test_tool_argument_fragments_renew_output_timeout(monkeypatch):
+    # The first ID, delayed name and each argument fragment are separate progress.
+    deltas = [
+        {}, {"tool_calls": [{"index": 0, "id": "t"}]},
+        {}, {"tool_calls": [{"index": 0, "function": {"name": "search"}}]},
+        {},
+    ]
+    for fragment in ['{"query":"', "x", "x", "x", '"}']:
+        deltas.append({"tool_calls": [{"index": 0, "function": {"arguments": fragment}}]})
+    events = await _timed_stream(monkeypatch, deltas, finish="tool_calls")
+    assert sum(isinstance(e, ToolUseEndEvent) for e in events) == 1
+    assert isinstance(events[-1], DoneEvent)
+
+
+async def test_slow_consumer_does_not_spend_output_timeout(monkeypatch):
+    events = await _timed_stream(monkeypatch, [{"content": "step"}] * 6, consumer_delay=100)
+    assert [e.text for e in events if isinstance(e, TextDeltaEvent)] == ["step"] * 6 + ["ok"]
     assert isinstance(events[-1], DoneEvent)
 
 

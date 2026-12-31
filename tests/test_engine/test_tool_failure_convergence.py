@@ -105,6 +105,59 @@ async def test_read_progress_keeps_tools_available(change):
     assert not any(isinstance(event, ErrorEvent) for event in events)
 
 
+@pytest.mark.parametrize("changing", [True, False])
+async def test_read_loop_compares_images_when_read_file_text_is_unchanged(tmp_path, changing):
+    from opensquilla.provider.types import ContentBlockImage, ModelCapabilities
+    from opensquilla.tools.builtin.filesystem import read_file
+    from opensquilla.tools.types import ToolContext, current_tool_context
+    from tests.helpers.image_bytes import image_bytes
+
+    context = ToolContext(workspace_dir=str(tmp_path))
+    read = ("read_file", {"path": "frame.png"})
+    provider = ScriptedProvider([[read] for _ in range(8)])
+    receipts = []
+
+    async def handler(call):
+        color = f"#{len(receipts):06x}" if changing else "blue"
+        (tmp_path / "frame.png").write_bytes(image_bytes(color=color))
+        token = current_tool_context.set(context)
+        try:
+            text = await read_file(call.arguments["path"], _tool_use_id=call.tool_use_id)
+        finally:
+            current_tool_context.reset(token)
+        receipts.append(text)
+        return ToolResult(call.tool_use_id, call.tool_name, text)
+
+    agent = Agent(
+        provider=provider,
+        config=AgentConfig(
+            model_vision_support="supported",
+            model_capabilities=ModelCapabilities(supports_vision=True),
+        ),
+        tool_definitions=[
+            ToolDefinition(
+                name="read_file", description="Read image", input_schema=ToolInputSchema(),
+            ),
+        ],
+        tool_handler=handler,
+        tool_context=context,
+    )
+    events = [event async for event in agent.run_turn("Inspect the frames.")]
+    assert not any(isinstance(event, ErrorEvent) for event in events)
+    assert len(set(receipts)) == 1
+    assert len(receipts) == (8 if changing else 6)
+    assert bool(provider.requests[-1]["tools"]) is changing
+    images = {
+        block.data
+        for request in provider.requests
+        for message in request["messages"]
+        if isinstance(message.content, list)
+        for block in message.content
+        if isinstance(block, ContentBlockImage)
+    }
+    assert len(images) == (8 if changing else 1)
+
+
 @pytest.mark.parametrize("honors_stop", [False, True])
 @pytest.mark.parametrize("batched", [False, True])
 async def test_repeated_failures_have_a_bound_and_a_final_response(honors_stop, batched):

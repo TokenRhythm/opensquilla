@@ -6643,7 +6643,9 @@ class Agent:
                     )
                     has_billed |= child_billed
                     has_estimate |= child_estimated
-            if max_cost is not None and billed > max_cost:
+            # Match the ledger's nanodollar precision. Adding child costs in
+            # floats can otherwise make an exact cap look exceeded.
+            if max_cost is not None and round(billed, 9) > max_cost:
                 return ErrorEvent(
                     message=(
                         f"Turn stopped after ${billed:.6f} billed cost "
@@ -6651,7 +6653,7 @@ class Agent:
                     ),
                     code="turn_billed_cost_budget_exceeded",
                 )
-            if max_total is not None and spent > max_total:
+            if max_total is not None and round(spent, 9) > max_total:
                 if has_billed and has_estimate:
                     cost_basis = "mixed"
                 elif has_estimate:
@@ -13635,6 +13637,12 @@ class Agent:
                     break
                 tool_failure_recovery.observe_reads(
                     [] if pending_input_batch_staged else tool_calls, executed_results,
+                    image_fingerprints=(
+                        hash((block.media_type, block.data))
+                        for blocks in recorded_result_blocks.values()
+                        for block in blocks
+                        if isinstance(block, ContentBlockImage)
+                    ),
                 )
                 if tool_failure_recovery.exhausted:
                     tool_failure_finalization_pending = True

@@ -649,7 +649,8 @@ class _OmittedPatchPublishProvider:
                     "patch": (
                         "*** Begin Patch\n"
                         "*** Add File: patched.pdf\n"
-                        "+%PDF-1.4\\nPatched\n"
+                        "+%PDF-1.4\n"
+                        "+Patched\n"
                         "*** End Patch\n"
                     ),
                 },
@@ -713,8 +714,8 @@ class _MixedSizeOmittedPublishProvider:
         if call_number == 1:
             for index, payload in enumerate(
                 (
-                    {"path": "small.pdf", "content": "%PDF-small"},
-                    {"path": "large.pdf", "content": "%PDF-" + ("x" * 80)},
+                    {"path": "small.pdf", "content": "%PDF-1.4\nsmall"},
+                    {"path": "large.pdf", "content": "%PDF-1.4\n" + ("x" * 80)},
                 ),
                 start=1,
             ):
@@ -793,7 +794,7 @@ class _SameContentOmittedPublishProvider:
                     tool_name="write_file",
                     arguments={
                         "path": path,
-                        "content": "%PDF-same",
+                        "content": "%PDF-1.4\nsame",
                     },
                 )
             yield ProviderDone(stop_reason="tool_use", input_tokens=1, output_tokens=1)
@@ -833,7 +834,7 @@ class _PartialOmittedPublishProvider:
                 tool_name="write_file",
                 arguments={
                     "path": "second.pdf",
-                    "content": "%PDF-second",
+                    "content": "%PDF-1.4\nsecond",
                 },
             )
             yield ProviderDone(stop_reason="tool_use", input_tokens=1, output_tokens=1)

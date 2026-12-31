@@ -34,6 +34,7 @@ from opensquilla.artifacts import (
     artifact_payload,
     strip_artifact_markers_from_text,
 )
+from opensquilla.contracts.attachments import XLSX_MIME
 from opensquilla.engine.artifact_delivery import auto_publish_omitted_workspace_artifacts
 from opensquilla.engine.types import ToolCall
 from opensquilla.paths import native_io_path
@@ -1702,13 +1703,25 @@ async def test_publish_artifact_tool_hides_local_path_from_non_owner_channel(
     ]
 
 
-@pytest.mark.parametrize("suffix", ["pdf", "xlsx", "json"])
+@pytest.mark.parametrize(
+    ("suffix", "payload"),
+    [
+        ("pdf", b"<html>export failed: missing %PDF-1.4</html>"),
+        ("pdf", b"%PDF-failed\n"),
+        ("pdf", b"\n" * 1024 + b"%PDF-1.4\n"),
+        ("xlsx", b""),
+        ("json", b"<html>export failed</html>"),
+        ("json", b'{"result":NaN}'),
+        ("json", b"[Infinity]"),
+        ("json", b"-Infinity"),
+    ],
+)
 @pytest.mark.parametrize("auto", [True, False])
-async def test_publish_checks_generated_formats_before_delivery(tmp_path, suffix, auto):
+async def test_publish_checks_generated_formats_before_delivery(tmp_path, suffix, payload, auto):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     target = workspace / f"report.{suffix}"
-    target.write_bytes(b"<html>export failed</html>")
+    target.write_bytes(payload)
     if suffix == "xlsx":
         with zipfile.ZipFile(target, "w") as archive:
             archive.writestr("[Content_Types].xml", "<Types/>")
@@ -1732,8 +1745,11 @@ async def test_publish_checks_generated_formats_before_delivery(tmp_path, suffix
         if suffix == "xlsx":
             with zipfile.ZipFile(target, "a") as archive:
                 archive.writestr("xl/workbook.xml", "<workbook/>")
+        elif suffix == "pdf":
+            target.write_bytes(b" " * 1000 + b"\r\n%PDF-1.4\n%%EOF\n")
         else:
-            target.write_bytes(b"%PDF-1.4\n%%EOF\n" if suffix == "pdf" else b'{"ok":true}')
+            # A valid integer beyond Python's default limit for conversion to int.
+            target.write_bytes(b'{"result":' + b"1" * 5000 + b"}")
         if auto:
             result = auto_publish_omitted_workspace_artifacts(ctx, final_text=target.name)
             assert len(result.artifacts) == 1 and not result.failure_summaries
@@ -1741,6 +1757,56 @@ async def test_publish_checks_generated_formats_before_delivery(tmp_path, suffix
             assert json.loads(await publish_artifact(path=target.name))["status"] == "published"
     finally:
         current_tool_context.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("source", "name", "mime", "error"),
+    [
+        ("report.tmp", None, "Application/PDF; charset=binary", "PDF"),
+        ("report.tmp", None, "application/json", "JSON"),
+        ("report.tmp", None, XLSX_MIME, "XLSX"),
+        ("report.PDF", "download.json", None, "conflicting formats"),
+        ("report.json", None, XLSX_MIME, "conflicting formats"),
+        ("report.tmp", "download.PDF", PPTX_MIME, "conflicting formats"),
+    ],
+)
+async def test_publish_checks_mime_and_rejects_conflicting_formats(
+    tmp_path: Path, source: str, name: str | None, mime: str | None, error: str,
+) -> None:
+    (tmp_path / source).write_bytes(b"export failed")
+    ctx = ToolContext(
+        workspace_dir=str(tmp_path), artifact_media_root=str(tmp_path / "media"),
+        artifact_session_id="s1", session_key="agent:main:webchat:s1",
+    )
+    token = current_tool_context.set(ctx)
+    try:
+        with pytest.raises(RetryableToolInputError, match=error):
+            await publish_artifact(path=source, name=name, mime=mime)
+        assert not ctx.published_artifacts
+    finally:
+        current_tool_context.reset(token)
+
+
+def test_auto_publish_handles_conflicting_mime_as_validation_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "report.json"
+    target.write_bytes(b'{"ok":true}')
+    ctx = ToolContext(
+        workspace_dir=str(tmp_path), artifact_media_root=str(tmp_path / "media"),
+        artifact_session_id="s1", session_key="agent:main:webchat:s1",
+    )
+    ctx.workspace_file_writes.append({
+        "created": True, "path": str(target), "relative_path": target.name, "name": target.name,
+    })
+    monkeypatch.setattr(
+        "opensquilla.engine.artifact_delivery.artifact_mime_for_name", lambda _: "application/pdf",
+    )
+    result = auto_publish_omitted_workspace_artifacts(ctx, final_text=target.name)
+    assert not result.artifacts and not ctx.published_artifacts
+    assert len(result.failure_summaries) == 1
+    assert result.failure_summaries[0].startswith("auto-publish rejected report.json")
+    assert "conflicting formats" in result.failure_summaries[0]
 
 
 @pytest.mark.asyncio

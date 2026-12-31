@@ -335,19 +335,13 @@ def auto_publish_omitted_workspace_artifacts(
                         f"({target_size} > {publish_max_bytes})"
                     )
                 validated_payload = target.read_bytes()
-                try:
-                    validate_artifact_for_delivery(
-                        validated_payload,
-                        source_name=target.name,
-                        name=target.name,
-                        mime=artifact_mime,
-                        source="auto_publish_omitted",
-                    )
-                except ArtifactValidationError as exc:
-                    failure_summaries.append(
-                        f"auto-publish rejected {target.name}: {exc.user_message}"
-                    )
-                    continue
+                validate_artifact_for_delivery(
+                    validated_payload,
+                    source_name=target.name,
+                    name=target.name,
+                    mime=artifact_mime,
+                    source="auto_publish_omitted",
+                )
 
             bundle_snapshot = (
                 collect_artifact_bundle(target, workspace_root=workspace, mode="auto")
@@ -464,6 +458,8 @@ def auto_publish_omitted_workspace_artifacts(
             for resolved_key in (target_key, name_key):
                 if resolved_key is not None and resolved_key not in resolved_target_keys:
                     resolved_target_keys.append(resolved_key)
+        except ArtifactValidationError as exc:
+            failure_summaries.append(f"auto-publish rejected {target.name}: {exc.user_message}")
         except (ArtifactBudgetError, ContentExportError, OSError, ValueError) as exc:
             failure_summaries.append(f"auto-publish failed for {target.name}: {exc}")
             log.warning(

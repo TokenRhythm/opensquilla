@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -106,7 +106,13 @@ class ToolFailureRecovery:
     read_hint: bool = False
     read_stalled: bool = False
 
-    def observe_reads(self, calls: list[ToolCall], results: list[ToolResult]) -> None:
+    def observe_reads(
+        self,
+        calls: list[ToolCall],
+        results: list[ToolResult],
+        *,
+        image_fingerprints: Iterable[int] = (),
+    ) -> None:
         """Recognize only consecutive A or AB cycles, after actually reading."""
         self.read_hint = False
         if (
@@ -121,9 +127,10 @@ class ToolFailureRecovery:
             self._reads.clear()
             return
 
-        # Keep neither paths nor file contents. A new result for the same
-        # arguments is progress, even if the contents alternate.
-        entry = (self.call_key(calls[0]), hash(results[0].content))
+        # Image reads share a fixed text receipt. Include the validated image
+        # payloads in the comparison without retaining paths or file contents.
+        result_hash = hash((results[0].content, tuple(image_fingerprints)))
+        entry = (self.call_key(calls[0]), result_hash)
         self._reads = [*self._reads[-9:], entry]
         reads = self._reads
         if len(reads) >= 3 and reads[-3:] == [entry] * 3:

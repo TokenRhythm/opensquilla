@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import posixpath
+import re
 import struct
 import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
@@ -20,7 +21,14 @@ from urllib.parse import urlsplit
 
 import structlog
 
-from opensquilla.contracts.attachments import OLE_MAGIC, PPTX_MIME
+from opensquilla.contracts.attachments import (
+    OLE_MAGIC,
+    PDF_MAGIC,
+    PPTX_MIME,
+    SNIFF_PEEK_BYTES,
+    XLSX_MIME,
+    normalize_attachment_mime,
+)
 
 log = structlog.get_logger(__name__)
 
@@ -39,6 +47,12 @@ _MAX_CORE_XML_BYTES = 16 * 1024 * 1024
 _MAX_ZIP_MEMBERS = 10_000
 _MAX_CENTRAL_DIRECTORY_BYTES = 32 * 1024 * 1024
 _READ_CHUNK_BYTES = 1024 * 1024
+_BASIC_FORMATS_BY_MIME = {
+    "application/pdf": "pdf",
+    XLSX_MIME: "xlsx",
+    "application/json": "json",
+}
+_PDF_HEADER = re.compile(PDF_MAGIC + rb"[0-9]\.[0-9]")
 
 _LOCAL_FILE_HEADER = b"PK\x03\x04"
 _CENTRAL_DIRECTORY_HEADER = b"PK\x01\x02"
@@ -224,19 +238,35 @@ def is_pptx_candidate(
 
 
 def delivery_format(*, source_name: str | None, name: str, mime: str) -> str | None:
-    """Select the delivery check before reading the publication snapshot."""
+    """Reject conflicting format claims before reading the publication snapshot."""
+    formats: set[str] = set()
     if is_pptx_candidate(source_name=source_name, name=name, mime=mime):
-        return "pptx"
+        formats.add("pptx")
+    mime_format = _BASIC_FORMATS_BY_MIME.get(normalize_attachment_mime(mime) or "")
+    if mime_format:
+        formats.add(mime_format)
     for filename in (name, source_name):
-        suffix = posixpath.splitext(filename or "")[1].casefold()
-        if suffix in {".pdf", ".xlsx", ".json"}:
-            return suffix[1:]
-    return None
+        suffix = posixpath.splitext((filename or "").strip())[1][1:].casefold()
+        if suffix in _BASIC_FORMATS_BY_MIME.values():
+            formats.add(suffix)
+    if len(formats) > 1:
+        raise ArtifactValidationError(
+            "conflicting_formats",
+            "The file was not attached because its names or MIME type indicate conflicting "
+            "formats. Use matching file extensions and MIME type, then try again.",
+        )
+    return next(iter(formats), None)
+
+
+def _reject_json_constant(_value: str) -> Never:
+    raise ValueError("JSON numbers must be finite")
 
 
 def _check_basic_format(payload: bytes, kind: str) -> None:
     if kind == "pdf":
-        if b"%PDF-" in payload[:1024]:
+        # Reject error pages mentioning the PDF signature in a sentence.
+        header = payload[:SNIFF_PEEK_BYTES].removeprefix(b"\xef\xbb\xbf")
+        if any(_PDF_HEADER.fullmatch(line.strip()) for line in header.splitlines()):
             return
     elif kind == "xlsx":
         # Use the bounded directory reader without inflating the workbook.
@@ -252,7 +282,8 @@ def _check_basic_format(payload: bytes, kind: str) -> None:
         if len(payload) > 1024 * 1024:
             return
         try:
-            json.loads(payload)
+            # Check syntax without converting arbitrary-length integers to Python ints.
+            json.loads(payload, parse_int=str, parse_constant=_reject_json_constant)
             return
         except (ValueError, RecursionError):
             pass

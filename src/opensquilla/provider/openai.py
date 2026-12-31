@@ -4746,10 +4746,17 @@ class OpenAIProvider:
                             if isinstance(native_reasoning_content, str):
                                 native_reasoning_content_parts.append(native_reasoning_content)
                             if delta.get("reasoning_details"):
-                                remaining = cfg.timeout
-                                # Opaque reasoning is still response progress;
-                                # do not retry and replace it as an empty stream.
+                                # Keep replay protection even for metadata-only blocks.
+                                # Only payloads (including opaque data and signatures)
+                                # renew the wait for output.
                                 emitted_stream_event = True
+                                if any(
+                                    value
+                                    for detail in delta["reasoning_details"]
+                                    for key, value in detail.items()
+                                    if key not in {"type", "id", "format", "index"}
+                                ):
+                                    remaining = cfg.timeout
                             for fragment in _openai_reasoning_fragments(delta):
                                 reasoning_event = reasoning.emit(fragment)
                                 if reasoning_event is None:
@@ -4882,7 +4889,6 @@ class OpenAIProvider:
                                         )
                                     continue
                                 if not _tool_call_chunk_is_empty(tc):
-                                    remaining = cfg.timeout
                                     emitted_stream_event = True
                                 elif (
                                     self._provider_kind == "dashscope"
@@ -4951,6 +4957,13 @@ class OpenAIProvider:
                                             if _candidate_fragment_has_content(raw_function)
                                             else None
                                         )
+                                    # Inert candidates accumulate name fragments too.
+                                    new_candidate = artifact_key not in candidate_artifact_open_keys
+                                    if (
+                                        name_fragment or arguments_fragment
+                                        or (raw_wire_id and new_candidate)
+                                    ):
+                                        remaining = cfg.timeout
                                     if (
                                         not _candidate_fragment_has_content(name_fragment)
                                         and not _candidate_fragment_has_content(
@@ -5010,6 +5023,7 @@ class OpenAIProvider:
                                     )
                                 if wire_id and idx not in native_wire_ids:
                                     native_wire_ids[idx] = wire_id
+                                    remaining = cfg.timeout
                                 is_new_native_key = not tools_acc.has_key(idx)
                                 if is_new_native_key:
                                     native_key_order.append(idx)
@@ -5044,6 +5058,7 @@ class OpenAIProvider:
                                         )
                                     elif not existing_tool_name:
                                         native_tool_names[idx] = tool_name
+                                        remaining = cfg.timeout
                                 effective_tool_name = native_tool_names.get(idx, "")
                                 if is_new_native_key:
                                     pending_segments = (
@@ -5076,6 +5091,10 @@ class OpenAIProvider:
                                         reason="arguments_fragment_not_string",
                                     )
                                     arguments_fragment = ""
+                                # A repeated native ID or name adds no output. Argument
+                                # fragments are deltas even when consecutive values match.
+                                if arguments_fragment:
+                                    remaining = cfg.timeout
                                 tool_events = list(
                                     tools_acc.append_or_start(
                                         idx,

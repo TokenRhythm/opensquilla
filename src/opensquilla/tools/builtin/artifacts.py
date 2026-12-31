@@ -328,11 +328,6 @@ async def publish_artifact(
         name=name,
         mime=mime,
     )
-    checked_format = delivery_format(
-        source_name=target.name,
-        name=artifact_name,
-        mime=artifact_mime,
-    )
     configured_max_bytes = (
         ctx.artifact_max_bytes
         if ctx.artifact_max_bytes is not None
@@ -343,18 +338,17 @@ async def publish_artifact(
         configured_max_bytes,
     )
     target_payload: bytes | None = None
-    if checked_format:
-        target_size = target.stat().st_size
-        if max_bytes is not None and target_size > max_bytes:
-            budget_error = ArtifactBudgetError(
-                "artifact exceeds per-file budget "
-                f"({target_size} > {max_bytes})"
-            )
-            raise ToolError(str(budget_error)) from budget_error
-        # Inflation plus full-deck parsing is CPU-bound; keep it off the
-        # gateway event loop so concurrent sessions stay responsive.
-        target_payload = await asyncio.to_thread(target.read_bytes)
-        try:
+    try:
+        if delivery_format(source_name=target.name, name=artifact_name, mime=artifact_mime):
+            target_size = target.stat().st_size
+            if max_bytes is not None and target_size > max_bytes:
+                budget_error = ArtifactBudgetError(
+                    "artifact exceeds per-file budget "
+                    f"({target_size} > {max_bytes})"
+                )
+                raise ToolError(str(budget_error)) from budget_error
+            # Keep file I/O and CPU-heavy format checks off the gateway event loop.
+            target_payload = await asyncio.to_thread(target.read_bytes)
             await asyncio.to_thread(
                 validate_artifact_for_delivery,
                 target_payload,
@@ -363,8 +357,8 @@ async def publish_artifact(
                 mime=artifact_mime,
                 source="publish_artifact",
             )
-        except ArtifactValidationError as exc:
-            raise RetryableToolInputError(exc.user_message) from exc
+    except ArtifactValidationError as exc:
+        raise RetryableToolInputError(exc.user_message) from exc
 
     target_sha256 = hashlib.sha256(
         target_payload if target_payload is not None else target.read_bytes()
