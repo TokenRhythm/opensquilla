@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import stat
 import zipfile
@@ -7,8 +8,12 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+import structlog.testing
 
+from opensquilla.skills.eligibility import EligibilityContext
 from opensquilla.skills.hub.clawhub import ClawHubSource
+from opensquilla.skills.hub.contracts import DiagnosticPhase, DiagnosticSeverity
+from opensquilla.skills.hub.doctor import doctor
 from opensquilla.skills.hub.github import GitHubSource
 from opensquilla.skills.hub.lockfile import Lockfile
 from opensquilla.skills.hub.management import SkillManagementService
@@ -1159,3 +1164,126 @@ async def test_unknown_install_handoff_is_structured_instead_of_silent_none(monk
     assert resolution.artifact_kind == "unsupported"
     assert resolution.diagnostics[0].code == "SOURCE_HANDOFF_UNSUPPORTED"
     assert resolution.diagnostics[0].details == {"installKind": "magic"}
+
+
+@pytest.mark.asyncio
+async def test_archive_tofu_digest_records_warning_log_lock_marker_and_doctor(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    archive = _zip(
+        {"SKILL.md": b"---\nname: weather\ndescription: Weather.\n---\nBody.\n"}
+    )
+    expected_sha = hashlib.sha256(archive).hexdigest()
+    _mock_httpx(
+        monkeypatch,
+        {
+            "https://hub.test/api/v1/skills/weather/install": _Response(
+                json_data={
+                    "ok": True,
+                    "slug": "weather",
+                    "ownerHandle": "alice",
+                    "installKind": "archive",
+                    "archive": {
+                        "version": "1.2.3",
+                        "downloadUrl": "https://cdn.test/weather.zip",
+                    },
+                }
+            ),
+            "https://cdn.test/weather.zip": _Response(content=archive),
+        },
+    )
+
+    with structlog.testing.capture_logs() as logs:
+        result = await _offline_service(
+            tmp_path,
+            ClawHubSource(base_url="https://hub.test"),
+        ).install("@alice/weather", "clawhub")
+
+    assert result.success is True
+    tofu = next(
+        (item for item in result.diagnostics if item.code == "ARTIFACT_DIGEST_TOFU"),
+        None,
+    )
+    assert tofu is not None
+    assert tofu.severity is DiagnosticSeverity.WARNING
+    assert tofu.phase is DiagnosticPhase.SECURITY
+    assert tofu.blocking is False
+    assert tofu.message
+    assert any(
+        entry.get("event") == "clawhub.fetch_digest_tofu"
+        and entry.get("log_level") == "warning"
+        for entry in logs
+    )
+    entry = Lockfile.load(tmp_path / "skills-lock.json").get("weather")
+    assert entry is not None
+    assert entry.artifact_sha256 == expected_sha
+    assert entry.extra.get("artifact_digest_tofu") is True
+
+    report = doctor(
+        managed_dir=tmp_path / "managed",
+        lockfile_path=tmp_path / "skills-lock.json",
+        eligibility_context=EligibilityContext(os_name="linux"),
+    )
+    assert report.ok is True
+    doctor_tofu = next(
+        (
+            item
+            for item in report.skills[0].diagnostics
+            if item.code == "ARTIFACT_DIGEST_TOFU"
+        ),
+        None,
+    )
+    assert doctor_tofu is not None
+    assert doctor_tofu.severity is DiagnosticSeverity.WARNING
+    assert doctor_tofu.phase is DiagnosticPhase.SECURITY
+    assert doctor_tofu.blocking is False
+
+
+@pytest.mark.asyncio
+async def test_archive_with_expected_digest_does_not_mark_tofu(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    archive = _zip(
+        {"SKILL.md": b"---\nname: weather\ndescription: Weather.\n---\nBody.\n"}
+    )
+    expected_sha = hashlib.sha256(archive).hexdigest()
+    _mock_httpx(
+        monkeypatch,
+        {
+            "https://hub.test/api/v1/skills/weather/install": _Response(
+                json_data={
+                    "ok": True,
+                    "slug": "weather",
+                    "ownerHandle": "alice",
+                    "installKind": "archive",
+                    "archive": {
+                        "version": "1.2.3",
+                        "downloadUrl": "https://cdn.test/weather.zip",
+                        "sha256": expected_sha,
+                    },
+                }
+            ),
+            "https://cdn.test/weather.zip": _Response(content=archive),
+        },
+    )
+
+    result = await _offline_service(
+        tmp_path,
+        ClawHubSource(base_url="https://hub.test"),
+    ).install("@alice/weather", "clawhub")
+
+    assert result.success is True
+    assert all(item.code != "ARTIFACT_DIGEST_TOFU" for item in result.diagnostics)
+    entry = Lockfile.load(tmp_path / "skills-lock.json").get("weather")
+    assert entry is not None
+    assert "artifact_digest_tofu" not in entry.extra
+    report = doctor(
+        managed_dir=tmp_path / "managed",
+        lockfile_path=tmp_path / "skills-lock.json",
+        eligibility_context=EligibilityContext(os_name="linux"),
+    )
+    assert all(
+        item.code != "ARTIFACT_DIGEST_TOFU" for item in report.skills[0].diagnostics
+    )

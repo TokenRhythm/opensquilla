@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ import pytest
 import structlog.testing
 
 from opensquilla.skills.hub.archive import DEFAULT_ARCHIVE_LIMITS
+from opensquilla.skills.hub.contracts import DiagnosticPhase, DiagnosticSeverity
 from opensquilla.skills.hub.github import GitHubSource
 from opensquilla.skills.hub.management import SkillManagementService
 from opensquilla.skills.hub.router import SourceRouter
@@ -739,3 +741,48 @@ async def test_repository_candidates_are_pinned_without_body_downloads(monkeypat
         for name in ("demo", "other")
     ]
     assert not any("raw.githubusercontent.com" in url for url, _ in _AsyncClient.requests)
+
+
+@pytest.mark.asyncio
+async def test_github_tofu_digest_emits_warning_and_skips_when_digest_provided(
+    monkeypatch,
+) -> None:
+    import httpx
+
+    monkeypatch.setattr(httpx, "AsyncClient", _AsyncClient)
+    source = GitHubSource()
+    resolution = await source.resolve(
+        f"acme/skillpack@{_COMMIT}:skills/demo/SKILL.md"
+    )
+    assert resolution is not None
+
+    with structlog.testing.capture_logs() as logs:
+        bundle = await source.fetch_resolved(resolution)
+
+    assert bundle is not None and bundle.resolution is not None
+    tofu = next(
+        (
+            item
+            for item in bundle.resolution.diagnostics
+            if item.code == "ARTIFACT_DIGEST_TOFU"
+        ),
+        None,
+    )
+    assert tofu is not None
+    assert tofu.severity is DiagnosticSeverity.WARNING
+    assert tofu.phase is DiagnosticPhase.SECURITY
+    assert tofu.blocking is False
+    assert any(
+        entry.get("event") == "github.fetch_digest_tofu"
+        and entry.get("log_level") == "warning"
+        for entry in logs
+    )
+
+    verified = await source.fetch_resolved(
+        replace(resolution, expected_digest=bundle.resolution.expected_digest)
+    )
+    assert verified is not None and verified.resolution is not None
+    assert all(
+        item.code != "ARTIFACT_DIGEST_TOFU"
+        for item in verified.resolution.diagnostics
+    )

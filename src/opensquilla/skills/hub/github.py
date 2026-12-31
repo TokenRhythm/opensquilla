@@ -1135,22 +1135,45 @@ class GitHubSource(SkillSource):
                 "The GitHub Skill content digest does not match the immutable resolution.",
                 phase=DiagnosticPhase.SECURITY,
             )
-        resolved = replace(resolution, expected_digest=actual_digest)
-        if missing_modes and not any(
-            diagnostic.code == "FILE_MODE_UNAVAILABLE" for diagnostic in resolved.diagnostics
-        ):
-            resolved = replace(
-                resolved,
-                diagnostics=(
-                    *resolved.diagnostics,
+        diagnostics = resolution.diagnostics
+        if not resolution.expected_digest:
+            log.warning(
+                "github.fetch_digest_tofu",
+                identifier=resolution.canonical_identifier,
+                digest=actual_digest,
+            )
+            if not any(
+                diagnostic.code == "ARTIFACT_DIGEST_TOFU" for diagnostic in diagnostics
+            ):
+                diagnostics = (
+                    *diagnostics,
                     SkillDiagnostic(
-                        code="FILE_MODE_UNAVAILABLE",
+                        code="ARTIFACT_DIGEST_TOFU",
                         severity=DiagnosticSeverity.WARNING,
-                        phase=DiagnosticPhase.FETCH,
-                        message="GitHub did not return POSIX mode metadata for every file.",
+                        phase=DiagnosticPhase.SECURITY,
+                        message=(
+                            "GitHub did not provide an expected SHA-256 digest; "
+                            "recorded the locally computed tree digest (TOFU)."
+                        ),
                     ),
+                )
+        if missing_modes and not any(
+            diagnostic.code == "FILE_MODE_UNAVAILABLE" for diagnostic in diagnostics
+        ):
+            diagnostics = (
+                *diagnostics,
+                SkillDiagnostic(
+                    code="FILE_MODE_UNAVAILABLE",
+                    severity=DiagnosticSeverity.WARNING,
+                    phase=DiagnosticPhase.FETCH,
+                    message="GitHub did not return POSIX mode metadata for every file.",
                 ),
             )
+        resolved = replace(
+            resolution,
+            expected_digest=actual_digest,
+            diagnostics=diagnostics,
+        )
         return SkillBundle(
             name=name,
             directory=destination,
