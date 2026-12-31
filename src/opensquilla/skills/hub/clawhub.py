@@ -755,11 +755,20 @@ class ClawHubSource(SkillSource):
             artifact_digest = (
                 fetched_resolution.expected_digest if fetched_resolution is not None else ""
             )
+            merged_diagnostics = resolution.diagnostics
+            if fetched_resolution is not None:
+                for item in fetched_resolution.diagnostics:
+                    if item not in merged_diagnostics:
+                        merged_diagnostics = (*merged_diagnostics, item)
             return SkillBundle(
                 name=name,
                 files=bundle.files,
                 meta=meta,
-                resolution=replace(resolution, expected_digest=artifact_digest),
+                resolution=replace(
+                    resolution,
+                    expected_digest=artifact_digest,
+                    diagnostics=merged_diagnostics,
+                ),
                 file_modes=bundle.file_modes,
                 directory=bundle.directory,
             )
@@ -924,6 +933,26 @@ class ClawHubSource(SkillSource):
                 ),
             )
         if not resolution.expected_digest:
+            log.warning(
+                f"{self.source_id}.fetch_digest_tofu",
+                identifier=resolution.canonical_identifier,
+                digest=digest,
+            )
+            if not any(
+                diagnostic.code == "ARTIFACT_DIGEST_TOFU" for diagnostic in diagnostics
+            ):
+                diagnostics = (
+                    *diagnostics,
+                    SkillDiagnostic(
+                        code="ARTIFACT_DIGEST_TOFU",
+                        severity=DiagnosticSeverity.WARNING,
+                        phase=DiagnosticPhase.SECURITY,
+                        message=(
+                            f"{self.source_name} did not provide an expected SHA-256 digest; "
+                            "recorded the locally computed archive digest (TOFU)."
+                        ),
+                    ),
+                )
             resolution = replace(
                 resolution,
                 expected_digest=digest,

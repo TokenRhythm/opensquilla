@@ -37,6 +37,7 @@ from opensquilla.skills.hub.contracts import (
     SkillSelectionState,
 )
 from opensquilla.skills.hub.lockfile import (
+    ARTIFACT_DIGEST_TOFU_KEY,
     LockEntry,
     Lockfile,
     compute_sha256,
@@ -1280,6 +1281,22 @@ def _source_diagnostics(entry: LockEntry) -> list[SkillDiagnostic]:
                 DiagnosticPhase.SOURCE,
                 "The upstream artifact digest was not recorded",
                 hint="A successful update will record both artifact and installed-tree digests.",
+            )
+        )
+    elif entry.extra.get(ARTIFACT_DIGEST_TOFU_KEY) is True:
+        diagnostics.append(
+            _diagnostic(
+                "ARTIFACT_DIGEST_TOFU",
+                DiagnosticSeverity.WARNING,
+                DiagnosticPhase.SECURITY,
+                (
+                    "The recorded artifact digest was computed locally on install "
+                    "(TOFU) because the source did not provide one"
+                ),
+                hint=(
+                    "Update or reinstall once the source provides a verifiable "
+                    "SHA-256 digest."
+                ),
             )
         )
     return diagnostics

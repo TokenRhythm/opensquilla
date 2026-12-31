@@ -710,3 +710,41 @@ def test_offline_doctor_reports_invalid_journal_without_creating_store(
     assert "RECOVERY_REQUIRED" in {item.code for item in report.diagnostics}
     assert journal_path.read_bytes() == original
     assert not managed.exists()
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [(True, True), (False, False), ("true", False), (1, False)],
+)
+def test_doctor_reports_tofu_digest_and_ignores_malformed_marker(
+    tmp_path: Path,
+    marker: object,
+    expected: bool,
+) -> None:
+    managed = tmp_path / "managed"
+    lock_path = tmp_path / "skills-lock.json"
+    skill_dir = _write_skill(managed)
+    _write_lock(lock_path, skill_dir, extra={"artifact_digest_tofu": marker})
+
+    report = doctor(
+        managed_dir=managed,
+        lockfile_path=lock_path,
+        eligibility_context=EligibilityContext(os_name="linux"),
+    )
+
+    assert report.ok is True
+    tofu = next(
+        (
+            item
+            for item in report.skills[0].diagnostics
+            if item.code == "ARTIFACT_DIGEST_TOFU"
+        ),
+        None,
+    )
+    if expected:
+        assert tofu is not None
+        assert tofu.severity is DiagnosticSeverity.WARNING
+        assert tofu.phase is DiagnosticPhase.SECURITY
+        assert tofu.blocking is False
+    else:
+        assert tofu is None

@@ -83,6 +83,7 @@ _V2_ONLY_ENTRY_FIELDS = frozenset(
     }
 )
 _DEGRADED_IDENTITY_MARKER = "_opensquilla_identity_metadata_lost"
+ARTIFACT_DIGEST_TOFU_KEY = "artifact_digest_tofu"
 
 
 class LockfileMutationBlockedError(RuntimeError):
@@ -998,6 +999,7 @@ def compute_sha256(directory: Path) -> str:
 
 
 __all__ = [
+    "ARTIFACT_DIGEST_TOFU_KEY",
     "LOCKFILE_SCHEMA_VERSION",
     "LockEntry",
     "Lockfile",

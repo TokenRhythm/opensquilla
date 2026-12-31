@@ -44,6 +44,7 @@ from opensquilla.skills.hub.contracts import (
     SkillSelectionState,
 )
 from opensquilla.skills.hub.lockfile import (
+    ARTIFACT_DIGEST_TOFU_KEY,
     LockEntry,
     Lockfile,
     LockfileIdentityAmbiguousError,
@@ -2829,6 +2830,8 @@ class SkillManagementService:
                 )
                 if degraded_capabilities:
                     entry_extra[_DEGRADED_CAPABILITIES_KEY] = degraded_capabilities
+                if any(item.code == "ARTIFACT_DIGEST_TOFU" for item in diagnostics):
+                    entry_extra[ARTIFACT_DIGEST_TOFU_KEY] = True
                 lockfile.add(
                     storage_key,
                     LockEntry(
