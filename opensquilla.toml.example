@@ -143,6 +143,7 @@ base_url = "https://tokenrhythm.studio/v1"
 # ovms          none                     http://localhost:8000/v3
 # qianfan       QIANFAN_API_KEY          https://qianfan.baidubce.com/v2
 # aihubmix      AIHUBMIX_API_KEY         https://aihubmix.com/v1
+# trustedrouter TRUSTEDROUTER_API_KEY    https://api.trustedrouter.com/v1
 # minimax       MINIMAX_API_KEY          https://api.minimaxi.com/anthropic  (Anthropic-shape backend)
 # minimax_openai MINIMAX_API_KEY          https://api.minimax.io/v1          (OpenAI-compatible variant)
 # azure         provider-specific        unsupported_for_A

@@ -36,6 +36,8 @@ _CATALOG_SOURCE_WAIVERS: frozenset[str] = frozenset(
         # Hosted aggregator with no models.dev source mapped; the vendored
         # snapshot has never carried aihubmix rows.
         "aihubmix",
+        # Hosted aggregator whose public listing feeds the live layer.
+        "trustedrouter",
         # Hosted aggregator not on models.dev; per-model metadata ships as
         # catalog_overrides.toml corrections. Mapping family sources
         # (deepseek, zhipuai, ...) here would vendor entire foreign tables
@@ -139,11 +141,13 @@ def test_selectable_model_catalog_is_enabled_only_for_verified_providers() -> No
         "qwen_token_plan",
         "qwen_token_plan_anthropic",
         "tokenrhythm",
+        "trustedrouter",
     }
 
     assert get_provider_spec("deepseek").compat.official_host == "api.deepseek.com"
     assert get_provider_spec("openrouter").compat.official_host == "openrouter.ai"
     assert get_provider_spec("tokenrhythm").compat.official_host == "tokenrhythm.studio"
+    assert get_provider_spec("trustedrouter").compat.official_host == "api.trustedrouter.com"
     assert (
         get_provider_spec("qwen_token_plan").compat.official_host
         == "token-plan.cn-beijing.maas.aliyuncs.com"

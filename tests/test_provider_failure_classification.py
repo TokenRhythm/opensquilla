@@ -46,6 +46,7 @@ def test_overload_cooldown_failure_is_shared_across_providers(provider: str, rea
         "byteplus",
         "qianfan",
         "aihubmix",
+        "trustedrouter",
         "minimax_openai",
         "vllm",
         "lm_studio",

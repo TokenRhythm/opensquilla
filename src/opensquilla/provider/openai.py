@@ -116,6 +116,7 @@ from .tokenrhythm_correlation import (
 )
 from .tool_argument_rejection import rejected_tool_arguments_error
 from .trace_recorder import LLMTraceRecorder
+from .trustedrouter_catalog import trustedrouter_chat_rows
 from .types import (
     ChatConfig,
     DoneEvent,
@@ -439,6 +440,7 @@ def _provider_display_name(provider_kind: str) -> str:
         "volcengine": "Volcengine",
         "tencent_tokenhub": "Tencent TokenHub",
         "tokenrhythm": "TokenRhythm",
+        "trustedrouter": "TrustedRouter",
     }.get(provider_kind, "Provider")
 
 
@@ -6853,6 +6855,8 @@ class OpenAIProvider:
                         for row in rows
                         if str(row.get("id", "")).lower() not in excluded_model_ids
                     ]
+                if self._provider_kind == "trustedrouter":
+                    rows = trustedrouter_chat_rows(rows)
                 if self._provider_kind == "tokenrhythm":
                     declared = parse_tokenrhythm_declared(
                         {"data": rows},

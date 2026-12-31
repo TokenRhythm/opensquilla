@@ -42,6 +42,7 @@ from .tokenrhythm_correlation import (
     redact_tokenrhythm_install_ids,
     tokenrhythm_install_id_headers,
 )
+from .trustedrouter_catalog import parse_trustedrouter_models
 
 if TYPE_CHECKING:
     from .model_catalog import ModelCatalog
@@ -78,6 +79,7 @@ LiveCatalogParser = Callable[[Mapping[str, Any]], dict[str, dict[str, Any]]]
 
 _LIVE_CATALOG_PARSERS: dict[str, LiveCatalogParser] = {
     "tokenrhythm": parse_tokenrhythm_models,
+    "trustedrouter": parse_trustedrouter_models,
 }
 
 
