@@ -62,9 +62,13 @@ def test_onboarding_save_preserves_recovery_and_writer_ordering() -> None:
     marker = save.index("() => readPendingMigrationProviderSetup()")
     settings_stage = save.index("telemetry.stage('settings_persist'")
     imported = save.index("await saveImportedDesktopCredential(")
-    ordinary = save.index("await saveDesktopCredential(payload, true, true, accountPrimary)")
+    ordinary = save.index(
+        "await saveDesktopCredential(payload, true, true, accountPrimary, commitSource)"
+    )
     refresh_keychain = save.index("invalidateSecretStorageBackendCache()")
-    account_verification = save.index("await desktopAccount().account.selectSource('account')")
+    account_verification = save.index("await desktopAccount().account.prepareOnboardingSource(")
+    assert "accountPrimary ? 'account' : 'manual'" in save
+    assert ".selectSource(" not in save
     settings_persisted = save.index("telemetry.markSettingsPersistedConfirmed()")
     finalize_stage = save.index("telemetry.stage('local_finalize'")
     locale = save.index("applyDesktopLocaleChoice(payload.locale)")

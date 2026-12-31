@@ -17,6 +17,19 @@ export class AccountError extends Error {
 }
 interface LoginTokens { accessToken: string; refreshToken: string; expiresAt: number; accountId: string; sessionId: string }
 interface ModelKey { secret: string; keyId: string; generation: number; accountId: string }
+interface PendingSource {
+  source: ModelCredentialSource
+  accountId: string | null
+  settings: string
+}
+export type OnboardingSourceCommit = <T>(
+  config: string, credential: string, apply: () => Promise<T>,
+) => Promise<T>
+
+function settingsIdentity(config: string, credential: string): string {
+  return createHash('sha256').update(JSON.stringify([config, credential])).digest('hex')
+}
+
 interface SavedAccount {
   version: 1
   recoveryPending?: boolean
@@ -24,6 +37,7 @@ interface SavedAccount {
   key: ModelKey | null
   source: ModelCredentialSource
   selectedAccountId: string | null
+  pendingSource?: PendingSource
   mediaSources: { image: AccountMediaSource; video: AccountMediaSource }
   mediaAccountIds: { image: string | null; video: string | null }
   videoJobs: Record<string, string>
@@ -48,6 +62,7 @@ export function describeAccountDevice(platform: string, systemVersion: string): 
   return undefined
 }
 export interface AccountDependencies {
+  readSettingsPair?(): Promise<[string, string] | null>
   directory: string
   storageFile?: string
   legacyStorageFile?: string
@@ -160,6 +175,8 @@ export class TokenRhythmAccount {
   private primaryActivationLogin: { request: AccountPrimaryActivation; epoch: number; version: number } | null = null
   private primaryActivationVersion = 0
   private sourceSelectionVersion = 0
+  private sourceWritePending = false
+  private sourceUncertain = false
   constructor(private readonly deps: AccountDependencies) {
     this.origin = accountOrigin(deps.origin)
     this.request = deps.fetch ?? fetch
@@ -212,6 +229,7 @@ export class TokenRhythmAccount {
   }
   /** Whether any account-backed model binding is still tied to the selected account. */
   private hasLocalModelBinding(): boolean {
+    if (this.sourceUncertain) return false
     const accountId = this.saved.tokens?.accountId
     if (this.saved.recoveryPending === true || !accountId || this.saved.key?.accountId !== accountId) return false
     const primary = this.saved.source === 'account' && this.saved.selectedAccountId === accountId
@@ -300,9 +318,18 @@ export class TokenRhythmAccount {
       }
       for (const kind of ['image', 'video'] as const) if (!['inherit', 'manual', 'account'].includes(this.saved.mediaSources[kind])) throw new AccountError('ACCOUNT_STORAGE_INVALID')
       if (this.saved.key) { string(this.saved.key.secret); string(this.saved.key.accountId, 256) }
+      const pending = this.saved.pendingSource
+      if (pending) {
+        if (!['manual', 'account'].includes(pending.source)
+          || typeof pending.settings !== 'string' || !/^[a-f0-9]{64}$/.test(pending.settings)) {
+          throw new AccountError('ACCOUNT_STORAGE_INVALID')
+        }
+        if (pending.source === 'account') string(pending.accountId, 256)
+      }
       // A logout tombstone wins over an older encrypted record after a failed save.
       try {
         await readFile(join(this.deps.directory, 'logged-out'))
+        delete this.saved.pendingSource
         if (this.saved.tokens) this.saved.pending.push(this.saved.tokens)
         this.saved.tokens = null; this.saved.key = null
         await this.persist()
@@ -312,6 +339,9 @@ export class TokenRhythmAccount {
         this.saved.key = null
         this.invalidate()
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+      // Ordinary starts never need to read the pair. Resolve interrupted
+      // writes once, before subsequent settings changes can alter its identity.
+      if (this.saved.pendingSource) await this.finishSource(this.saved.pendingSource)
       const localModelReady = this.hasLocalModelBinding()
       if (localModelReady && !this.lease) this.lease = `os_local_${randomToken()}`
       this.publish({
@@ -748,8 +778,92 @@ export class TokenRhythmAccount {
     }
     return this.snapshot()
   }
+  private async finishSource(pending: PendingSource, committed?: boolean): Promise<void> {
+    if (committed === undefined) {
+      // A lost CLI reply is ambiguous. A read error is not proof of a rollback.
+      try {
+        const pair = await this.deps.readSettingsPair?.()
+        committed = !!pair && settingsIdentity(...pair) === pending.settings
+      } catch {
+        if (this.saved.pendingSource === pending) {
+          this.sourceUncertain = true
+          this.invalidate()
+        }
+        return
+      }
+    }
+    if (this.saved.pendingSource !== pending) return
+    this.sourceUncertain = false
+    delete this.saved.pendingSource
+    if (committed) {
+      this.saved.source = pending.source
+      if (pending.source === 'account') this.saved.selectedAccountId = pending.accountId
+    }
+    // The intent is durable if compaction fails. Retry on the normal writer drain.
+    try { await this.persist() } catch { this.sourceWritePending = true }
+  }
+  private async retrySourceRead(): Promise<void> {
+    if (!this.sourceUncertain || !this.saved.pendingSource) return
+    await this.finishSource(this.saved.pendingSource)
+    if (!this.sourceUncertain) this.publish()
+  }
+  /** Verify now, then bind only when the existing settings transaction commits. */
+  async prepareOnboardingSource(source: ModelCredentialSource): Promise<OnboardingSourceCommit> {
+    this.assertOpen()
+    if (this.sourceUncertain) await this.retrySourceRead()
+    if (this.saved.pendingSource) throw new AccountError('ACCOUNT_SOURCE_CHANGED')
+    const version = ++this.sourceSelectionVersion
+    this.suppressPrimaryActivation()
+    this.publish()
+    await this.initialize()
+    if (this.saved.pendingSource || this.state.status === 'storage_unavailable') {
+      throw new AccountError('ACCOUNT_STORAGE_UNAVAILABLE')
+    }
+    if (source === 'account') await this.verify()
+    const epoch = this.epoch
+    const accountId = this.saved.tokens?.accountId ?? null
+    const check = () => {
+      this.assertOpen()
+      if (version !== this.sourceSelectionVersion || epoch !== this.epoch) {
+        throw new AccountError('ACCOUNT_SOURCE_CHANGED')
+      }
+      if (this.state.status === 'storage_unavailable') throw new AccountError('ACCOUNT_STORAGE_UNAVAILABLE')
+      if (source === 'account' && (!accountId || accountId !== this.saved.tokens?.accountId
+        || this.state.status !== 'signed_in' || this.state.keyStatus !== 'ready')) {
+        throw new AccountError('ACCOUNT_MODEL_UNAVAILABLE')
+      }
+    }
+    check()
+    return async (config, credential, apply) => {
+      check()
+      if (source === this.saved.source && (source === 'manual' || this.saved.selectedAccountId === accountId)) {
+        return apply()
+      }
+      // Record only the intended binding and the identity of the exact pair.
+      // A crash before publication leaves the old source active on restart.
+      const pending = { source, accountId, settings: settingsIdentity(config, credential) }
+      this.saved.pendingSource = pending
+      let committed: boolean | undefined = false
+      try {
+        await this.persist()
+        check()
+        committed = undefined
+        const result = await apply()
+        committed = true
+        if (this.saved.pendingSource !== pending) throw new AccountError('ACCOUNT_SOURCE_CHANGED')
+        return result
+      } finally {
+        if (this.saved.pendingSource === pending) {
+          await this.finishSource(pending, committed)
+          this.publish()
+        }
+      }
+    }
+  }
   async selectSource(source: ModelCredentialSource, expected?: AccountPrimaryActivation): Promise<TokenRhythmAccountState> {
     this.assertOpen()
+    if (this.sourceUncertain) await this.retrySourceRead()
+    if (this.saved.pendingSource) throw new AccountError('ACCOUNT_SOURCE_CHANGED')
     if (source !== 'manual' && source !== 'account') throw new AccountError('INVALID_ACCOUNT_SOURCE')
     const request = expected === undefined ? undefined : accountPrimaryActivation(expected)
     if (request && source !== 'account') throw new AccountError('INVALID_ACCOUNT_ACTIVATION')
@@ -760,6 +874,7 @@ export class TokenRhythmAccount {
     }
     await this.initialize()
     this.assertOpen()
+    if (this.state.status === 'storage_unavailable' || this.saved.pendingSource) throw new AccountError('ACCOUNT_STORAGE_UNAVAILABLE')
     const assertCurrent = () => {
       if (selectionVersion !== this.sourceSelectionVersion || request && (
         this.primaryActivation?.id !== request.id
@@ -799,6 +914,7 @@ export class TokenRhythmAccount {
   async selectMediaSource(kind: 'image' | 'video', source: AccountMediaSource): Promise<TokenRhythmAccountState> {
     await this.initialize()
     this.assertOpen()
+    if (this.state.status === 'storage_unavailable' || this.sourceUncertain) throw new AccountError('ACCOUNT_STORAGE_UNAVAILABLE')
     if (!['image', 'video'].includes(kind) || !['inherit', 'manual', 'account'].includes(source)) throw new AccountError('INVALID_ACCOUNT_SOURCE')
     if (source === 'account' && (this.state.status !== 'signed_in' || this.state.keyStatus !== 'ready')) throw new AccountError('ACCOUNT_MODEL_UNAVAILABLE')
     const previous = { source: this.saved.mediaSources[kind], accountId: this.saved.mediaAccountIds[kind] }
@@ -874,6 +990,8 @@ export class TokenRhythmAccount {
   private async performLogout(): Promise<TokenRhythmAccountState> {
     this.assertOpen()
     this.sourceSelectionVersion++
+    delete this.saved.pendingSource
+    this.sourceUncertain = false
     this.suppressPrimaryActivation()
     this.loginResult?.finish('cancelled')
     this.epoch++; this.modelKeyFence++; this.closeAttempt(); this.invalidate()
@@ -889,6 +1007,11 @@ export class TokenRhythmAccount {
   /** Private Gateway boundary; never expose this through preload. */
   async runtimeState(): Promise<Record<string, unknown>> {
     await this.initialize()
+    if (this.sourceUncertain) await this.retrySourceRead()
+    if (this.sourceUncertain) {
+      return { revision: this.state.revision, source: 'account', selectedAccountId: null, accountId: null,
+        ready: false, credential: '', origin: this.origin, mediaSources: this.saved.mediaSources, mediaAccountIds: this.saved.mediaAccountIds }
+    }
     const localModelReady = this.primeLocalModel()
     if (this.state.status !== 'storage_unavailable') void this.verify().catch(() => {})
     return { revision: this.state.revision, source: this.saved.source, selectedAccountId: this.saved.selectedAccountId, accountId: this.saved.tokens?.accountId ?? null, ready: localModelReady, credential: localModelReady ? this.lease : '', origin: this.origin, mediaSources: this.saved.mediaSources, mediaAccountIds: this.saved.mediaAccountIds }
@@ -949,10 +1072,11 @@ export class TokenRhythmAccount {
       await this.persist()
       this.modelKeyRejectedPersistencePending = false
     }
-    if (this.logoutPersistencePending || this.revocationPersistencePending) {
+    if (this.logoutPersistencePending || this.revocationPersistencePending || this.sourceWritePending) {
       await this.persist()
       this.logoutPersistencePending = false
       this.revocationPersistencePending = false
+      this.sourceWritePending = false
     }
   }
   pauseForMaintenance(): { drained: Promise<void>; resume(): void } {

@@ -274,9 +274,14 @@ def test_protocol_http_failure_is_not_reported_as_compatible(
         raise HTTPError(url, status, "synthetic error", {}, None)
 
     monkeypatch.setattr(protocol_preflight, "read_health", read)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         protocol_preflight.check_collectors("a" * 64)
-    assert len(calls) == attempts
+    assert calls == [
+        url for url in protocol_preflight.HEALTH_URLS.values() for _ in range(attempts)
+    ]
+    reason = "request rejected" if attempts == 1 else "unavailable after bounded retries"
+    for scope in ("reliability", "growth"):
+        assert f"{scope}: collector health {reason}" in str(error.value)
 
 
 def test_protocol_second_scope_mismatch_is_detected_after_first_scope_succeeds(
@@ -326,8 +331,11 @@ class Opener:
             response.geturl = lambda: request.full_url
             return response
         scope = request.full_url.split("/")[-2]
+        if scenario == "first-fails" and scope == "reliability":
+            raise ValueError("private-remote-details\n::notice::untrusted")
+        matches = scenario in {"match", "first-fails"}
         payload = {"ok": True, "scope": scope, "schema_version": 1,
-                   "protocol_fingerprint": fingerprint if scenario == "match" else "b" * 64}
+                   "protocol_fingerprint": fingerprint if matches else "b" * 64}
         raw = json.dumps(payload).encode() if scenario != "malformed" else b"private-remote-details"
         response = io.BytesIO(raw)
         response.status = 200
@@ -363,6 +371,7 @@ runpy.run_path(script, run_name="__main__")
     "scenario",
     [
         "match",
+        "first-fails",
         "mismatch",
         "unavailable",
         "malformed",
@@ -389,6 +398,7 @@ def test_protocol_cli_remote_check_is_advisory_after_validating_source(
     assert result.returncode == 0, result.stderr
     assert f"Checking release source {sha}; protocol " in result.stdout
     assert "private-remote-details" not in result.stdout + result.stderr
+    assert "::notice::untrusted" not in result.stdout + result.stderr
     if scenario == "match":
         assert result.stderr == ""
         assert "reliability: release protocol accepted" in result.stdout
@@ -397,7 +407,21 @@ def test_protocol_cli_remote_check_is_advisory_after_validating_source(
         warning = "::warning::Production collector compatibility could not be verified"
         assert warning in result.stderr
         assert "continuing with the validated release source" in result.stderr
-        assert "release protocol accepted" not in result.stdout
+        assert "reliability: release protocol accepted" not in result.stdout
+        if scenario == "first-fails":
+            assert "growth: release protocol accepted" in result.stdout
+            assert "growth:" not in result.stderr
+        else:
+            assert "release protocol accepted" not in result.stdout
+        if scenario == "mismatch":
+            for scope in ("reliability", "growth"):
+                assert f"{scope}: collector protocol fingerprint mismatch" in result.stderr
+            assert "b" * 64 not in result.stdout + result.stderr
+        elif scenario == "unavailable":
+            for scope in ("reliability", "growth"):
+                assert f"{scope}: collector health unavailable" in result.stderr
+        else:
+            assert "reliability: invalid collector health response" in result.stderr
 
 
 @pytest.mark.parametrize("raw", [b"{broken", b"{}", b'{"manifest_version":1,"manifest_version":2}'])
