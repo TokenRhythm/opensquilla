@@ -49,6 +49,131 @@ async function fixture(t, options={}) {
  async function login(){await account.login();const url=new URL(opened),callback=new URL(url.searchParams.get('redirect_uri'));callback.search=new URLSearchParams({state:url.searchParams.get('state'),code:'one-use-code'});await fetch(callback);await until(()=>!['authorizing','verifying'].includes(account.snapshot().status));await account.verify();return url}
  return {account,env,calls,login,deps,directory,get opened(){return opened},get refreshes(){return refreshes},setIdentity(v){id=v},advance(ms){now+=ms}}
 }
+test('onboarding keeps manual billing through a failed save, restart and manual retry', async t => {
+ const f = await fixture(t, {local:true})
+ await f.login()
+ const commit = await f.account.prepareOnboardingSource('account')
+ assert.equal(f.account.snapshot().primaryActivation, null)
+ await assert.rejects(commit('config', 'credential', async () => {
+  assert.equal((await f.account.runtimeState()).source, 'manual')
+  throw Error('synthetic settings error')
+ }), /synthetic settings error/)
+ assert.equal(f.account.snapshot().source, 'manual')
+ assert.equal(f.account.snapshot().selectedAccountId, null)
+ await f.account.close()
+ const restored = new TokenRhythmAccount(f.deps)
+ t.after(() => restored.close())
+ assert.equal((await restored.runtimeState()).source, 'manual')
+ const retry = await restored.prepareOnboardingSource('manual')
+ assert.equal(await retry('manual', 'new-key', async () => 'ok'), 'ok')
+ assert.equal((await restored.runtimeState()).source, 'manual')
+})
+
+test('manual onboarding changes a prior binding only after a committed key save', async t => {
+ const f = await fixture(t)
+ await f.login()
+ await f.account.selectSource('account')
+ const first = await f.account.prepareOnboardingSource('manual')
+ await assert.rejects(first('config', 'key', async () => { throw Error('synthetic failure') }))
+ assert.equal(f.account.snapshot().source, 'account')
+ assert.equal(f.account.snapshot().selectedAccountId, 'a')
+ const retry = await f.account.prepareOnboardingSource('manual')
+ await retry('config', 'key', async () => assert.equal(f.account.snapshot().source, 'account'))
+ assert.equal((await f.account.runtimeState()).source, 'manual')
+ await f.account.close()
+ const restored = new TokenRhythmAccount(f.deps)
+ t.after(() => restored.close())
+ assert.equal((await restored.runtimeState()).source, 'manual')
+})
+
+for (const [config, credential, expected] of [
+ ['old', 'credential', 'manual'], ['config', 'old', 'manual'], ['config', 'credential', 'account'],
+]) {
+ test(`interrupted onboarding reopens only a matched pair (${config}, ${credential})`, async t => {
+  const f = await fixture(t)
+  await f.login()
+  let reads = 0
+  f.deps.readSettingsPair = async () => { reads++; return [config, credential] }
+  const commit = await f.account.prepareOnboardingSource('account')
+  const interrupted = join(f.directory, 'interrupted')
+  await mkdir(interrupted)
+  await assert.rejects(commit('config', 'credential', async () => {
+   assert.equal(reads, 0)
+   // Reopen the exact disk state at the instant the process could have exited.
+   await writeFile(join(interrupted, 'account.enc'), await readFile(join(f.directory, 'account.enc')))
+   throw Error('synthetic lost reply')
+  }), /synthetic lost reply/)
+  assert.equal(f.account.snapshot().source, expected)
+  await f.account.close()
+  const restored = new TokenRhythmAccount({...f.deps, directory:interrupted})
+  t.after(() => restored.close())
+  const state = await restored.runtimeState()
+  assert.equal(reads, 2)
+  assert.equal(state.source, expected)
+  assert.equal(state.ready, expected === 'account')
+  assert.equal(state.selectedAccountId, expected === 'account' ? 'a' : null)
+ })
+}
+
+test('onboarding cannot publish after a newer choice or logout, or when staging fails', async t => {
+ const f = await fixture(t)
+ await f.login()
+ const stale = await f.account.prepareOnboardingSource('account')
+ await f.account.selectSource('manual')
+ const forbidden = async () => assert.fail('unverified settings must not be written')
+ await assert.rejects(stale('config', 'credential', forbidden), /ACCOUNT_SOURCE_CHANGED/)
+ const failed = await f.account.prepareOnboardingSource('account')
+ f.env.storageFailure = true
+ await assert.rejects(failed('config', 'credential', forbidden), /failed/)
+ f.env.storageFailure = false
+ const commit = await f.account.prepareOnboardingSource('account')
+ await assert.rejects(commit('config', 'credential', async () => {
+  await assert.rejects(f.account.selectSource('account'), /ACCOUNT_SOURCE_CHANGED/)
+  await f.account.logout()
+ }), /ACCOUNT_SOURCE_CHANGED/)
+ assert.equal(f.account.snapshot().source, 'manual')
+ assert.equal(f.account.snapshot().selectedAccountId, null)
+ assert.equal(f.account.snapshot().status, 'signed_out')
+})
+
+test('an unreadable settings pair disables billing until a manual switch can be reconciled', async t => {
+ const f = await fixture(t)
+ await f.login()
+ await f.account.selectSource('account')
+ f.deps.readSettingsPair = async () => { throw Error('synthetic temporary read failure') }
+ const commit = await f.account.prepareOnboardingSource('manual')
+ await assert.rejects(commit('config', 'key', async () => { throw Error('synthetic lost reply') }))
+ assert.equal((await f.account.runtimeState()).ready, false)
+ await f.account.close()
+ const restored = new TokenRhythmAccount(f.deps)
+ t.after(() => restored.close())
+ assert.equal((await restored.runtimeState()).ready, false)
+ await assert.rejects(restored.selectSource('manual'), /ACCOUNT_SOURCE_CHANGED/)
+ await assert.rejects(restored.selectMediaSource('image','manual'), /ACCOUNT_STORAGE_UNAVAILABLE/)
+ f.deps.readSettingsPair = async () => ['config', 'key']
+ assert.equal((await restored.runtimeState()).source, 'manual')
+ await restored.close()
+ f.deps.readSettingsPair = async () => assert.fail('a resolved source must survive later config edits')
+ const again = new TokenRhythmAccount(f.deps)
+ t.after(() => again.close())
+ assert.equal((await again.runtimeState()).source, 'manual')
+ assert.equal(again.snapshot().selectedAccountId, 'a')
+})
+
+test('closing retries an interrupted source cleanup after the settings commit', async t => {
+ const f = await fixture(t)
+ await f.login()
+ const commit = await f.account.prepareOnboardingSource('account')
+ await commit('config', 'key', async () => { f.env.storageFailure = true })
+ assert.equal(f.account.snapshot().source, 'account')
+ await assert.rejects(f.account.close(), /failed/)
+ f.env.storageFailure = false
+ await f.account.close()
+ const restored = new TokenRhythmAccount(f.deps)
+ t.after(() => restored.close())
+ assert.equal((await restored.runtimeState()).ready, true)
+})
+
 test('local file login survives refresh, restart and logout without OS credential storage', async t => {
  const f=await fixture(t,{local:true});await f.login();await f.account.selectSource('account')
  assert.ok(!(await readFile(join(f.directory,LOCAL_ACCOUNT_FILE),'utf8')).includes('refresh-a'))

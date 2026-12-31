@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, Menu, ipcMain, nativeTheme, net as electronNet, powerMonitor, protocol, safeStorage, screen, shell, Tray } from 'electron'
 import electronUpdater from 'electron-updater'
 import { parse as parseToml } from 'smol-toml'
-import { TokenRhythmAccount, AccountError, accountPrimaryActivation, pauseAccountsForMaintenance, type AccountMaintenancePause } from './tokenrhythm-account.js'
+import { TokenRhythmAccount, AccountError, accountPrimaryActivation, pauseAccountsForMaintenance, type AccountMaintenancePause, type OnboardingSourceCommit } from './tokenrhythm-account.js'
 import { bindAccountPrimaryActivationLifecycle } from './account-primary-activation-lifecycle.js'
 import { TokenRhythmModelProxy } from './tokenrhythm-model-proxy.js'
 import { resolveAccountOrigin } from './tokenrhythm-environment.js'
@@ -2972,6 +2972,7 @@ async function saveDesktopCredential(
   writerReserved = false,
   completingOnboarding = false,
   accountPrimary = false,
+  commitSource?: OnboardingSourceCommit,
 ): Promise<DesktopConnection> {
   const targetProfile = activeDesktopProfile()
   const expectedCredential = await readOptionalDesktopText(targetProfile.credentialPath)
@@ -3142,6 +3143,7 @@ async function saveDesktopCredential(
       consentOverride,
       routerUpdate.writeIntent,
       primaryChange,
+      commitSource,
     )
     await runDesktopTelemetryConsentSideEffect(
       'post_commit',
@@ -3441,6 +3443,7 @@ async function applyDesktopSettingsPair(
   consentOverride: DesktopTelemetryConsent | null = null,
   routerWriteIntent: DesktopRouterWriteIntent = 'preserve',
   primaryChange: DesktopPrimaryProviderChange | null = null,
+  commitSource?: OnboardingSourceCommit,
 ): Promise<RecoveryProtocolResult> {
   const targetProfileKey = desktopProfileKey(profile)
   if (desktopProfileKey() !== targetProfileKey) {
@@ -3492,30 +3495,37 @@ async function applyDesktopSettingsPair(
       routerWriteIntent,
       primaryChange,
     )
-    const result = await runRecoveryCli(
-      profile,
-      [
-        'apply-settings',
-        '--home', profile.home,
-        '--transaction-id', inspection.transaction_id ?? '',
-        '--expected-revision', String(inspection.revision),
-        '--json',
-      ],
-      JSON.stringify({
-        expected_config: expectedConfig,
-        config: candidateConfig,
-        expected_credential: expectedCredential,
-        credential: candidateCredential,
-      }),
-      writerReserved,
-    )
-    recoveryInspection = result
-    primaryRecoveryInspection = result
-    restartSafe = result.outcome !== 'recovery_required'
-    publishRecoveryState()
-    if (!restartSafe) {
-      throw new Error(`Desktop settings were not applied (${result.stable_code}).`)
+    const apply = async () => {
+      const result = await runRecoveryCli(
+        profile,
+        [
+          'apply-settings',
+          '--home', profile.home,
+          '--transaction-id', inspection.transaction_id ?? '',
+          '--expected-revision', String(inspection.revision),
+          '--json',
+        ],
+        JSON.stringify({
+          expected_config: expectedConfig,
+          config: candidateConfig,
+          expected_credential: expectedCredential,
+          credential: candidateCredential,
+        }),
+        writerReserved,
+      )
+      recoveryInspection = result
+      primaryRecoveryInspection = result
+      restartSafe = result.outcome !== 'recovery_required'
+      if (!restartSafe) {
+        publishRecoveryState()
+        throw new Error(`Desktop settings were not applied (${result.stable_code}).`)
+      }
+      return result
     }
+    const result = commitSource
+      ? await commitSource(candidateConfig, candidateCredential, apply)
+      : await apply()
+    publishRecoveryState()
     if (candidateCredential !== expectedCredential) {
       decryptedSecretCache.clear()
       unreadableDesktopCredentials.delete(profile.home)
@@ -3614,6 +3624,11 @@ function desktopAccount() {
   const secrets = new LocalAccountSecrets(directory)
   const account = new TokenRhythmAccount({
     directory,
+    readSettingsPair: async () => {
+      const config = await readOptionalDesktopText(join(profile.home, 'config.toml'))
+      const credential = await readOptionalDesktopText(profile.credentialPath)
+      return config === null || credential === null ? null : [config, credential]
+    },
     storageFile: LOCAL_ACCOUNT_FILE,
     legacyStorageFile: 'account.enc',
     origin,
@@ -16004,12 +16019,7 @@ async function performOnboardingSave(
         // remained open. Re-check it on every save attempt instead of carrying
         // a transient locked-keychain result across a user unlock.
         invalidateSecretStorageBackendCache()
-        if (accountPrimary) {
-          if (pendingMigration) throw new Error('Complete imported profile setup before changing providers.')
-          // This flag is host-owned, never read from an IPC payload. Verification
-          // and binding must succeed before account-only settings can be saved.
-          await desktopAccount().account.selectSource('account')
-        }
+        if (accountPrimary && pendingMigration) throw new Error('Complete imported profile setup before changing providers.')
         if (pendingMigration?.phase === 'needs-setup' && pendingMigration.provider) {
           return await saveImportedDesktopCredential(
             pendingMigration,
@@ -16019,7 +16029,13 @@ async function performOnboardingSave(
             payload,
           )
         }
-        return await saveDesktopCredential(payload, true, true, accountPrimary)
+        // Only the host-owned account action may select account billing. A new
+        // manual key must take precedence over any previous account binding.
+        const manual = !pendingMigration && payload.provider === 'tokenrhythm' && String(payload.apiKey || '').trim()
+        const commitSource = accountPrimary || manual
+          ? await desktopAccount().account.prepareOnboardingSource(accountPrimary ? 'account' : 'manual')
+          : undefined
+        return await saveDesktopCredential(payload, true, true, accountPrimary, commitSource)
       })
       telemetry.markSettingsPersistedConfirmed()
       await telemetry.stage('local_finalize', async () => {

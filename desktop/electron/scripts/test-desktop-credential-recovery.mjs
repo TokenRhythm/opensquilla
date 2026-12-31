@@ -22,7 +22,7 @@ function functions(...names) {
   }).join('\n')
 }
 
-for (const failure of [null, 'account', 'settings']) {
+for (const failure of [null, 'account', 'settings', 'finalize']) {
   test(`account recovery completes only after saving the account primary (${failure ?? 'success'})`, async () => {
     const handlers = new Map()
     const flow = { state: 'editing', savePayload: null, savePromise: null }
@@ -35,10 +35,14 @@ for (const failure of [null, 'account', 'settings']) {
     const context = vm.createContext({
       ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
       onboardingFlows, trustedOnboardingIpc: () => true, AccountError: Error,
-      desktopAccount: () => ({ account: { selectSource: async source => {
+      desktopAccount: () => ({ account: { prepareOnboardingSource: async source => {
         assert.equal(source, 'account')
         if (failure === 'account') throw new Error('synthetic account verification failure')
-        selected = true
+        return async (_config, _credential, apply) => {
+          const result = await apply()
+          selected = true
+          return result
+        }
       } } }),
       dismissOnboardingFlow: () => { completed = true },
       OnboardingSaveTelemetry, onboardingSaveTelemetryAttempt: 0, app: { isPackaged: false },
@@ -46,18 +50,23 @@ for (const failure of [null, 'account', 'settings']) {
       refreshPrimaryRecoveryAfterImportAttempt: async () => false,
       beginDesktopWriterOperation: () => () => {},
       readPendingMigrationProviderSetup: async () => null, invalidateSecretStorageBackendCache() {},
-      saveDesktopCredential: async (payload, reserved, onboarding, accountPrimary) => {
+      saveDesktopCredential: async (payload, reserved, onboarding, accountPrimary, commitSource) => {
         saves++
-        assert.equal(selected, true)
+        assert.equal(selected, false)
         assert.equal(reserved, true)
         assert.equal(onboarding, true)
         assert.equal(accountPrimary, true)
         assert.equal(payload.provider, 'tokenrhythm')
-        if (failure === 'settings') throw new Error('synthetic settings transaction failure')
-        provider = payload.provider
-        return { provider }
+        return commitSource('config', 'credential', async () => {
+          if (failure === 'settings') throw new Error('synthetic settings transaction failure')
+          provider = payload.provider
+          return { provider }
+        })
       },
-      applyDesktopLocaleChoice() {}, clearPendingMigrationProviderSetup: async () => {},
+      applyDesktopLocaleChoice() {
+        if (failure === 'finalize') throw new Error('synthetic local finalize failure')
+      },
+      clearPendingMigrationProviderSetup: async () => {},
       desktopGrowthTelemetry: { recordOnboardingCompleted() {} },
       desktopWriters: { closed: false }, isQuitting: false, appExitPhase: 'running',
       completeOnboardingFlow: current => { completed = onboardingFlows.complete(current); return completed },
@@ -73,12 +82,14 @@ for (const failure of [null, 'account', 'settings']) {
     const duplicate = handlers.get('desktop:onboarding:account')({})
     if (failure) {
       await Promise.all([assert.rejects(result, /synthetic/), assert.rejects(duplicate, /synthetic/)])
-      assert.equal(provider, 'openai')
+      assert.equal(provider, failure === 'finalize' ? 'tokenrhythm' : 'openai')
+      assert.equal(selected, failure === 'finalize', 'only committed settings change account billing')
       assert.equal(completed, false)
       assert.equal(flow.state, 'editing')
     } else {
       const responses = await Promise.all([result, duplicate])
       assert.ok(responses.every(response => response.ok === true))
+      assert.equal(selected, true)
       assert.equal(provider, 'tokenrhythm')
       assert.equal(completed, true)
     }
@@ -179,9 +190,20 @@ for (const failure of ['backup', 'transaction', 'conflict', null]) {
     })
     vm.runInContext(functions('applyDesktopSettingsPair'), context)
     try {
-      const save = context.applyDesktopSettingsPair(profile, {}, 'replacement', original)
+      let sourceCommitted = false
+      const commit = async (config, credential, apply) => {
+        assert.equal(config, 'config_version = 2\n')
+        assert.equal(credential, 'replacement')
+        const result = await apply()
+        sourceCommitted = true
+        return result
+      }
+      const save = context.applyDesktopSettingsPair(
+        profile, {}, 'replacement', original, true, 'en', null, 'preserve', null, commit,
+      )
       if (failure) await assert.rejects(save, /synthetic|changed while settings/)
       else await save
+      assert.equal(sourceCommitted, failure === null)
       assert.equal(await readFile(profile.credentialPath, 'utf8'), original)
       assert.equal(transactions, failure === 'backup' || failure === 'conflict' ? 0 : 1)
       assert.equal(cacheCleared, failure === null)
