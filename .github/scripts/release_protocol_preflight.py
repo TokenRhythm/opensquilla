@@ -99,6 +99,14 @@ class RejectRedirects(HTTPRedirectHandler):
         raise ValueError("Collector health redirects are forbidden")
 
 
+class ProtocolMismatchError(ValueError):
+    """A valid health response advertised an unapproved protocol pairing."""
+
+
+class CollectorCheckError(ValueError):
+    """Only local scope names and fixed diagnostic categories may be reported."""
+
+
 def read_health(url: str) -> object:
     request = Request(url, headers={"Accept": "application/json", "Cache-Control": "no-cache"})
     with build_opener(RejectRedirects()).open(
@@ -128,27 +136,44 @@ def validate_health(payload: object, scope: str, fingerprint: str) -> None:
         raise ValueError(f"{scope}: invalid collector health contract")
     server = payload["protocol_fingerprint"]
     if server != fingerprint and (server, fingerprint) not in COMPATIBLE_PAIRS:
-        raise ValueError(f"{scope}: collector protocol does not support this release")
+        raise ProtocolMismatchError(f"{scope}: collector protocol does not support this release")
+
+
+def _collector_failure(scope: str, url: str, fingerprint: str) -> str | None:
+    """Return a local diagnosis, never remote response or exception text."""
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            payload = read_health(url)
+        except HTTPError as exc:
+            exc.close()
+            if exc.code != 429 and not 500 <= exc.code <= 599:
+                return "collector health request rejected"
+        except (URLError, TimeoutError, OSError):
+            pass
+        else:
+            validate_health(payload, scope, fingerprint)
+            return None
+        if attempt + 1 < MAX_ATTEMPTS:
+            time.sleep(attempt + 1)
+    return "collector health unavailable after bounded retries"
 
 
 def check_collectors(fingerprint: str) -> None:
+    failures = []
     for scope, url in HEALTH_URLS.items():
-        for attempt in range(MAX_ATTEMPTS):
-            try:
-                payload = read_health(url)
-            except HTTPError as exc:
-                exc.close()
-                if exc.code != 429 and not 500 <= exc.code <= 599:
-                    raise ValueError(f"{scope}: collector health request rejected") from exc
-            except (URLError, TimeoutError, OSError):
-                pass
-            else:
-                validate_health(payload, scope, fingerprint)
-                print(f"{scope}: release protocol accepted")
-                break
-            if attempt == MAX_ATTEMPTS - 1:
-                raise ValueError(f"{scope}: collector health unavailable after bounded retries")
-            time.sleep(attempt + 1)
+        try:
+            failure = _collector_failure(scope, url, fingerprint)
+        except ProtocolMismatchError:
+            failure = "collector protocol fingerprint mismatch"
+        except Exception:
+            # Include malformed headers, incomplete bodies and invalid health contracts.
+            failure = "invalid collector health response"
+        if failure:
+            failures.append(f"{scope}: {failure}")
+        else:
+            print(f"{scope}: release protocol accepted")
+    if failures:
+        raise CollectorCheckError(", ".join(failures))
 
 
 def main() -> None:
@@ -165,11 +190,9 @@ def main() -> None:
     # validation above this advisory boundary and never claim a mismatch passed.
     try:
         check_collectors(fingerprint)
-    except Exception:
-        # All ordinary collector failures, including HTTP parser errors, are
-        # advisory. Remote bodies, messages, and request details stay private.
+    except CollectorCheckError as exc:
         print(
-            "::warning::Production collector compatibility could not be verified; "
+            f"::warning::Production collector compatibility could not be verified ({exc}); "
             "continuing with the validated release source. Review collector health "
             "and protocol compatibility separately.",
             file=sys.stderr,
