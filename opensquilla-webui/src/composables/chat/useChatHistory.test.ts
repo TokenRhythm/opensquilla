@@ -4354,6 +4354,7 @@ describe('useChatHistory optimistic local rows', () => {
     const outcome = {
       turnId: 'provider-turn', taskId: 'provider-turn', status: 'failed',
       outcome: { kind: 'failed', failure_kind: 'rate_limited', error_id: 'abcdef01', error_class: '429' },
+      additional: { request_diagnostics: { phase: 'waiting_output', elapsed_ms: 12000, retries: 1 } },
     }
     historyFixture.mockResolvedValueOnce({
       messages: [{
@@ -4372,12 +4373,14 @@ describe('useChatHistory optimistic local rows', () => {
     const initial = messages.value.find(message => message.role === 'error')
     expect(initial?.messageId).toBe('terminal-error:provider-turn')
     expect(initial?.turnOutcome).toMatchObject({ failureKind: 'rate_limited', errorId: 'abcdef01' })
+    expect(initial?.turnOutcome?.requestDiagnostics).toEqual({ phase: 'waiting_output', elapsedMs: 12000, retries: 1 })
     await api.loadEarlierHistory()
     const errors = messages.value.filter(message => message.role === 'error')
     expect(errors).toHaveLength(1)
     expect(errors[0]?.messageId).toBe('error')
     expect(errors[0]?.text).toBe(initial?.text)
     expect(errors[0]?.turnOutcome?.errorId).toBe('abcdef01')
+    expect(errors[0]?.turnOutcome?.requestDiagnostics).toEqual(initial?.turnOutcome?.requestDiagnostics)
     expect(messages.value.find(message => message.role === 'assistant')?.text).toBe('Partial answer')
   })
 

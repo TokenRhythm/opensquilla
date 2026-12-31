@@ -71,6 +71,7 @@ from opensquilla.gateway.session_streams import get_session_streams, reset_sessi
 from opensquilla.gateway.shutdown import ShutdownBudget, ShutdownRequest
 from opensquilla.gateway.task_runtime import TaskRuntimeShutdownResult
 from opensquilla.gateway.terminal_activity import (
+    RequestProgress,
     append_activity_phase,
     is_usage_accounting_barrier,
     safe_primary_user_message_id,
@@ -284,12 +285,14 @@ class TaskRuntimeStreamError(RuntimeError):
         replay_safe: bool = False,
         error_id: str | None = None,
         http_status: int | None = None,
+        request_diagnostics: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.terminal_reason = terminal_reason
         self.failure_kind = failure_kind
         self.http_status = http_status
+        self.request_diagnostics = request_diagnostics
         self.retry_after_ms = retry_after_ms
         self.activity_snapshot = activity_snapshot
         self.usage_call_index = usage_call_index
@@ -1945,13 +1948,16 @@ async def _emit_task_runtime_stream_events(
         "replay_safe": False,
     }
     primary_user_message_id = safe_primary_user_message_id(user_message_id)
-    async for event in wrap_stream(
+    progress = RequestProgress()
+    request_diagnostics = None
+    stream = wrap_stream(
         raw_stream,
         idle_timeout=idle_timeout,
         heartbeat_interval=heartbeat_interval,
         heartbeat_message="Agent run is still active",
         context_bound=context_bound,
-    ):
+    )
+    async for event in progress.track_timeouts(stream):
         if is_dataclass(event):
             event_dict = public_agent_event_payload(event)
         else:
@@ -1961,6 +1967,8 @@ async def _emit_task_runtime_stream_events(
                 if not key.startswith("_")
             }
         event_kind = event_dict.pop("kind", getattr(event, "kind", event.__class__.__name__))
+        event_dict.pop("request_diagnostics", None)
+        progress.observe(event_kind, event_dict)
         if event_dict.get("tool_presentation") is None:
             event_dict.pop("tool_presentation", None)
         if event_kind == "answer_generation_reset" and event_dict.get("terminal") is True:
@@ -2031,6 +2039,7 @@ async def _emit_task_runtime_stream_events(
             ):
                 event_dict["http_status"] = observed_http_status
         if event_kind == "error":
+            request_diagnostics = None
             http_status = observed_http_status
             raw_message = event_dict.get("message")
             error_message = (
@@ -2089,6 +2098,14 @@ async def _emit_task_runtime_stream_events(
                     replay_safe=raw_replay_safe,
                 )
                 terminal_payload.update(replay_proof)
+                if replay_proof.get("no_prior_provider_dispatch") is True:
+                    request_diagnostics = progress.snapshot(pre_dispatch=True)
+            elif getattr(event, "preparation_failed", False) is True:
+                request_diagnostics = progress.snapshot(pre_dispatch=True)
+            elif is_timeout or failure_kind or is_output_truncated:
+                request_diagnostics = progress.snapshot(buffered_error=True)
+            if request_diagnostics is not None:
+                event_dict["request_diagnostics"] = dict(request_diagnostics)
             if model_capacity is not None:
                 event_dict["model_capacity"] = model_capacity
                 terminal_payload["model_capacity"] = model_capacity
@@ -2201,6 +2218,7 @@ async def _emit_task_runtime_stream_events(
             terminal_reason=terminal_reason,
             failure_kind=failure_kind,
             http_status=http_status,
+            request_diagnostics=request_diagnostics,
             error_id=error_id,
             retry_after_ms=retry_after_ms,
             activity_snapshot=activity_snapshot,

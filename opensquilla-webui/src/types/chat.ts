@@ -406,6 +406,12 @@ export interface DocumentMutationOutcome {
   corrected?: boolean
 }
 
+export interface ChatRequestDiagnostics {
+  phase: 'pre_dispatch' | 'waiting_output' | 'streaming' | 'retry_wait'
+  elapsedMs: number
+  retries: number
+}
+
 export interface ChatTurnOutcome {
   turnId: string
   taskId?: string
@@ -425,6 +431,8 @@ export interface ChatTurnOutcome {
   httpStatus?: number | null
   /** null retains invalid/conflicting evidence across notice merges. */
   errorId?: string | null
+  /** null keeps conflicting request observations hidden across history refreshes. */
+  requestDiagnostics?: ChatRequestDiagnostics | null
   terminalMessage?: string
   retryAfterMs?: number
   statusHistory?: import('./parts').StatusPart[]

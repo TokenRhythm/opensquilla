@@ -409,6 +409,9 @@ async def test_usage_barrier_stream_error_emits_typed_retry_and_activity_snapsho
     assert payload["retry_after_ms"] == 125
     assert payload["usage_call_index"] == 1
     assert payload["no_prior_provider_dispatch"] is True
+    assert payload["request_diagnostics"]["phase"] == "pre_dispatch"
+    assert payload["request_diagnostics"]["retries"] == 0
+    assert payload["request_diagnostics"] == caught.value.request_diagnostics
     assert payload["replay_safe"] is True
     assert payload["user_message_id"] == "user-primary"
     assert payload["turn_outcome"]["user_message_id"] == "user-primary"
@@ -511,6 +514,7 @@ async def test_later_usage_barrier_does_not_claim_whole_turn_replay_is_safe() ->
     assert record.details is not None
     assert record.details["usage_call_index"] == 2
     assert record.details["no_prior_provider_dispatch"] is False
+    assert "request_diagnostics" not in payload
     assert record.details["replay_safe"] is False
     assert payload["turn_outcome"]["retryable"] is True
     assert payload["replay_safe"] is False

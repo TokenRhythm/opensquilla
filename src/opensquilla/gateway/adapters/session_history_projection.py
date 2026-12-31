@@ -40,6 +40,7 @@ from opensquilla.gateway.session_services import get_session_lock, get_session_s
 from opensquilla.gateway.terminal_activity import (
     is_usage_accounting_barrier,
     safe_primary_user_message_id,
+    safe_request_diagnostics,
     safe_retry_after_ms,
     terminal_activity_snapshot,
     usage_barrier_replay_proof,
@@ -460,6 +461,12 @@ async def _chat_history_turn_outcomes(
         )
         if status != "succeeded" and http_status is not None:
             projected["http_status"] = http_status
+        diagnostics = safe_request_diagnostics(details.get("request_diagnostics"))
+        if (
+            diagnostics is not None and status in {"failed", "timeout"}
+            and projected.get("task_id") == task_id
+        ):
+            projected["request_diagnostics"] = diagnostics
         error_class = getattr(row, "error_class", None)
         if (
             status != "succeeded"

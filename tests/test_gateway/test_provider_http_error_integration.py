@@ -151,12 +151,20 @@ async def test_http_failure_keeps_safe_cause_through_live_and_reopened_history(
     assert _PRIVATE_DETAIL not in json.dumps(emitted)
     assert len(errors) == len(failures) == (0 if recovers else 1)
     if recovers:
+        assert "request_diagnostics" not in record.details
         done = [payload for name, payload in emitted if name == "session.event.done"]
         assert len(done) == 1
         assert done[0]["text"] == "Recovered answer"
     else:
         assert record.details["turn_outcome"]["failure_kind"] == expected_kind
+        diagnostics = record.details["request_diagnostics"]
+        assert diagnostics == {
+            "phase": "waiting_output", "elapsed_ms": diagnostics["elapsed_ms"],
+            "retries": expected_calls - 1,
+        }
+        assert 0 <= diagnostics["elapsed_ms"] <= 5_000
         for payload in [errors[0], failures[0]]:
+            assert payload["request_diagnostics"] == diagnostics
             assert payload["turn_outcome"]["failure_kind"] == expected_kind
             assert payload["turn_outcome"].get("replay_safe") is not True
             assert not payload.get("error_id")
@@ -181,7 +189,9 @@ async def test_http_failure_keeps_safe_cause_through_live_and_reopened_history(
         assert restored["status"] == expected_status.value
         if recovers:
             assert "terminal_message" not in restored
+            assert "request_diagnostics" not in restored
         else:
+            assert restored["request_diagnostics"] == errors[0]["request_diagnostics"]
             assert restored["outcome"]["failure_kind"] == expected_kind
             assert restored["code"] == errors[0]["code"]
             assert restored["terminal_message"] == errors[0]["terminal_message"]

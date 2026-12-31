@@ -6022,6 +6022,18 @@ class TurnRunner:
                             failure_kind=event.failure_kind,
                         )
                         failure_stage = current_turn_failure_stage()
+                        # The main request is still being prepared. A generic
+                        # error later in execution is not evidence of this.
+                        event.preparation_failed = (
+                            event.code == "agent_error" and not event.failure_kind
+                            and failure_stage in {
+                                TurnFailureStage.INPUT_PROCESSING,
+                                TurnFailureStage.ATTACHMENT_PROCESSING,
+                                TurnFailureStage.PROMPT_ASSEMBLY,
+                                TurnFailureStage.AGENT_BOOTSTRAP,
+                                TurnFailureStage.CONTEXT_PREPARATION,
+                            }
+                        )
                         terminal_observed = True
                     elif isinstance(event, ControlTerminalEvent):
                         outcome, error_code = classify_control_terminal(event.reason)

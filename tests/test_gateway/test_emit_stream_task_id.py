@@ -20,6 +20,7 @@ from opensquilla.engine.types import (
     AnswerGenerationResetEvent,
     DoneEvent,
     ErrorEvent,
+    ProviderActivityEvent,
     TextDeltaEvent,
     ThinkingEndEvent,
     ThinkingEvent,
@@ -400,6 +401,102 @@ async def test_emit_stamps_task_id_on_terminal_error_event() -> None:
     session_key, event_name, payload = emitted[-1]
     assert event_name == "session.event.error"
     assert payload["task_id"] == "task-A"
+    assert "request_diagnostics" not in payload
+
+
+@pytest.mark.parametrize("include_accounting", [False, True])
+async def test_interrupted_output_keeps_observed_elapsed_and_retry_count(
+    monkeypatch, include_accounting,
+):
+    from opensquilla.gateway import terminal_activity
+    from opensquilla.gateway.rpc_sessions import _normalize_terminal_event_payload
+
+    emitted = []
+    now = 0
+    monkeypatch.setattr(terminal_activity, "time", SimpleNamespace(monotonic_ns=lambda: now))
+
+    async def stream():
+        nonlocal now
+        yield ProviderActivityEvent(activity_id="previous")
+        yield ToolResultEvent(result="done")
+        now = 3_000_000_000
+        yield ProviderActivityEvent(activity_id="current")
+        yield ProviderActivityEvent(activity_id="current", phase="retry_wait", retry_attempt=1)
+        yield ProviderActivityEvent(activity_id="current", phase="retrying", retry_attempt=1)
+        yield ProviderActivityEvent(activity_id="current", retry_attempt=1)
+        yield TextDeltaEvent(text="partial")
+        now += 1_234_000_000
+        if include_accounting:
+            yield DoneEvent(input_tokens=50, output_tokens=1)
+            now += 7_000_000_000
+        yield ErrorEvent(code="stream_idle_timeout", message="Timeout")
+
+    async def emit(_session, name, payload):
+        if name == "session.event.error":
+            emitted.append(_normalize_terminal_event_payload(name, payload))
+
+    with pytest.raises(TaskRuntimeStreamError) as caught:
+        await _emit_task_runtime_stream_events(stream(), SESSION, emit, idle_timeout=None)
+    assert caught.value.request_diagnostics == emitted[0]["request_diagnostics"] == {
+        "phase": "streaming", "elapsed_ms": 1234, "retries": 1,
+    }
+
+
+@pytest.mark.parametrize("resume", [False, True])
+async def test_partial_recovery_counts_only_restarted_requests(resume):
+    async def stream():
+        yield ProviderActivityEvent(activity_id="one", phase="retry_wait")
+        yield ProviderActivityEvent(activity_id="one")
+        yield TextDeltaEvent(text="partial")
+        yield ProviderActivityEvent(activity_id="one", phase="retry_wait", retry_attempt=1)
+        if resume:
+            yield ProviderActivityEvent(activity_id="one", retry_attempt=1)
+        raise TimeoutError("Synthetic transport timeout")
+
+    async def emit(*args):
+        pass
+
+    with pytest.raises(TimeoutError) as caught:
+        await _emit_task_runtime_stream_events(stream(), SESSION, emit, idle_timeout=None)
+    observed = getattr(caught.value, "request_diagnostics")
+    assert observed["phase"] == ("waiting_output" if resume else "retry_wait")
+    assert observed["retries"] == int(resume)
+
+
+@pytest.mark.parametrize("bad_field", [
+    {"phase": "private"}, {"elapsed_ms": True}, {"retries": -1},
+    {"elapsed_ms": 86_400_001}, {"retries": 10_001}, {"raw": "private"},
+])
+def test_untrusted_diagnostic_cannot_replace_or_leak_through_a_terminal_event(bad_field):
+    from opensquilla.gateway.rpc_sessions import _normalize_terminal_event_payload
+
+    raw = {"phase": "streaming", "elapsed_ms": 200, "retries": 1, **bad_field}
+    for name in ("session.event.error", "task.failed", "task.timeout"):
+        payload = _normalize_terminal_event_payload(name, {
+            "code": "timeout", "request_diagnostics": raw,
+        })
+        assert payload["code"] == "timeout"
+        assert "request_diagnostics" not in payload
+
+
+async def test_no_provider_claim_for_tool_timeout_or_forged_fields():
+    emitted = []
+
+    async def stream():
+        yield ProviderActivityEvent(activity_id="completed")
+        yield ToolResultEvent(result="done")
+        yield SimpleNamespace(
+            kind="error", code="timeout", message="Timeout",
+            request_diagnostics={"phase": "pre_dispatch", "secret": "private"},
+        )
+
+    async def emit(_session, _name, payload):
+        emitted.append(payload)
+
+    with pytest.raises(TaskRuntimeStreamError) as caught:
+        await _emit_task_runtime_stream_events(stream(), SESSION, emit, idle_timeout=None)
+    assert caught.value.request_diagnostics is None
+    assert "request_diagnostics" not in emitted[-1]
 
 
 @pytest.mark.asyncio

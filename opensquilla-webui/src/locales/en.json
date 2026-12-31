@@ -4251,6 +4251,14 @@
       "retryUsageReplay": "Retry"
     },
     "partialFailureNote": "Partial results were preserved.",
+    "requestDiagnostics": {
+      "pre_dispatch": "Failed while preparing the model request",
+      "waiting_output": "No model output received",
+      "streaming": "Model output interrupted",
+      "retry_wait": "Interrupted while waiting to retry",
+      "total": "{elapsed} total",
+      "retries": "Retried once | Retried {count} times"
+    },
     "providerFailure": {
       "rate_limited": "The model provider is rate-limiting requests. Try again later.",
       "provider_overloaded": "The model provider is temporarily busy. Try again later.",

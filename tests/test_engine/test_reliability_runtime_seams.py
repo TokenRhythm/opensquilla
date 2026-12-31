@@ -112,6 +112,24 @@ async def test_turn_seam_reports_public_ttft_and_one_fifteen_second_stall(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage,expected",
+    [(TurnFailureStage.PROMPT_ASSEMBLY, True), (TurnFailureStage.AGENT_EXECUTION, False)],
+)
+async def test_request_preparation_evidence_is_local_to_the_observed_stage(stage, expected):
+    from opensquilla.engine.types import public_agent_event_payload
+
+    async def stream() -> AsyncIterator[Any]:
+        mark_current_turn_failure_stage(stage)
+        yield ErrorEvent(message="Synthetic setup error", code="agent_error")
+
+    events = await _collect_turn(_SeamRunner(stream, lambda _: None))
+    assert events[0].preparation_failed is expected
+    assert "preparation_failed" not in public_agent_event_payload(events[0])
+    assert events[0].replay_safe is None
+
+
+@pytest.mark.asyncio
 async def test_turn_seam_classifies_error_without_retaining_error_text() -> None:
     async def stream() -> AsyncIterator[Any]:
         mark_current_turn_failure_stage(TurnFailureStage.AGENT_EXECUTION)
