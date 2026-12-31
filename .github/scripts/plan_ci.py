@@ -70,6 +70,7 @@ _WINDOWS_NSIS_INPUTS: Final = (
     ".github/scripts/verify-release-profile-preservation.py",
     ".github/scripts/upgrade_baseline.py",
     "tests/fixtures/upgrade-v054/**",
+    "tests/fixtures/upgrade-v058/**",
     "desktop/electron/scripts/nsis/**",
     "desktop/electron/scripts/test-nsis-*.cjs",
     "desktop/electron/scripts/test-nsis-*.mjs",
@@ -333,6 +334,9 @@ _NONCRITICAL_CI_SCRIPT_TARGETS: Final[dict[str, tuple[str, ...]]] = {
     "scripts/build_v054_upgrade_fixture.py": ("tests/test_ci/test_upgrade_baselines.py",),
     "tests/fixtures/upgrade-v054/sessions.sql": ("tests/test_ci/test_upgrade_baselines.py",),
     "tests/fixtures/upgrade-v054/manifest.json": ("tests/test_ci/test_upgrade_baselines.py",),
+    "scripts/build_v058_upgrade_fixture.py": ("tests/test_ci/test_upgrade_baselines.py",),
+    "tests/fixtures/upgrade-v058/sessions.delta.sql": ("tests/test_ci/test_upgrade_baselines.py",),
+    "tests/fixtures/upgrade-v058/manifest.json": ("tests/test_ci/test_upgrade_baselines.py",),
     ".github/scripts/verify-release-windows-upgrade.ps1": (
         "tests/test_ci/test_upgrade_baselines.py",
         "tests/test_ci/test_windows_signed_update_audit.py",
@@ -1680,7 +1684,8 @@ def windows_nsis_upgrade_cells(profile: str) -> list[dict[str, str]]:
         for path in ("default", "custom")
         for scenario in scenarios
     ] + [
-        {"baseline": "fresh", "install-path": path, "scenario": "fresh"}
+        {"baseline": baseline, "install-path": path, "scenario": scenario}
+        for baseline, scenario in (("0.5.8", "baseline"), ("fresh", "fresh"))
         for path in ("default", "custom")
     ]
 

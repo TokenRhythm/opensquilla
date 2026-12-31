@@ -24,6 +24,7 @@ from opensquilla.gateway.project_workspace_runtime import (
 from opensquilla.gateway.protocol import serialize_public_event
 from opensquilla.gateway.routing import RouteEnvelope, tool_context_from_envelope
 from opensquilla.gateway.session_events import build_sessions_changed_payload
+from opensquilla.gateway.terminal_activity import RequestProgress, safe_request_diagnostics
 from opensquilla.permissions import configured_default_elevated
 from opensquilla.project_workspaces import ProjectWorkspaceStateError
 from opensquilla.sandbox.guest_profile import GuestProfile
@@ -293,12 +294,18 @@ async def run_direct_turn(
             heartbeat_message="Agent run is still active",
             context_bound=is_context_bound_owner(runner),
         )
-        async for event in composed_stream:
+        progress = RequestProgress()
+        async for event in progress.track_timeouts(composed_stream):
             if isinstance(event, AnswerGenerationResetEvent):
                 event_dict = serialize_public_event(event)
             else:
                 event_dict = public_agent_event_payload(event)
             event_kind = event_dict.pop("kind", event.__class__.__name__)
+            progress.observe(event_kind, event_dict)
+            if event_kind == "error":
+                diagnostics = progress.failure(event)
+                if diagnostics is not None:
+                    event_dict["request_diagnostics"] = diagnostics
             if event_kind == "thinking" and not event_dict.get("block_id"):
                 event_dict.pop("block_id", None)
                 event_dict.pop("block_index", None)
@@ -322,7 +329,7 @@ async def run_direct_turn(
             await emit_terminal_once("session.event.done", {"reason": "aborted"})
         except Exception:
             pass
-    except TimeoutError:
+    except TimeoutError as exc:
         log.warning("sessions.send.stream_idle_timeout", session_key=session_key)
         timeout_message = build_terminal_reply(
             {
@@ -333,10 +340,13 @@ async def run_direct_turn(
             }
         )
         await append_system_message(timeout_message)
-        await emit_terminal_once(
-            "session.event.error",
-            {"message": _STREAM_IDLE_TIMEOUT_MESSAGE, "code": _STREAM_IDLE_TIMEOUT_CODE},
-        )
+        payload: dict[str, Any] = {
+            "message": _STREAM_IDLE_TIMEOUT_MESSAGE, "code": _STREAM_IDLE_TIMEOUT_CODE,
+        }
+        diagnostics = safe_request_diagnostics(getattr(exc, "request_diagnostics", None))
+        if diagnostics is not None:
+            payload["request_diagnostics"] = diagnostics
+        await emit_terminal_once("session.event.error", payload)
     except ProjectWorkspaceStateError as exc:
         mapped = map_project_workspace_error(exc, owner=principal_is_owner)
         log.warning(

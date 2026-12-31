@@ -378,7 +378,7 @@ def test_nsis_fresh_installs_bound_candidate_then_launches_unseeded_installed_ex
     assert events.count("candidate-fresh") == events.count("fresh-first-interaction") == 1
 
 
-def test_nsis_matrix_adds_only_two_fresh_cells_with_shared_candidate_binding():
+def test_nsis_matrix_adds_current_stable_and_fresh_cells_with_shared_candidate_binding():
     path = ROOT / ".github/workflows/windows-nsis-upgrade-regression.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     job = workflow["jobs"]["upgrade-and-start"]
@@ -393,7 +393,8 @@ def test_nsis_matrix_adds_only_two_fresh_cells_with_shared_candidate_binding():
         "'[\"baseline\",\"readlock\",\"longpath\"]') }}"
     )
     assert matrix["include"] == [
-        {"baseline": "fresh", "install-path": path, "scenario": "fresh"}
+        {"baseline": version, "install-path": path, "scenario": case}
+        for version, case in (("0.5.8", "baseline"), ("fresh", "fresh"))
         for path in ("default", "custom")
     ]
     download = next(step for step in job["steps"]
@@ -421,6 +422,49 @@ def test_nsis_matrix_adds_only_two_fresh_cells_with_shared_candidate_binding():
     assert "Candidate source mismatch" in audit_source
     assert "Candidate installer differs from the pinned build manifest" in audit_source
     assert "& python @arguments" in verify and "if ($LASTEXITCODE -ne 0) { throw" in verify
+
+
+async def test_current_stable_profile_opens_writes_and_reopens(
+    nsis_regression, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Run the retained-profile handoff on all native packaging CI runners."""
+    from opensquilla.session.manager import SessionManager
+    from opensquilla.session.storage import SessionStorage
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    probe = nsis_regression.profile_helper()
+    home = tmp_path / "retained profile"
+    database = home / "state/sessions.db"
+    version = "0.5.8"
+    assert nsis_regression.OFFICIAL_BASELINE_SHA256[version] == (
+        "3d894c726a9fe3e57d2fb844b9a709449bca35e7aabc761bd8562feceae97fe0"
+    )
+    probe.seed_profile(home, "stable", baseline_version=version, signed_retained=True)
+    (home / "config.toml").write_text(
+        probe._runtime_config_text(home, signed_retained=True, baseline_version=version),
+        encoding="utf-8", newline="",
+    )
+    for launch in (1, 2):
+        storage = await SessionStorage.open(str(database))
+        try:
+            transcript = await storage.get_transcript(probe.LONG_SESSION_ID)
+            assert [row.content for row in transcript] == [
+                probe._long_history_message("stable", i)
+                for i in range(1, probe.LONG_SESSION_MESSAGE_COUNT + 1)
+            ]
+            if launch == 1:
+                manager = SessionManager(storage, inject_time_prefix=False)
+                await manager.append_message(probe.SWITCH_SESSION_KEY, "user", "After upgrade")
+            else:
+                retained = await storage.get_transcript(probe.SWITCH_SESSION_ID)
+                assert [row.content for row in retained] == ["After upgrade"]
+        finally:
+            await storage.close()
+        probe.verify_profile(
+            home, "stable", runtime_migrated=True, signed_retained=True, baseline_version=version,
+        )
+        with closing(sqlite3.connect(database)) as connection:
+            assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
 @pytest.fixture
@@ -714,9 +758,14 @@ def test_downloaded_release_audits_cover_legacy_and_previous_stable_baselines() 
         (ROOT / ".github/workflows/wheelhouse-release.yml").read_text(encoding="utf-8")
     )
     jobs = workflow["jobs"]
+    assert jobs["prestage-draft-updater-assets"]["outputs"]["upgrade_baselines"] == (
+        "${{ steps.upgrade-baselines.outputs.versions }}"
+    )
     for platform in ("macos", "windows"):
         audit = jobs[f"audit-downloaded-{platform}-release"]
-        assert audit["strategy"]["matrix"]["baseline-version"] == ["0.5.3", "0.5.4", "0.5.7"]
+        assert audit["strategy"]["matrix"]["baseline-version"] == (
+            "${{ fromJSON(needs.prestage-draft-updater-assets.outputs.upgrade_baselines) }}"
+        )
         assert audit["strategy"]["fail-fast"] is False
         assert audit["needs"] == "prestage-draft-updater-assets"
         updater_steps = [
@@ -738,6 +787,43 @@ def test_downloaded_release_audits_cover_legacy_and_previous_stable_baselines() 
         assert len(preservation) == 1
         assert "baseline" not in preservation[0]["run"].lower()
         assert "0.5.4" not in preservation[0]["run"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Draft prestaging runs in Bash on Ubuntu")
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        ("v0.5.3", []),
+        ("v0.5.7", ["0.5.3", "0.5.4"]),
+        ("v0.5.8rc1", ["0.5.3", "0.5.4", "0.5.7"]),
+        ("v0.5.8", ["0.5.3", "0.5.4", "0.5.7"]),
+        ("v0.5.9rc1", ["0.5.3", "0.5.4", "0.5.7", "0.5.8"]),
+        ("v0.5.10", ["0.5.3", "0.5.4", "0.5.7", "0.5.8"]),
+    ],
+)
+def test_draft_matrix_runs_only_genuine_upgrades(
+    tmp_path: Path, tag: str, expected: list[str],
+) -> None:
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/wheelhouse-release.yml").read_text(encoding="utf-8")
+    )
+    steps = workflow["jobs"]["prestage-draft-updater-assets"]["steps"]
+    selection = next(step for step in steps if step.get("id") == "upgrade-baselines")
+    output = tmp_path / "github-output"
+    result = subprocess.run(
+        ["bash", "-e", "-c", selection["run"]],
+        cwd=ROOT,
+        env={**os.environ, "TAG": tag, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    if not expected:
+        assert result.returncode != 0 and "No supported upgrade baseline" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    key, versions = output.read_text(encoding="utf-8").strip().split("=", 1)
+    assert key == "versions" and json.loads(versions) == expected
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Git executable mode is checked on POSIX hosts")
@@ -766,12 +852,12 @@ def test_macos_helpers_reject_unsupported_baseline_before_side_effects(
         timeout=10,
     )
     assert result.returncode == 2
-    assert "baseline version must be 0.5.3, 0.5.4, or 0.5.7" in result.stderr
+    assert "baseline version must be 0.5.3, 0.5.4, 0.5.7, or 0.5.8" in result.stderr
     assert not sandbox.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="macOS Bash helper validation runs on POSIX hosts")
-@pytest.mark.parametrize("baseline", [None, "0.5.3", "0.5.4", "0.5.7"])
+@pytest.mark.parametrize("baseline", [None, "0.5.3", "0.5.4", "0.5.7", "0.5.8"])
 def test_macos_download_selects_exact_official_baseline(
     tmp_path: Path, baseline: str | None
 ) -> None:
@@ -782,7 +868,7 @@ def test_macos_download_selects_exact_official_baseline(
     gh = fake_bin / "gh"
     gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$CAPTURED_ARGS"\nexit 41\n', encoding="utf-8")
     gh.chmod(0o755)
-    candidate = tmp_path / "candidate.dmg"
+    candidate = tmp_path / "OpenSquilla-0.5.9-rc1-mac-arm64.dmg"
     candidate.touch()
     arguments = [
         "bash",
@@ -818,9 +904,32 @@ def test_macos_download_selects_exact_official_baseline(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="macOS Bash helper validation runs on POSIX hosts")
-@pytest.mark.parametrize("candidate", ["0.5.3", "0.5.4", "0.5.5rc1"])
+@pytest.mark.parametrize("candidate", ["0.5.7", "0.5.8", "0.5.8-rc1"])
+def test_macos_replacement_rejects_same_version_and_downgrade(
+    tmp_path: Path, candidate: str,
+) -> None:
+    sandbox = tmp_path / "runner"
+    result = subprocess.run(
+        [
+            "bash", str(SCRIPTS / "verify-release-macos-upgrade.sh"),
+            str(tmp_path / f"OpenSquilla-{candidate}-mac-arm64.dmg"), "synthetic", "0.5.8",
+        ],
+        env={**os.environ, "RUNNER_TEMP": str(sandbox), "GITHUB_WORKSPACE": str(ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and "candidate must be newer" in result.stderr
+    assert not sandbox.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="macOS Bash helper validation runs on POSIX hosts")
+@pytest.mark.parametrize(
+    ("baseline", "candidate"),
+    [("0.5.4", "0.5.3"), ("0.5.4", "0.5.4"), ("0.5.4", "0.5.5rc1"), ("0.5.8", "0.5.8")],
+)
 def test_macos_real_updater_requires_newer_stable_than_selected_baseline(
-    tmp_path: Path, candidate: str
+    tmp_path: Path, baseline: str, candidate: str
 ) -> None:
     manifest = tmp_path / "channel.json"
     manifest.write_text(
@@ -834,7 +943,7 @@ def test_macos_real_updater_requires_newer_stable_than_selected_baseline(
             str(SCRIPTS / "verify-release-macos-real-update.sh"),
             str(manifest),
             "synthetic",
-            "0.5.4",
+            baseline,
         ],
         env={**os.environ, "RUNNER_TEMP": str(sandbox), "GITHUB_WORKSPACE": str(ROOT)},
         capture_output=True,
@@ -1120,7 +1229,7 @@ def _run_rehearsal_driver(
     )
 
 
-@pytest.mark.parametrize("baseline", [None, "0.5.3", "0.5.4", "0.5.7"])
+@pytest.mark.parametrize("baseline", [None, "0.5.3", "0.5.4", "0.5.7", "0.5.8"])
 @pytest.mark.ci_serial
 def test_rehearsal_driver_accepts_selected_baseline(
     rehearsal_driver: tuple[str, Path], baseline: str | None
@@ -1128,7 +1237,7 @@ def test_rehearsal_driver_accepts_selected_baseline(
     selected = baseline or "0.5.3"
     result = _run_rehearsal_driver(
         rehearsal_driver, baseline=baseline, installed=selected,
-        candidate="0.5.8" if selected == "0.5.7" else "0.5.5",
+        candidate="0.5.9",
     )
     assert result.returncode != 0  # The stub deliberately stops before downloading.
     assert f"DOWNLOAD_REACHED:{selected}" in result.stderr
@@ -1209,6 +1318,8 @@ def test_rehearsal_driver_rejects_mislabeled_official_baseline(
         ("0.5.4", "0.5.5rc1", "must be a canonical stable version"),
         ("0.5.7", "0.5.7", "candidate must be newer"),
         ("0.5.7", "0.5.6", "candidate must be newer"),
+        ("0.5.8", "0.5.8", "candidate must be newer"),
+        ("0.5.8", "0.5.7", "candidate must be newer"),
     ],
 )
 @pytest.mark.ci_serial
@@ -1497,7 +1608,7 @@ function Start-Process {
 $arguments = @{
   CandidateInstaller = $env:SYNTHETIC_CANDIDATE
   Label = 'version-regression'
-  BaselineVersion = '0.5.4'
+  BaselineVersion = $env:SYNTHETIC_BASELINE_VERSION
   InstallMode = $env:SYNTHETIC_INSTALL_MODE
 }
 if ($env:SYNTHETIC_MANIFEST) {
@@ -1535,6 +1646,7 @@ def _run_windows_upgrade_helper(
     install_mode: str = "custom",
     manifest: dict[str, object] | None = None,
     signature_failure: str = "",
+    baseline: str = "0.5.4",
     baseline_product_version: str = "0.5.4",
     wrong_default_root: bool = False,
     existing_default_root: bool = False,
@@ -1565,6 +1677,7 @@ def _run_windows_upgrade_helper(
             "SYNTHETIC_MANIFEST": str(manifest_path) if manifest is not None else "",
             "SYNTHETIC_SIGNATURE_ARGUMENTS": str(wrapper.parent / "signature-arguments.json"),
             "SYNTHETIC_SIGNATURE_FAILURE": signature_failure,
+            "SYNTHETIC_BASELINE_VERSION": baseline,
             "SYNTHETIC_BASELINE_PRODUCT_VERSION": baseline_product_version,
             "SYNTHETIC_USER_PROGRAMS": str(known_programs),
             "SYNTHETIC_WRONG_DEFAULT_ROOT": "1" if wrong_default_root else "",
@@ -1677,6 +1790,27 @@ def test_windows_upgrade_accepts_zero_revision_for_stable_pe_versions(
     _assert_windows_signature_arguments(
         windows_upgrade_harness, candidate="0.5.5", install_mode=install_mode
     )
+
+
+@pytest.mark.ci_serial
+@pytest.mark.parametrize("candidate", ["0.5.7", "0.5.8-rc1", "0.5.8", "0.5.9-rc1"])
+def test_windows_replacement_requires_newer_candidate_for_v058(
+    windows_upgrade_harness: tuple[str, Path], candidate: str,
+) -> None:
+    result = _run_windows_upgrade_helper(
+        windows_upgrade_harness,
+        candidate_name=f"OpenSquilla-{candidate}-win-x64.exe",
+        installed_version=candidate,
+        baseline="0.5.8",
+        baseline_product_version="0.5.8",
+    )
+    assert result.returncode != 0  # Synthetic replacement stops before launching the app.
+    if candidate == "0.5.9-rc1":
+        assert "POST_INSTALL_LAUNCH_REACHED" in result.stderr
+        assert "SYNTHETIC_INSTALLER_EXIT_ZERO:2" in result.stdout
+    else:
+        assert "candidate must be newer" in result.stderr
+        assert "BASELINE_DOWNLOAD_REACHED" not in result.stdout
 
 
 @pytest.mark.ci_serial
@@ -1846,3 +1980,60 @@ def test_windows_upgrade_rejects_manifest_candidate_mismatch_before_side_effects
     assert "manifest version does not match installer version 0.5.5" in result.stderr
     assert "BASELINE_DOWNLOAD_REACHED" not in result.stdout
     assert not (windows_upgrade_harness[1].parent / "runner").exists()
+
+
+def test_v058_fixture_has_fresh_startup_schema_and_pinned_ledger(tmp_path, monkeypatch):
+    from opensquilla.persistence.migrator import apply_pending
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import upgrade_baseline as baseline
+
+    spec = baseline.manifest_v058()
+    assert spec["source_sha"] == "e41d20356bf41053f5c3f65aa95ca537ccc2d6dc"
+    assert spec["baseline_version"] == "0.5.8"
+    assert len(spec["ledger"]) == len(spec["migration_files"]) == 51
+    assert baseline.manifest()["ledger"].items() <= spec["ledger"].items()
+    for name, digest in spec["migration_files"].items():
+        source = (ROOT / "migrations" / name).read_text(encoding="utf-8")
+        assert hashlib.sha256(source.encode()).hexdigest() == digest
+
+    path = tmp_path / "sessions.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(baseline.schema_sql_v058())
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert db.execute("SELECT COUNT(*) FROM transcript_entries").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM _yoyo_log").fetchone() == (51,)
+        assert db.execute(
+            "SELECT COUNT(*) FROM _yoyo_log WHERE username IS NOT NULL "
+            "OR hostname IS NOT NULL OR created_at_utc IS NOT NULL"
+        ).fetchone() == (0,)
+        # A fresh start installs execution_workspace before agent_id. An
+        # upgraded v0.5.4 database appends it to the end of the table.
+        columns = [row[1] for row in db.execute("PRAGMA table_info(sessions)")]
+        assert columns.index("execution_workspace") < columns.index("agent_id")
+        objects = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
+        assert {
+            "transcript_fts", "transcript_fts_ai", "compacted_transcript_entries",
+            "usage_attribution_runs", "artifact_office_materializations",
+            "plan_presentations", "retired_meta_skill_runs",
+        } <= objects
+        assert "meta_skill_runs" not in objects
+    assert baseline.verify_ledger_v058(path, exact=True) == spec["ledger"]
+    candidate = {p.stem for p in (ROOT / "migrations").glob("V*.py")}
+    assert set(apply_pending(str(path), ROOT / "migrations")) == candidate - spec["ledger"].keys()
+    assert set(baseline.verify_ledger_v058(path)) == candidate
+    assert apply_pending(str(path), ROOT / "migrations") == []
+
+
+def test_v058_fixture_rejects_modified_delta(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import upgrade_baseline as baseline
+
+    fixture = tmp_path / "altered"
+    shutil.copytree(baseline.FIXTURE_V058, fixture)
+    monkeypatch.setattr(baseline, "FIXTURE_V058", fixture)
+    with (fixture / "sessions.delta.sql").open("a", encoding="utf-8") as delta:
+        delta.write("CREATE TABLE unexpected(value TEXT);\n")
+    with pytest.raises(ValueError, match="SQL digest mismatch"):
+        baseline.schema_sql_v058()

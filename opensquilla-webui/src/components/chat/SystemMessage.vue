@@ -4,6 +4,7 @@
     <span v-if="errorText" class="msg-error__text">{{ errorText }}</span>
     <span v-if="httpStatus !== undefined" class="msg-error__http">{{ t('chat.httpStatus', { status: httpStatus }) }}</span>
     <span v-if="hasPartialAnswer" class="msg-error__note">{{ t('chat.partialFailureNote') }}</span>
+    <span v-if="requestSummary" class="msg-error__request">{{ requestSummary }}</span>
     <span v-if="usageSummary" class="msg-error__usage">{{ usageSummary }}</span>
     <span v-if="settingsTarget || showResume || showRetry" class="msg-error__actions">
       <RouterLink v-if="settingsTarget" class="msg-error__action"
@@ -59,7 +60,7 @@ import {
   isUsageAccountingBarrierMessage,
 } from '@/utils/chat/usageAccountingFailure'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const props = defineProps<{
   message: ChatRenderedMessage
@@ -111,6 +112,22 @@ const errorText = computed(() => localizedChatErrorMessage(
 const httpStatus = computed(() => {
   if (['timeout', 'cancelled', 'abandoned', 'interrupted', 'succeeded', 'completed'].includes(props.message.turnOutcome?.status || '')) return undefined
   return providerHttpStatus(props.message.turnOutcome?.httpStatus)
+})
+const requestSummary = computed(() => {
+  const outcome = props.message.turnOutcome
+  const observed = outcome?.requestDiagnostics
+  if (!observed || !['failed', 'timeout'].includes(outcome.status)
+    || (props.message.turnId && props.message.turnId !== outcome.turnId)) return ''
+  const { elapsedMs, phase, retries } = observed
+  const elapsed = new Intl.NumberFormat(locale.value, {
+    style: 'unit', unit: elapsedMs < 1000 ? 'millisecond' : 'second', maximumFractionDigits: 1,
+  }).format(elapsedMs < 1000 ? elapsedMs : elapsedMs / 1000)
+  const parts = [
+    t(`chat.requestDiagnostics.${phase}`),
+    t('chat.requestDiagnostics.total', { elapsed }),
+  ]
+  if (retries > 0) parts.push(t('chat.requestDiagnostics.retries', retries))
+  return parts.join(' · ')
 })
 const errorRole = computed(() => props.message.restoredFromHistory ? undefined : [
   'chat.errorMessage.stopped', 'chat.errorMessage.interrupted',
@@ -252,6 +269,11 @@ const timeFull = computed(() => fullTime(props.message.ts))
   margin-inline-start: 0.5rem;
 }
 
+.msg-error__request {
+  display: block;
+}
+
+.msg-error__request,
 .msg-error__usage {
   color: var(--text-dim);
   font-size: var(--fs-xs);

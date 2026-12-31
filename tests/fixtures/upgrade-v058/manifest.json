@@ -1,0 +1,43 @@
+{
+  "baseline_version": "0.5.8",
+  "source_sha": "e41d20356bf41053f5c3f65aa95ca537ccc2d6dc",
+  "base_sql_sha256": "ea57bd3bae2c0ff1e254e293338ba378c2de129a39964250ae3ddd0de3966132",
+  "storage_source_sha256": "281ea392b43d2154fa05b5c5c40292e879d5465a053d073df59743bec914a744",
+  "migrator_source_sha256": "d7a3d1394d87953f21e037eb98bb395d9560cc2f2a1afafbfbd33ba2c96d9f33",
+  "sql_sha256": "ba93880a58effcaff644d3ac21e706c4c30de1a5367fe1f584dbbc54383c3af8",
+  "replaced_tables": [
+    "meta_control_intents",
+    "meta_launch_discard_tombstones",
+    "meta_launch_drafts",
+    "meta_skill_run_steps",
+    "meta_skill_runs",
+    "session_goals",
+    "sessions",
+    "transcript_entries",
+    "usage_events"
+  ],
+  "migration_files": {
+    "V041__retire_html_editor.py": "df44097234fa9e33d261a30f61e4ec48bc9a2b560d7beee2fd8cc5aa92ba8225",
+    "V042__assistant_replay.py": "9ce77f5f72255e4afc5469961943c5fbaeb0ee831fac662f736aa0e7b1719fd1",
+    "V043__session_execution_workspace.py": "ed087b1afb5ba4480a4e8808ed071dd7c0d1f6e0c75f07bcb0017aa7ff1531df",
+    "V044__retire_legacy_memory_flush.py": "574134569e39b9b7ac85c4b9cadab90deb69274f189ad98cab561c303249dcca",
+    "V045__goal_runtime_accounting.py": "a8aafae1f0d2d2b345ca0ecd57b0639e93d772027f20c8bca18f6c5fc865d364",
+    "V046__plan_presentation.py": "a73d3b175d78b1d904ea3f53341ecdc9abcf18aadf1623ef2297274fd5f64dc6",
+    "V047__retire_product_modes.py": "0f9625b802c7edb815519cbb9724e0d2063ac9ea0adc3f8241864021cf1271c6",
+    "V048__office_materializations.py": "82bfbce2a35856e2b759decb26be2d3642eb0394b5ffaa9d13021693f68a4fd6",
+    "V049__usage_metering_settlements.py": "ac5e077108eab5f9626206495fac04eb2e258533d91b7e4901b24db19f9333f7",
+    "V050__usage_task_attribution.py": "00ceb368fdc525eb610ac9c597d23856ea61bcaf73c27dca3dd17b1cf029205f"
+  },
+  "ledger": {
+    "V041__retire_html_editor": "efc2f635e1ca985ccbb472db49782031561de95527399ae8846027adced65cf0",
+    "V042__assistant_replay": "0ef9371614a6800ee6480199af8e3f1b530b779b134d0b6be4ef31b8b43057f6",
+    "V043__session_execution_workspace": "0d2ff8b537563abad52168cfce131e34265c305df55fd0aa963a299161869f22",
+    "V044__retire_legacy_memory_flush": "c3689d9c8889ac3e05baf40e38feb4794c66dc3d092b3d0756cfec34501b9f67",
+    "V045__goal_runtime_accounting": "a54c31a08ede7e466fbdaf0cc46d1841b868834fbd95cc75b988d359eef4ee7d",
+    "V046__plan_presentation": "f5f53dd40843149971a6409d990bdd24d42e82c4e769dd31ca3371f32e6f3ef3",
+    "V047__retire_product_modes": "5f062ca3e463f98d75524c38e9b79bc69c667079ccebe7d44defa0454a06a658",
+    "V048__office_materializations": "3e751d69491114984f55f67db23a8cb7b987fec43a911b5d6b23ce9d1f229a24",
+    "V049__usage_metering_settlements": "0579e822e805b0bdb1c855ca4ca73813288f7ab6f0290b0dc456eab358471484",
+    "V050__usage_task_attribution": "dd1ec9d58e77c57a747e81ca6028fad1878d340396da1c368a546cc0fd68b259"
+  }
+}

@@ -57,6 +57,7 @@ from opensquilla.gateway.shutdown import ShutdownRequest
 from opensquilla.gateway.terminal_activity import (
     is_usage_accounting_barrier,
     safe_primary_user_message_id,
+    safe_request_diagnostics,
     safe_retry_after_ms,
     terminal_activity_snapshot,
     usage_barrier_replay_proof,
@@ -88,6 +89,7 @@ log = structlog.get_logger(__name__)
 
 _TERMINAL_DETAIL_KEYS = frozenset({
     "activity_snapshot", "applied_steer_evidence", "cancellation", "turn_outcome",
+    "request_diagnostics",
     "terminal_assistant_message_content", "terminal_assistant_message_id",
     "usage_call_index", "no_prior_provider_dispatch", "replay_safe", "retry_after_ms",
     "subagent_group_outcome", "runtime_partial_failure_disclosure_required",
@@ -914,6 +916,7 @@ class _RuntimeTask:
     fresh_user_session: bool = False
     terminal_assistant_message_id: str | None = None
     terminal_assistant_message_content: str | None = None
+    request_diagnostics: dict[str, Any] | None = None
     stream_event_sink: TaskStreamEventSink | None = None
     finalizer_completed: bool = False
     accepted_config: Any | None = None
@@ -5167,6 +5170,9 @@ class TaskRuntime:
                 promote_pending_steers=True,
             )
         except TimeoutError as exc:
+            task.request_diagnostics = safe_request_diagnostics(
+                getattr(exc, "request_diagnostics", None)
+            )
             _emit_metric(
                 "turn_cancellations_total",
                 value=1,
@@ -5212,6 +5218,9 @@ class TaskRuntime:
                 )
                 return
             terminal_reason = str(getattr(exc, "terminal_reason", None) or "error")
+            task.request_diagnostics = safe_request_diagnostics(
+                getattr(exc, "request_diagnostics", None)
+            )
             failure_kind = str(getattr(exc, "failure_kind", None) or "") or None
             http_status = safe_http_status(getattr(exc, "http_status", None))
             status = (
@@ -7478,6 +7487,8 @@ class TaskRuntime:
                         turn_outcome["error_id"] = error_id
                 if safe_http_status(http_status) is not None:
                     payload["http_status"] = http_status
+                if task.request_diagnostics is not None:
+                    payload["request_diagnostics"] = dict(task.request_diagnostics)
                 payload["code"] = error_class or terminal_reason
                 payload["turn_outcome"] = {
                     **turn_outcome,
@@ -8145,6 +8156,11 @@ class TaskRuntime:
             details["cancellation"] = cancellation
         details.pop("cancellation_requested", None)
         details.pop("activation_invalidation", None)
+        details.pop("request_diagnostics", None)
+        if task.request_diagnostics is not None and status in (
+            AgentTaskStatus.FAILED, AgentTaskStatus.TIMEOUT,
+        ):
+            details["request_diagnostics"] = dict(task.request_diagnostics)
         if status == AgentTaskStatus.SUCCEEDED:
             turn_outcome = completed_outcome().to_dict()
             details["turn_outcome"] = turn_outcome

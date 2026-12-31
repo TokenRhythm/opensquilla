@@ -1943,6 +1943,13 @@ def _task_summary(row: Any) -> dict[str, Any]:
 
 
 def _normalize_terminal_event_payload(event_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if "request_diagnostics" in payload:
+        from opensquilla.gateway.terminal_activity import safe_request_diagnostics
+
+        payload = dict(payload)
+        diagnostics = safe_request_diagnostics(payload.pop("request_diagnostics"))
+        if diagnostics and event_name in {"session.event.error", "task.failed", "task.timeout"}:
+            payload["request_diagnostics"] = diagnostics
     if event_name != "session.event.error":
         return payload
 
@@ -2028,6 +2035,7 @@ def _normalize_terminal_event_payload(event_name: str, payload: dict[str, Any]) 
         # omission would let a later pass trust the surviving top-level id.
         outcome["error_id"] = None
     sensitive_provider_fields = {
+        "preparation_failed",
         "provider_error_message",
         "provider_response_body",
         "raw_error_body",

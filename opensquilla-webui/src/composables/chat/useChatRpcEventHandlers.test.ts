@@ -605,12 +605,16 @@ describe('live tool result actions', () => {
       terminal_reason: 'timeout', terminal_message: 'The task timed out before it could finish.',
       turn_outcome: { failure_kind: 'transport_transient', error_id: 'abcdef01', kind: 'interrupted' },
     }
+    const diagnostics = { phase: 'streaming', elapsed_ms: 45100, retries: 2 }
     try {
-      h.api.handlers.onWireEventFixture(first!, { ...payload, stream_seq: 1 })
+      h.api.handlers.onWireEventFixture(first!, { ...payload, stream_seq: 1, request_diagnostics: diagnostics })
       h.stream.isStreaming.value = false
       h.api.handlers.onWireEventFixture(second!, { ...payload, stream_seq: 2 })
       expect(h.messages.value.filter(message => message.role === 'error')).toHaveLength(1)
-      expect(h.messages.value.find(message => message.role === 'error')?.turnOutcome?.status).toBe('timeout')
+      expect(h.messages.value.find(message => message.role === 'error')?.turnOutcome).toMatchObject({
+        status: 'timeout', errorId: 'abcdef01',
+        requestDiagnostics: { phase: 'streaming', elapsedMs: 45100, retries: 2 },
+      })
       expect(h.messages.value.find(message => message.role === 'assistant')?.turnOutcome?.status).toBe('timeout')
       expect(h.applySessionRunState.mock.lastCall?.[0].run_status).toBe('timeout')
       expect(h.stream.endStreaming).toHaveBeenCalledOnce()
@@ -648,6 +652,7 @@ describe('live tool result actions', () => {
       key: h.sessionKey.value, task_id: 'provider-turn', turn_id: 'provider-turn', code: '429',
       terminal_message: 'Safe provider error',
       turn_outcome: { failure_kind: 'rate_limited', error_id: 'abcdef01', kind: 'failed' },
+      request_diagnostics: { phase: 'retry_wait', elapsed_ms: 8300, retries: 1 },
     }
     try {
       h.api.handlers.onWireEventFixture(first!, { ...payload, stream_seq: 1 })
@@ -656,6 +661,7 @@ describe('live tool result actions', () => {
       expect(h.messages.value.filter(message => message.role === 'error')).toHaveLength(1)
       expect(h.messages.value.find(message => message.role === 'error')?.turnOutcome).toMatchObject({
         turnId: 'provider-turn', failureKind: 'rate_limited', errorId: 'abcdef01', status: 'failed',
+        requestDiagnostics: { phase: 'retry_wait', elapsedMs: 8300, retries: 1 },
       })
       expect(h.messages.value.find(message => message.role === 'assistant')?.text).toBe('Partial answer')
       expect(h.stream.endStreaming).toHaveBeenCalledOnce()

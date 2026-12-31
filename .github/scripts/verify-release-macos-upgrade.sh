@@ -7,16 +7,35 @@ if [[ "$#" -lt 2 || "$#" -gt 3 ]]; then
 fi
 
 baseline_version="${3-0.5.3}"
-if [[ "${baseline_version}" != "0.5.3" && "${baseline_version}" != "0.5.4" && "${baseline_version}" != "0.5.7" ]]; then
-  echo "baseline version must be 0.5.3, 0.5.4, or 0.5.7" >&2
-  exit 2
-fi
+case "${baseline_version}" in
+  0.5.3|0.5.4|0.5.7|0.5.8) ;;
+  *) echo "baseline version must be 0.5.3, 0.5.4, 0.5.7, or 0.5.8" >&2; exit 2 ;;
+esac
 candidate_dmg="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 label="$2"
 if [[ ! "${label}" =~ ^[A-Za-z0-9._-]{1,80}$ ]]; then
   echo "label must contain only ASCII letters, digits, dot, underscore, or dash" >&2
   exit 2
 fi
+
+expected_version="$(python3 - "${candidate_dmg}" "${baseline_version}" <<'PY'
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.environ["GITHUB_WORKSPACE"])
+from scripts.release_channel_manifest import parse_app_version
+
+match = re.fullmatch(r"OpenSquilla-(.+)-mac-arm64[.]dmg", Path(sys.argv[1]).name)
+if not match:
+    raise SystemExit("Expected a versioned OpenSquilla macOS installer")
+candidate = parse_app_version(match[1])
+if candidate <= parse_app_version(sys.argv[2]):
+    raise SystemExit("The candidate must be newer than the upgrade baseline")
+print(candidate.app_version)
+PY
+)"
 
 sandbox="${RUNNER_TEMP}/opensquilla-release-preservation-${label}-${baseline_version}"
 old_dir="${sandbox}/v${baseline_version}"
@@ -64,9 +83,12 @@ else
 fi
 
 python "${probe}" seed --home "${profile}" --label "${label}" \
-  --external-root "${external_sentinels}"
+  --external-root "${external_sentinels}" --baseline-version "${baseline_version}"
 
 hdiutil attach -nobrowse -readonly -mountpoint "${candidate_mount}" "${candidate_dmg}"
+candidate_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+  "${candidate_mount}/OpenSquilla.app/Contents/Info.plist")"
+test "${candidate_version}" = "${expected_version}"
 mv "${install_root}/OpenSquilla.app" "${install_root}/OpenSquilla.v${baseline_version}.app"
 ditto "${candidate_mount}/OpenSquilla.app" "${install_root}/OpenSquilla.app"
 hdiutil detach "${candidate_mount}" -quiet
@@ -75,7 +97,7 @@ test ! -e "${candidate_runtime}/developer"
 test -f "${candidate_runtime}/runtime-manifest.json"
 test -f "${candidate_runtime}/runtime-pack-catalog.json"
 python "${probe}" verify --home "${profile}" --label "${label}" \
-  --external-root "${external_sentinels}"
+  --external-root "${external_sentinels}" --baseline-version "${baseline_version}"
 
 app_binary="${install_root}/OpenSquilla.app/Contents/MacOS/OpenSquilla"
 test -x "${app_binary}"
@@ -117,7 +139,7 @@ assert len(configured_state) == 1, report
 assert Path(configured_state[0]["path"]).resolve() == home / "state", report
 PY
 python "${probe}" verify --home "${profile}" --label "${label}" \
-  --external-root "${external_sentinels}"
+  --external-root "${external_sentinels}" --baseline-version "${baseline_version}"
 
 python - "${install_root}/OpenSquilla.app" "${install_root}/OpenSquilla.v${baseline_version}.app" <<'PY'
 import shutil
@@ -129,4 +151,4 @@ PY
 test ! -e "${install_root}/OpenSquilla.app"
 test ! -e "${install_root}/OpenSquilla.v${baseline_version}.app"
 python "${probe}" verify --home "${profile}" --label "${label}" \
-  --external-root "${external_sentinels}"
+  --external-root "${external_sentinels}" --baseline-version "${baseline_version}"

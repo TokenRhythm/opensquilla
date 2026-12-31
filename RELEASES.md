@@ -124,9 +124,11 @@ prefix, versioned paths, `latest/` aliases, or `channels/` manifests. OSS
 promotion remains downstream of the canonical GitHub Release and must preserve
 the legacy v1 `releaseUrl` in generated manifests.
 
-Before publishing a final release after the transfer, the official 0.5.3 and
-0.5.4 baselines and the previous stable release (0.5.7 for this release) must
-pass the Draft upgrade audits on macOS and Windows.
+Before publishing a final release, run the Draft upgrade audits on macOS and
+Windows from every older official baseline in the matrix (0.5.3, 0.5.4,
+0.5.7, and 0.5.8). The candidate tag determines which baselines are older.
+For example, a 0.5.8 Draft uses the first three, while 0.5.9 uses all four.
+Windows covers both default and custom installation paths.
 Pre-stage immutable assets for those audits, publish only after they pass, and
 advance the moving OSS channels last. An RC must be tested through an in-place
 installer replacement: installed stable builds cannot discover a prerelease as

@@ -2700,12 +2700,25 @@ try {
         && !reentrantReplacementContents.isDestroyed()
         && reentrantReplacementContents.getURL().endsWith('/terminal-replacement')
       )
-      await manager.destroySurface('browser:terminal-reentry')
+      const closedReplacement = await manager.destroySurface('browser:terminal-reentry')
+      if (!closedReplacement.ok) throw new Error('Closing the terminal re-entry replacement failed.')
+
+      // A destroyed renderer leaves the surface map before its session finishes
+      // clearing storage. Both the original and replacement can still hold slots.
+      const browserReservationPhases = () => manager.resourceBudget.snapshot()
+        .filter(entry => entry.kind === 'browser')
+        .map(entry => entry.phase)
+      await waitFor(
+        () => browserReservationPhases().length === 0,
+        'browser reservations to drain before the capacity check',
+        10_000,
+        () => ({ reservations: browserReservationPhases(), surfaces: manager.surfaces.size }),
+      )
 
       const capacityResults = []
       let firstCapacityContents
       for (let index = 0; index < 9; index += 1) {
-        capacityResults.push(await manager.createSurface({
+        const admission = await manager.createSurface({
           version: 2,
           surfaceId: `browser:capacity-${index}`,
           kind: 'url-preview',
@@ -2713,7 +2726,15 @@ try {
             url: `${fixture.loopbackOrigin}/capacity-${index}`,
             scopeId: `synthetic:capacity-${index}`,
           },
-        }))
+        })
+        // Keep page URLs, session IDs and native error messages out of CI diagnostics.
+        capacityResults.push(admission.ok ? 'opened'
+          : admission.code === 'RESOURCE_LIMIT' ? 'RESOURCE_LIMIT' : 'failed')
+        if (index < 8 && !admission.ok) {
+          throw new Error(`Preview ${index + 1} failed admission. Diagnostics: ${JSON.stringify({
+            admissions: capacityResults, reservations: browserReservationPhases(),
+          })}`)
+        }
         if (index === 0) {
           firstCapacityContents = view('browser:capacity-0').webContents
           await firstCapacityContents.executeJavaScript(`
@@ -2727,6 +2748,7 @@ try {
         }
       }
       const liveSurfaceCountAfterOpen = manager.surfaces.size
+      const reservationPhasesAfterOpen = browserReservationPhases()
       const capacitySessions = new Set(
         [...manager.surfaces.values()].map(record => record.previewSession),
       ).size
@@ -2945,6 +2967,7 @@ try {
         reentrantReplacementHealthy,
         reentrantTerminalEventCount,
         capacityResults,
+        reservationPhasesAfterOpen,
         capacityReuse,
         capacitySessions,
         capacityFirstPageState,
@@ -3528,10 +3551,12 @@ try {
   assert.equal(
     result.liveSurfaceCountAfterOpen,
     8,
-    'rejecting new previews beyond eight must retain every existing surface',
+    `rejecting new previews beyond eight must retain every existing surface. Diagnostics: ${JSON.stringify({
+      admissions: result.capacityResults, reservations: result.reservationPhasesAfterOpen,
+    })}`,
   )
-  assert.equal(result.capacityResults.slice(0, 8).every(entry => entry.ok), true)
-  assert.equal(result.capacityResults[8].code, 'RESOURCE_LIMIT', 'the ninth preview must not allocate a renderer')
+  assert.equal(result.capacityResults.slice(0, 8).every(entry => entry === 'opened'), true)
+  assert.equal(result.capacityResults[8], 'RESOURCE_LIMIT', 'the ninth preview must not allocate a renderer')
   assert.equal(result.capacitySessions, 8, 'each retained preview must remain isolated')
   assert.deepEqual(result.capacityFirstPageState, { state: 'retained', draft: 'unsaved draft' },
     'opening more previews must preserve existing page state and unsaved input')

@@ -342,6 +342,9 @@ class ErrorEvent:
     replay_safe: bool | None = None
     model_capacity: dict[str, Any] | None = None
     http_status: int | None = None
+    # Local presentation evidence only. Never use it to grant replay or
+    # infer that the turn had no other external effects.
+    preparation_failed: bool = field(default=False, init=False, compare=False, repr=False)
 
 
 @dataclass
@@ -461,6 +464,10 @@ class DoneEvent:
 
 def public_agent_event_payload(event: Any) -> dict[str, Any]:
     """Serialize an event without copying private provider continuation state."""
+    if isinstance(event, ErrorEvent):
+        payload = asdict(event)
+        payload.pop("preparation_failed", None)
+        return payload
     if isinstance(event, DoneEvent):
         payload = asdict(replace(event, assistant_replay=None))
         payload.pop("assistant_replay", None)

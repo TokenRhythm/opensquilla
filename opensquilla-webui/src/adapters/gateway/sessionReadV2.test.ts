@@ -31,6 +31,18 @@ async function read(reference: Partial<ContentRef>) {
 }
 
 describe('v2 content read identity', () => {
+  it('carries observed request diagnostics on the matching paginated turn', async () => {
+    const diagnostics = { phase: 'streaming', elapsed_ms: 1000, retries: 0 }
+    const value = { ...result(), turn_outcomes: [
+      { turn_id: 'turn-1', status: 'timeout', outcome: { kind: 'failed' }, request_diagnostics: diagnostics },
+      { turn_id: 'turn-2', status: 'failed', outcome: { kind: 'failed' } },
+    ] }
+    const page = await requestV2SessionHistory({ generation: 1, request: vi.fn().mockResolvedValue(value) },
+      'key', { direction: 'latest', limit: 10, signal: new AbortController().signal }, 1)
+    expect(page.turnOutcomes[0]?.additional.request_diagnostics).toEqual(diagnostics)
+    expect(page.turnOutcomes[1]?.additional).not.toHaveProperty('request_diagnostics')
+  })
+
   it.each(['display', 'raw'] as const)('only preserves a pending %s identity for semantic reads', async view => {
     const value = result()
     const item = value.items[0]!

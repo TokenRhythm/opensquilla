@@ -416,6 +416,7 @@ function node {
         $marker.userDataDir -cne $options.UserDataDir -or
         $marker.executablePath -cne $global:TargetExecutable -or
         $marker.expectedVersion -cne '0.5.7' -or
+        $marker.baselineVersion -cne $options.BaselineVersion -or
         $marker.sourceSha -cne $options.CandidateSourceSha -or
         $marker.externalSentinelsDir -cne (Join-Path $options.EvidenceRoot 'external-sentinels')) {
       throw 'Retained marker does not bind this installed B and retained profile.'

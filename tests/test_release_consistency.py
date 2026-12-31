@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -366,20 +367,22 @@ def test_release_profile_config_diagnostics_omit_values(
     assert parsed["actual_text_sha256"] != parsed["expected_text_sha256"]
 
 
-@pytest.mark.parametrize("version", ["0.5.3", "0.5.4", "0.5.7"])
+@pytest.mark.parametrize("version", ["0.5.3", "0.5.4", "0.5.7", "0.5.8"])
 @pytest.mark.parametrize("started", [False, True])
 def test_upgrade_config_snapshot_preserves_known_old_startup_only(
-    tmp_path: Path, version: str, started: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, started: bool,
 ) -> None:
+    monkeypatch.syspath_prepend(str(Path(".github/scripts").resolve()))
     probe = runpy.run_path(".github/scripts/verify-release-profile-preservation.py")
     home = tmp_path / "profile"
     label = "upgrade-baseline"
-    probe["seed_profile"](home, label)
+    probe["seed_profile"](home, label, baseline_version=version)
     config = probe["_config_text"](home, label)
     if started:
         config = probe["_runtime_config_text"](home)
-        if version == "0.5.7":
+        if version in {"0.5.7", "0.5.8"}:
             config = config.replace("config_version = 1", "config_version = 2")
+        assert probe["_runtime_config_text"](home, baseline_version=version) == config
         if version == "0.5.4":
             config += '\n[sandbox]\nrun_mode = "full"\n'
     (home / "config.toml").write_text(config, encoding="utf-8")
@@ -436,6 +439,7 @@ def test_upgrade_baseline_rejects_protected_mutations(
         probe["_upgrade_config_baseline"](home, label, snapshot, "0.5.4")
 
 
+@pytest.mark.parametrize("version", ["0.5.7", "0.5.8"])
 @pytest.mark.parametrize("mutation", [
     ("config_version = 2", "config_version = 1"),
     ("config_version = 2", "config_version = 3"),
@@ -444,7 +448,7 @@ def test_upgrade_baseline_rejects_protected_mutations(
     ("enabled = false", "enabled = true"),
 ])
 def test_previous_stable_baseline_rejects_protected_startup_mutations(
-    tmp_path: Path, mutation: tuple[str, str],
+    tmp_path: Path, mutation: tuple[str, str], version: str,
 ) -> None:
     probe = runpy.run_path(".github/scripts/verify-release-profile-preservation.py")
     home = tmp_path / "profile"
@@ -454,11 +458,11 @@ def test_previous_stable_baseline_rejects_protected_startup_mutations(
     )
     snapshot = tmp_path / "baseline.json"
     snapshot.write_text(json.dumps({
-        "baselineVersion": "0.5.7", "config": original.replace(*mutation),
+        "baselineVersion": version, "config": original.replace(*mutation),
     }))
 
     with pytest.raises(AssertionError, match="protected config"):
-        probe["_upgrade_config_baseline"](home, label, snapshot, "0.5.7")
+        probe["_upgrade_config_baseline"](home, label, snapshot, version)
 
 
 def test_downloaded_upgrade_audits_upload_failure_diagnostics_only() -> None:
@@ -527,6 +531,32 @@ def test_signed_retained_preservation_accepts_only_exact_seed_or_migration(
         argv[2] = "verify-runtime" if variant == "seed" else "verify"
         legacy = subprocess.run(argv, capture_output=True, text=True, check=False)
         assert legacy.returncode == 1
+
+
+def test_signed_v058_profile_requires_config_v2_and_history_after_upgrade(tmp_path: Path) -> None:
+    script = Path(".github/scripts/verify-release-profile-preservation.py")
+    home = tmp_path / "profile"
+    args = ["--home", str(home), "--label", "v058", "--baseline-version", "0.5.8"]
+    subprocess.run([sys.executable, str(script), "seed-signed-retained", *args], check=True)
+    verify = [sys.executable, str(script), "verify-signed-retained", *args]
+    subprocess.run(verify, check=True)
+
+    config = home / "config.toml"
+    runtime = runpy.run_path(str(script))["_runtime_config_text"]
+    config.write_text(runtime(home, signed_retained=True), encoding="utf-8")
+    invalid = subprocess.run(verify, capture_output=True, text=True)
+    assert invalid.returncode == 1 and "config.toml changed" in invalid.stderr
+    config.write_text(
+        runtime(home, signed_retained=True, baseline_version="0.5.8"), encoding="utf-8",
+    )
+    subprocess.run(verify, check=True)
+    migration_id = "V050__usage_task_attribution"
+    with closing(sqlite3.connect(home / "state/sessions.db")) as db:
+        assert db.execute("SELECT count(*) FROM _yoyo_migration").fetchone() == (51,)
+        db.execute("DELETE FROM _yoyo_migration WHERE migration_id = ?", (migration_id,))
+        db.commit()
+    incomplete = subprocess.run(verify, capture_output=True, text=True)
+    assert incomplete.returncode == 1 and migration_id in incomplete.stderr
 
 
 def test_release_profile_preservation_probe_covers_identity_config_and_chat_db(

@@ -461,12 +461,18 @@ jobs:
       # runs. The audit waits for this run/attempt's verified immutable candidate
       # on that same VM before injecting faults or starting an upgrade.
       matrix:
-        # PR smoke: four cases. Installer/migration changes, fail-closed plans,
-        # nightly and standalone manual runs retain all fourteen cases.
+        # Always cover the current stable profile and fresh installs on both
+        # paths. Full runs also keep the legacy read-lock and long-path cases.
         baseline: ${{ fromJSON(inputs.acceptance_profile == 'smoke' && '["0.5.4"]' || '["0.5.3","0.5.4"]') }}
         install-path: [default, custom]
         scenario: ${{ fromJSON(inputs.acceptance_profile == 'smoke' && '["baseline"]' || '["baseline","readlock","longpath"]') }}
         include:
+          - baseline: 0.5.8
+            install-path: default
+            scenario: baseline
+          - baseline: 0.5.8
+            install-path: custom
+            scenario: baseline
           - baseline: fresh
             install-path: default
             scenario: fresh

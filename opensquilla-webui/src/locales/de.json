@@ -4148,6 +4148,14 @@
       "retryUsageReplay": "Erneut versuchen"
     },
     "partialFailureNote": "Teilergebnisse wurden beibehalten.",
+    "requestDiagnostics": {
+      "pre_dispatch": "Fehler beim Vorbereiten der Modellanfrage",
+      "waiting_output": "Keine Modellausgabe erhalten",
+      "streaming": "Modellausgabe unterbrochen",
+      "retry_wait": "Warten auf erneuten Versuch unterbrochen",
+      "total": "Insgesamt {elapsed}",
+      "retries": "Ein erneuter Versuch | {count} erneute Versuche"
+    },
     "providerFailure": {
       "rate_limited": "Der Modellanbieter begrenzt die Anfragerate. Versuchen Sie es später erneut.",
       "provider_overloaded": "Der Modellanbieter ist vorübergehend ausgelastet. Versuchen Sie es später erneut.",

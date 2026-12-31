@@ -61,6 +61,17 @@ def test_normalized_error_payload_keys_are_frozen() -> None:
     assert set(normalized) == NORMALIZED_ERROR_KEYS
 
 
+def test_request_diagnostics_are_optional_and_preparation_evidence_stays_private() -> None:
+    diagnostics = {"phase": "pre_dispatch", "elapsed_ms": 123, "retries": 0}
+    payload = {
+        **_synthetic_error_payload(), "preparation_failed": True,
+        "request_diagnostics": diagnostics,
+    }
+    normalized = _normalize_terminal_event_payload("session.event.error", payload)
+    assert set(normalized) == NORMALIZED_ERROR_KEYS | {"request_diagnostics"}
+    assert normalized["request_diagnostics"] == diagnostics
+
+
 def test_normalized_error_payload_preserves_explicit_model_capacity() -> None:
     capacity = {
         "provider": "custom",

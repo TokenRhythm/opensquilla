@@ -320,6 +320,48 @@ describe('SystemMessage runtime errors', () => {
     app.unmount()
   })
 
+  it.each(['en', 'zh-Hans', 'de', 'es', 'fr', 'ja'] as const)('localizes one observed request summary in %s', async locale => {
+    await loadLocaleMessages(locale)
+    i18n.global.locale.value = locale
+    const { app, el, setMessage } = await mountMsg(errorMessage())
+    try {
+      expect(el.querySelector('.msg-error__request')).toBeNull()
+      for (const phase of ['pre_dispatch', 'waiting_output', 'streaming', 'retry_wait'] as const) {
+        const retries = phase === 'pre_dispatch' ? 0 : phase === 'retry_wait' ? 2 : 1
+        setMessage(errorMessage({
+          turnId: 't', restoredFromHistory: phase === 'streaming',
+          turnOutcome: normalizeTurnOutcome({
+            turn_id: 't', status: 'timeout', failure_kind: 'transport_transient', error_id: 'abcdef01',
+            request_diagnostics: { phase, elapsed_ms: retries ? 12500 : 0, retries },
+          }),
+        }))
+        await nextTick()
+        const summary = el.querySelector('.msg-error__request')?.textContent
+        expect(el.querySelectorAll('.msg-error__request')).toHaveLength(1)
+        expect(el.querySelector('.msg-error__text')?.textContent).toBe(i18n.global.t('chat.errorMessage.timeout'))
+        expect(summary).toContain(i18n.global.t(`chat.requestDiagnostics.${phase}`))
+        expect(summary).toContain(retries ? '12' : '0')
+        expect(summary?.split(' · ')).toHaveLength(retries ? 3 : 2)
+        if (retries) expect(summary).toContain(i18n.global.t('chat.requestDiagnostics.retries', retries))
+        expect(summary).not.toMatch(/\{|chat\.requestDiagnostics|abcdef01/)
+        expect(el.querySelector('.msg-error__note')).toBeNull()
+      }
+    } finally { app.unmount() }
+  })
+
+  it('never shows diagnostics for another turn or a cancelled task', async () => {
+    const outcome = {
+      turnId: 't', status: 'failed',
+      requestDiagnostics: { phase: 'streaming' as const, elapsedMs: 3000, retries: 0 },
+    }
+    const { app, el, setMessage } = await mountMsg(errorMessage({ turnId: 'other', turnOutcome: outcome }))
+    expect(el.querySelector('.msg-error__request')).toBeNull()
+    setMessage(errorMessage({ turnId: 't', turnOutcome: { ...outcome, status: 'cancelled' } }))
+    await nextTick()
+    expect(el.querySelector('.msg-error__request')).toBeNull()
+    app.unmount()
+  })
+
   it('never offers a retry button merely because a provider failure is retryable', async () => {
     const { app, el } = await mountMsg(errorMessage({
       text: 'safe fallback', errorCode: '429', turnId: 't',

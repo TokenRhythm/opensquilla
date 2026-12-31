@@ -347,7 +347,10 @@ function Invoke-SignedWindowsUpdateAudit {
         }
       }
     }
-    & $pythonExecutable $probe seed-signed-retained --home $plan.Profile --label signed-update-audit --external-root (Join-Path $plan.EvidenceRoot 'external-sentinels') |
+    $baselineArguments = @()
+    if ($BaselineVersion -eq '0.5.8') { $baselineArguments = @('--baseline-version', $BaselineVersion) }
+    & $pythonExecutable $probe seed-signed-retained --home $plan.Profile --label signed-update-audit `
+      --external-root (Join-Path $plan.EvidenceRoot 'external-sentinels') @baselineArguments |
       Out-File -LiteralPath (Join-Path $plan.EvidenceRoot 'profile-seed.log')
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed the isolated synthetic profile.' }
     $handoffMode = 'signed-handoff'
@@ -531,6 +534,7 @@ function Invoke-SignedWindowsUpdateAudit {
       schemaVersion = 1; purpose = 'opensquilla-synthetic-signed-update-audit'
       auditId = [guid]::NewGuid().ToString('N'); seedLabel = 'signed-update-audit'
       userDataDir = $plan.UserDataDir; executablePath = $plan.Executable
+      baselineVersion = $BaselineVersion
       expectedVersion = $plan.CandidateVersion; sourceSha = $CandidateSourceSha
       executableSha256 = (Get-FileHash -LiteralPath $plan.Executable -Algorithm SHA256).Hash.ToLowerInvariant()
       credentialSha256 = $credentialSha
@@ -568,7 +572,7 @@ function Invoke-SignedWindowsUpdateAudit {
     $result.retainedInteractionReport = Join-Path $interactionOutput 'report.json'
     $result.gaps = @($result.gaps | Where-Object { $_ -ne 'Retained-profile interaction requires the independently bound packaged probe.' })
     & $pythonExecutable $probe verify-signed-retained --home $plan.Profile --label signed-update-audit `
-      --external-root (Join-Path $plan.EvidenceRoot 'external-sentinels') |
+      --external-root (Join-Path $plan.EvidenceRoot 'external-sentinels') @baselineArguments |
       Out-File -LiteralPath (Join-Path $plan.EvidenceRoot 'profile-preservation.log')
     if ($LASTEXITCODE -ne 0) { throw 'Postinstall probes changed retained profile data.' }
     $result.profilePreserved = $true

@@ -11,7 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 
 from opensquilla.provider.activity import safe_activity_model
@@ -49,6 +50,132 @@ _MAINTENANCE_STATES = frozenset(
 )
 _BENIGN_MAINTENANCE_REASONS = frozenset({"within_budget", "within_compaction_budget"})
 _MAINTENANCE_REASONS = _BENIGN_MAINTENANCE_REASONS | {"summary_failed"}
+
+
+def safe_request_diagnostics(value: object) -> dict[str, Any] | None:
+    """Only accept bounded observations. Never project exception or activity text."""
+    if not isinstance(value, Mapping):
+        return None
+    phase, elapsed, retries = (value.get(key) for key in ("phase", "elapsed_ms", "retries"))
+    if (
+        len(value) != 3 or not isinstance(phase, str)
+        or phase not in {"pre_dispatch", "waiting_output", "streaming", "retry_wait"}
+        or type(elapsed) is not int or not 0 <= elapsed <= 86_400_000
+        or type(retries) is not int or not 0 <= retries <= 10_000
+        or (phase == "pre_dispatch" and retries != 0)
+    ):
+        return None
+    return {"phase": phase, "elapsed_ms": elapsed, "retries": retries}
+
+
+class RequestProgress:
+    """Locally observed request chain, never a claim of remote receipt."""
+
+    def __init__(self) -> None:
+        self._start = self._turn_start = time.monotonic_ns()
+        self._activity_id = ""
+        self._phase = ""
+        self._retries = 0
+        self._requested = False
+        self._settled: dict[str, Any] | None = None
+
+    def observe(self, kind: str, payload: Mapping[str, Any]) -> None:
+        if kind == "provider_activity":
+            self._settled = None
+            phase = payload.get("phase")
+            identity = payload.get("activity_id")
+            if not isinstance(identity, str) or not identity:
+                self._phase = ""
+                return
+            if identity != self._activity_id:
+                self._start = time.monotonic_ns()
+                self._activity_id = identity
+                self._phase = ""
+                self._retries = 0
+                self._requested = False
+            if payload.get("heartbeat"):
+                return
+            if phase == "retry_wait":
+                self._phase = "retry_wait"
+            elif phase == "retrying":
+                # A scheduled retry is not an attempt. A following requesting
+                # event is part of this same retry.
+                self._retries += 1
+                self._phase = "waiting_output"
+            elif phase in ("requesting", "fallback"):
+                # Recovery after a partial stream goes straight from retry_wait
+                # to requesting. Initial cooldowns can also precede a request.
+                attempt = payload.get("retry_attempt")
+                if (
+                    phase == "requesting" and self._phase == "retry_wait" and self._requested
+                    and type(attempt) is int and attempt > self._retries
+                ):
+                    self._retries += 1
+                self._requested = True
+                self._phase = "waiting_output"
+            elif phase == "reasoning":
+                self._phase = "streaming"
+        elif kind == "done":
+            # Accounting can settle before a buffered provider error is
+            # delivered. Keep that observation only for that error, never
+            # for a timeout during subsequent cleanup.
+            self._settled = self.snapshot()
+            self._phase = ""
+        elif kind in ("tool_result", "answer_generation_reset") or (
+            kind == "state_change" and payload.get("to_state") == "tool_calling"
+        ):
+            self._settled = None
+            self._phase = ""
+        elif self._phase == "waiting_output" and (
+            kind in ("tool_use_start", "tool_use_delta", "tool_use_end")
+            or (kind in ("text_delta", "thinking") and payload.get("text"))
+        ):
+            self._phase = "streaming"
+
+    def snapshot(
+        self, *, pre_dispatch: bool = False, buffered_error: bool = False,
+    ) -> dict[str, Any] | None:
+        if pre_dispatch and self._activity_id:
+            return None
+        if not pre_dispatch and not self._phase:
+            return self._settled if buffered_error else None
+        start = self._turn_start if pre_dispatch else self._start
+        return safe_request_diagnostics({
+            "phase": "pre_dispatch" if pre_dispatch else self._phase,
+            "elapsed_ms": (time.monotonic_ns() - start) // 1_000_000,
+            "retries": 0 if pre_dispatch else self._retries,
+        })
+
+    def failure(self, event: Any) -> dict[str, Any] | None:
+        """A local failure or a provider terminal needs positive stage evidence."""
+        code = str(getattr(event, "code", "") or "").lower()
+        if is_usage_accounting_barrier(code):
+            proof = usage_barrier_replay_proof(
+                usage_call_index=getattr(event, "usage_call_index", None),
+                no_prior_provider_dispatch=getattr(event, "no_prior_provider_dispatch", None),
+                replay_safe=getattr(event, "replay_safe", None),
+            )
+            if proof["no_prior_provider_dispatch"] is not True:
+                return None
+            return self.snapshot(pre_dispatch=True)
+        if getattr(event, "preparation_failed", False) is True:
+            return self.snapshot(pre_dispatch=True)
+        if (
+            getattr(event, "failure_kind", None)
+            or code == "provider_output_truncated"
+            or code == "timeout" or code.endswith("_timeout")
+        ):
+            return self.snapshot(buffered_error=True)
+        return None
+
+    async def track_timeouts(self, stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
+        """Legacy idle timeouts can bypass the normal error event."""
+        try:
+            async for event in stream:
+                yield event
+        except TimeoutError as exc:
+            setattr(exc, "request_diagnostics", self.snapshot())
+            raise
 
 
 def _maintenance_failure_detail_allowed(state: str, reason: object) -> bool:

@@ -57,6 +57,43 @@ describe('provider terminal metadata', () => {
     turnOutcome: { turnId, status: 'failed', errorId, failureKind: 'rate_limited' },
   })
 
+  const observed = { phase: 'waiting_output', elapsed_ms: 86400000, retries: 10000 }
+  const receipt = (diagnostics: unknown): ChatMessage => ({
+    ...notice('abcdef01'),
+    turnOutcome: normalizeTurnOutcome({
+      turn_id: 'turn-a', status: 'failed', error_id: 'abcdef01', request_diagnostics: diagnostics,
+    }),
+  })
+
+  it.each([
+    null, [], { phase: 'streaming' }, { ...observed, phase: 'early' },
+    { ...observed, elapsed_ms: -1 }, { ...observed, elapsed_ms: 86400001 },
+    { ...observed, elapsed_ms: 1.5 }, { ...observed, elapsed_ms: '3000' },
+    { ...observed, retries: 10001 }, { ...observed, retries: -1 },
+    { ...observed, retries: 1.5 }, { ...observed, retries: true },
+    { ...observed, phase: 'pre_dispatch', retries: 1 },
+    { ...observed, message: 'unexpected upstream text' },
+  ])('ignores malformed request diagnostics without losing the failure receipt (%j)', raw => {
+    const outcome = receipt(raw).turnOutcome
+    expect(outcome?.requestDiagnostics).toBeUndefined()
+    expect(outcome?.errorId).toBe('abcdef01')
+  })
+
+  it('preserves matching diagnostics and hides conflicts across repeated history refreshes', () => {
+    const original = receipt(observed)
+    const history = { ...receipt({ ...observed }), messageId: 'durable-error' }
+    const merged = reconcileClientTerminalNotices([original], [history])
+    expect(merged[0]?.turnOutcome?.requestDiagnostics).toEqual({
+      phase: 'waiting_output', elapsedMs: 86400000, retries: 10000,
+    })
+    const conflict = reconcileClientTerminalNotices(merged, [receipt({ ...observed, retries: 1 })])
+    expect(conflict[0]?.turnOutcome?.requestDiagnostics).toBeNull()
+    expect(reconcileClientTerminalNotices(conflict, [history])[0]?.turnOutcome?.requestDiagnostics).toBeNull()
+    expect(normalizeTurnOutcome({
+      turn_id: 'turn-a', status: 'failed', outcome: { turn_id: 'turn-b', request_diagnostics: observed },
+    })?.requestDiagnostics).toBeUndefined()
+  })
+
   it.each(['abcdef01', null])('retains conflict evidence from live reference %s through repeated history sync', errorId => {
     const incoming = [user('turn-a'), { ...notice('abcdef02'), messageId: 'durable-error' }]
     const result = reconcileClientTerminalNotices([user('turn-a'), notice(errorId)], incoming)

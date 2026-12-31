@@ -1,4 +1,5 @@
 import type {
+  ChatRequestDiagnostics,
   ChatRunTask,
   ChatTurnOutcome,
   DocumentMutationOutcome,
@@ -38,6 +39,31 @@ function outcomeBody(raw: unknown): RawOutcomeRecord {
   return raw && typeof raw === 'object' && !Array.isArray(raw)
     ? raw as RawOutcomeRecord
     : {}
+}
+
+// Always take one complete observation. A stream receipt and its task/history
+// copy can arrive in either order, even after the notice was already merged.
+function requestDiagnosticsAcross(
+  sources: readonly RawOutcomeRecord[],
+): ChatRequestDiagnostics | null | undefined {
+  let observed: ChatRequestDiagnostics | undefined
+  for (const source of sources) {
+    for (const key of ['request_diagnostics', 'requestDiagnostics'] as const) {
+      if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+      if (key === 'requestDiagnostics' && source[key] === null) return null
+      const raw = outcomeBody(source[key])
+      const { phase, retries } = raw
+      const elapsedMs = key === 'request_diagnostics' ? raw.elapsed_ms : raw.elapsedMs
+      if (Object.keys(raw).length !== 3
+        || (phase !== 'pre_dispatch' && phase !== 'waiting_output' && phase !== 'streaming' && phase !== 'retry_wait')
+        || typeof elapsedMs !== 'number' || !Number.isInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 86_400_000
+        || typeof retries !== 'number' || !Number.isInteger(retries) || retries < 0 || retries > 10_000
+        || (phase === 'pre_dispatch' && retries !== 0)) continue
+      if (observed && (observed.phase !== phase || observed.elapsedMs !== elapsedMs || observed.retries !== retries)) return null
+      observed = { phase, elapsedMs, retries }
+    }
+  }
+  return observed
 }
 
 type ConsistentField<T> = {
@@ -217,6 +243,9 @@ export function normalizeTurnOutcome(
   if (!turnId) return undefined
   const taskId = text(record.task_id ?? record.taskId ?? nested.task_id ?? nested.taskId)
   const status = text(record.status ?? nested.status ?? nested.kind)
+  const requestDiagnostics = turnIdState.valid && !containers.invalid && (status === 'failed' || status === 'timeout')
+    ? requestDiagnosticsAcross(sources)
+    : undefined
   const kind = text(record.kind ?? nested.kind)
   const reason = text(record.reason ?? nested.reason)
   const cancellationSource = text(
@@ -352,6 +381,7 @@ export function normalizeTurnOutcome(
       : {}),
     ...(httpStatusState.present ? { httpStatus: httpStatusState.valid && !containers.invalid ? httpStatusState.value : null } : {}),
     ...(failureKindState.valid && !containers.invalid ? { failureKind: failureKindState.value } : {}),
+    ...(requestDiagnostics !== undefined ? { requestDiagnostics } : {}),
     ...(kind ? { kind } : {}),
     ...(reason ? { reason } : {}),
     ...(cancellationSource ? { cancellationSource } : {}),

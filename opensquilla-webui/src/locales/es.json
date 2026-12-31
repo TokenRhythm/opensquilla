@@ -4148,6 +4148,14 @@
       "retryUsageReplay": "Reintentar"
     },
     "partialFailureNote": "Se conservaron los resultados parciales.",
+    "requestDiagnostics": {
+      "pre_dispatch": "Error al preparar la solicitud al modelo",
+      "waiting_output": "No se recibió ninguna respuesta del modelo",
+      "streaming": "Se interrumpió la respuesta del modelo",
+      "retry_wait": "Se interrumpió la espera del siguiente intento",
+      "total": "{elapsed} en total",
+      "retries": "Un reintento | {count} reintentos"
+    },
     "providerFailure": {
       "rate_limited": "El proveedor está limitando las solicitudes. Inténtalo más tarde.",
       "provider_overloaded": "El proveedor del modelo está ocupado temporalmente. Inténtalo más tarde.",

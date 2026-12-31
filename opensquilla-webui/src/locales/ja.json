@@ -4148,6 +4148,14 @@
       "retryUsageReplay": "再試行"
     },
     "partialFailureNote": "途中までの結果を保持しました。",
+    "requestDiagnostics": {
+      "pre_dispatch": "モデルへのリクエストの準備中に失敗",
+      "waiting_output": "モデルからの出力なし",
+      "streaming": "モデルの出力が中断されました",
+      "retry_wait": "再試行の待機中に中断されました",
+      "total": "合計 {elapsed}",
+      "retries": "{count} 回再試行しました"
+    },
     "providerFailure": {
       "rate_limited": "モデル提供元がリクエストを制限しています。しばらくしてから再試行してください。",
       "provider_overloaded": "モデル提供元が一時的に混雑しています。しばらくしてから再試行してください。",

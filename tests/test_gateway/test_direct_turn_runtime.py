@@ -192,6 +192,30 @@ async def _run_synthetic_direct_turn(
     )
 
 
+@pytest.mark.parametrize("idle", [False, True])
+async def test_direct_failure_exposes_the_same_observed_phase(idle: bool) -> None:
+    from opensquilla.engine.types import ErrorEvent, ProviderActivityEvent
+
+    class Runner:
+        async def run(self, *_args, **_kwargs):
+            yield ProviderActivityEvent(activity_id="direct")
+            yield TextDeltaEvent(text="partial")
+            if idle:
+                raise TimeoutError("Synthetic timeout")
+            yield ErrorEvent(code="llm_timeout")
+
+    errors = []
+
+    async def publish(_key, event, payload):
+        if event == "session.event.error":
+            errors.append(payload)
+
+    await asyncio.create_task(_run_synthetic_direct_turn(Runner(), GatewayConfig(), None, publish))
+    assert len(errors) == 1
+    assert errors[0]["request_diagnostics"]["phase"] == "streaming"
+    assert errors[0]["request_diagnostics"]["retries"] == 0
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("heartbeat", [True, False], ids=["heartbeat-control", "inline-publish"])
 async def test_aborted_direct_turn_closes_real_runner_scopes(

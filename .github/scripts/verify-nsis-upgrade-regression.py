@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 OFFICIAL_BASELINE_SHA256 = {
     '0.5.3': '0a5869c7cee68317b98ee05cc3b0decbddb321c0d6ef57418ccb0b15a164e562',
     '0.5.4': '15205b147b274f2260c86d2b7bf2091d5dfaa6e057d4e9217f1fa3580f714b19',
+    '0.5.8': '3d894c726a9fe3e57d2fb844b9a709449bca35e7aabc761bd8562feceae97fe0',
 }
 
 REPOSITORY = Path(__file__).resolve().parents[2]
@@ -78,7 +79,7 @@ def profile_helper():
     spec = importlib.util.spec_from_file_location('nsis_regression_preservation', PROFILE_HELPER)
     require(spec is not None and spec.loader is not None, 'Missing preservation helper')
     module = importlib.util.module_from_spec(spec)
-    # The helper's pinned 0.5.4 baseline loader is in the same scripts directory.
+    # The pinned baseline loader is in the same scripts directory.
     sys.path.insert(0, str(PROFILE_HELPER.parent))
     try:
         spec.loader.exec_module(module)
@@ -1210,7 +1211,9 @@ class Audit:
         # through both B launches, so seed the exact runtime-ready format that
         # its shared preservation helper already accepts.
         (self.profile / 'config.toml').write_text(
-            helper._runtime_config_text(self.profile, signed_retained=True), encoding='utf-8', newline='')
+            helper._runtime_config_text(self.profile, signed_retained=True,
+                                        baseline_version=self.args.baseline_version),
+            encoding='utf-8', newline='')
         credential = {
             'provider': 'ollama', 'model': 'opensquilla-release-session-recovery-smoke',
             'baseUrl': 'http://127.0.0.1:11434', 'apiKeyEnv': '', 'encryptedApiKey': '',
@@ -1235,8 +1238,13 @@ class Audit:
 
     def verify_retained_profile(self, stage: str) -> None:
         helper = profile_helper()
-        helper.verify_profile(self.profile, self.seed_label, runtime_migrated=True,
-                              signed_retained=True, external_root=self.external)
+        sys.path.insert(0, str(PROFILE_HELPER.parent))
+        try:
+            helper.verify_profile(self.profile, self.seed_label, runtime_migrated=True,
+                                  signed_retained=True, external_root=self.external,
+                                  baseline_version=self.args.baseline_version)
+        finally:
+            sys.path.pop(0)
         fixture = self.report['retainedProfileFixture']
         require(digest(self.user_data / 'desktop-credential.json') == fixture['credentialSha256'], 'Retained credential bytes changed')
         require(digest(self.profile / 'config.toml') == fixture['configSha256'], 'Retained configuration bytes changed')
@@ -1279,6 +1287,7 @@ class Audit:
         marker = {
             'schemaVersion': 1, 'purpose': 'opensquilla-synthetic-signed-update-audit',
             'auditId': uuid.uuid4().hex, 'seedLabel': self.seed_label,
+            'baselineVersion': self.args.baseline_version,
             'userDataDir': str(self.user_data), 'executablePath': str(self.install / 'OpenSquilla.exe'),
             'expectedVersion': self.args.candidate_version, 'sourceSha': self.args.candidate_source_sha,
             'executableSha256': self.args.candidate_executable_sha256.lower(),
@@ -1507,7 +1516,7 @@ class Audit:
         }
         if args.case != 'fresh':
             require(baseline is not None and args.baseline_version in OFFICIAL_BASELINE_SHA256,
-                    'Only pinned official 0.5.3 and 0.5.4 baselines are accepted')
+                    'Only pinned official baselines are accepted')
             require(self.report['inputs']['baselineInstallerSha256']
                     == OFFICIAL_BASELINE_SHA256[args.baseline_version],
                     'Baseline bytes do not match the pinned official GitHub asset')
@@ -1550,6 +1559,15 @@ class Audit:
         # Never acquire the read lock or inject a long-path fixture while
         # waiting for the producer; the upgrade still uses one pinned candidate.
         candidate = candidate or self.resolve_candidate()
+        # During development the candidate can still have the stable version.
+        # Record replacement separately from an actual version upgrade.
+        source_version = tuple(map(int, args.baseline_version.split('.')))
+        target_version = tuple(map(int, args.candidate_version.split('.')))
+        require(target_version >= source_version, 'Candidate must not downgrade the baseline')
+        require(self.report['inputs']['candidateInstallerSha256'] !=
+                self.report['inputs']['baselineInstallerSha256'], 'Candidate equals baseline')
+        self.report['transition'] = ('upgrade' if target_version > source_version
+                                     else 'same-version-replacement')
         asar = self.install / 'resources' / 'app.asar'
         fault = None
         if args.case == 'longpath':
@@ -1694,7 +1712,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         if args.baseline_installer is not None or args.baseline_version is not None:
             parser.error('Fresh installation must not specify an old baseline')
     elif not args.baseline_installer or args.baseline_version not in OFFICIAL_BASELINE_SHA256:
-        parser.error('Upgrade cases require a baseline installer and pinned 0.5.3 or 0.5.4 version')
+        parser.error('Upgrade cases require a baseline installer and pinned official version')
     hashes = [args.candidate_asar_sha256, args.candidate_executable_sha256,
               args.candidate_installer_sha256, args.candidate_dependency_inventory_sha256]
     if args.candidate_artifact_name is not None:

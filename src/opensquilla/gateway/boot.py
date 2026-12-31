@@ -71,6 +71,7 @@ from opensquilla.gateway.session_streams import get_session_streams, reset_sessi
 from opensquilla.gateway.shutdown import ShutdownBudget, ShutdownRequest
 from opensquilla.gateway.task_runtime import TaskRuntimeShutdownResult
 from opensquilla.gateway.terminal_activity import (
+    RequestProgress,
     append_activity_phase,
     is_usage_accounting_barrier,
     safe_primary_user_message_id,
@@ -284,12 +285,14 @@ class TaskRuntimeStreamError(RuntimeError):
         replay_safe: bool = False,
         error_id: str | None = None,
         http_status: int | None = None,
+        request_diagnostics: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.terminal_reason = terminal_reason
         self.failure_kind = failure_kind
         self.http_status = http_status
+        self.request_diagnostics = request_diagnostics
         self.retry_after_ms = retry_after_ms
         self.activity_snapshot = activity_snapshot
         self.usage_call_index = usage_call_index
@@ -766,6 +769,8 @@ class ServiceContainer:
             self._approval_channel_notifier_remove = None
 
         # ── 1. Stop scheduled producers (no further writes after this) ──
+        unsettled: set[str] = set()
+        close_failures: set[str] = set()
         daily_usage_task = self.daily_usage_telemetry_task
         self.daily_usage_telemetry_task = None
         if daily_usage_task is not None:
@@ -791,35 +796,45 @@ class ServiceContainer:
             try:
                 await self.prompt_cache_keepalive_service.close()
             except Exception:
-                pass
-            self.prompt_cache_keepalive_service = None
+                unsettled.add("prompt_cache_keepalive")
+            else:
+                self.prompt_cache_keepalive_service = None
         if self.heartbeat_loop is not None:
             try:
                 await self.heartbeat_loop.stop()
             except Exception:
-                pass
+                unsettled.add("heartbeat")
         if self.cron_scheduler is not None:
             try:
                 await self.cron_scheduler.stop()
             except Exception:
-                pass
+                unsettled.add("cron")
             store = getattr(self.cron_scheduler, "_store", None)
-            if store is not None and hasattr(store, "close"):
+            if "cron" not in unsettled and store is not None and hasattr(store, "close"):
                 try:
                     await store.close()
                 except Exception:
-                    pass
+                    close_failures.add("cron_store")
         if self.goal_service is not None:
             try:
                 await self.goal_service.close()
             except Exception:
-                log.debug("gateway.goal_service_close_failed", exc_info=True)
-            self.goal_service = None
+                unsettled.add("goals")
+            else:
+                self.goal_service = None
         if self.task_runtime is not None:
             try:
-                await self.task_runtime.shutdown()
+                result = await self.task_runtime.shutdown()
+                if result is not None and not result.clean:
+                    unsettled.add("task_runtime")
             except Exception:
-                pass
+                unsettled.add("task_runtime")
+        # Direct container callers do not pass through GatewayServer's
+        # graceful drain. Keep shared dependencies alive for residual writers.
+        if unsettled:
+            log.error("gateway.producers_not_stopped", phases=sorted(unsettled))
+            raise RuntimeError("Gateway producers did not stop: " + ", ".join(sorted(unsettled)))
+        if self.task_runtime is not None:
             try:
                 from opensquilla.tools.builtin.sessions import set_task_runtime
 
@@ -916,44 +931,59 @@ class ServiceContainer:
             pass
 
         # ── 2. Tear down memory tier through MemoryManager ──
-        # In real boot, the legacy `memory_watchers` / `memory_stores` below
-        # are the SAME object identities as those reachable via memory_managers,
-        # so the subsequent loops are no-op double-stops/closes (both sync_manager
-        # and store close are idempotent — see memory/store.py:642 and
-        # memory/sync_manager.py:104). Direct ServiceContainer constructors that
-        # only populate the legacy fields (e.g. tests) still get torn down by the
-        # legacy paths.
-        #
-        # Retrievers run BEFORE managers so any in-flight search cleanup runs
-        # before the underlying DB connection is closed. Per-retriever timeout
-        # prevents one wedged retriever from stalling the entire shutdown.
-        for retriever in self.memory_retrievers.values():
-            try:
-                await asyncio.wait_for(retriever.close(), timeout=5.0)
-            except (TimeoutError, Exception) as e:  # noqa: BLE001 — fail-open shutdown
-                log.warning("retriever_close_failed_or_timed_out", error=str(e))
+        # Normal boot exposes each managed component through legacy aliases.
+        # Do not close a store through its alias after its owner refused to
+        # close it because its sync worker or retriever was still active.
+        managed = {
+            id(getattr(manager, attr, None))
+            for manager in self.memory_managers.values()
+            for attr in ("sync_manager", "retriever", "store")
+        }
         for mgr in self.memory_managers.values():
             try:
+                degraded = getattr(mgr, "degraded", ())
+                before = len(degraded)
                 await mgr.close()
+                for failure in degraded[before:]:
+                    close_failures.add("memory_manager")
+                    if failure.component == "sync_manager":
+                        unsettled.add("memory_watcher")
             except Exception:
-                pass
+                close_failures.add("memory_manager")
+                if getattr(mgr, "sync_manager", None) is not None:
+                    unsettled.add("memory_watcher")
         for watcher in self.memory_watchers:
-            try:
-                await watcher.stop()
-            except Exception:
-                pass
-        for store in self.memory_stores.values():
-            try:
-                await store.close()
-            except Exception:
-                pass
-        if self.session_manager is not None:
-            storage = get_session_storage(self.session_manager)
-            if storage and hasattr(storage, "close"):
+            if id(watcher) not in managed:
                 try:
-                    await storage.close()
+                    await watcher.stop()
                 except Exception:
-                    pass
+                    unsettled.add("memory_watcher")
+        for retriever in self.memory_retrievers.values():
+            if id(retriever) not in managed:
+                try:
+                    await asyncio.wait_for(retriever.close(), timeout=5.0)
+                except Exception:
+                    unsettled.add("memory_retriever")
+        for store in self.memory_stores.values():
+            if not unsettled and id(store) not in managed:
+                try:
+                    await store.close()
+                except Exception:
+                    close_failures.add("memory_store")
+        close_failures.update(unsettled)
+        # A live session-source indexer may still read session storage.
+        if self.session_manager is not None and "memory_watcher" not in unsettled:
+            try:
+                storage = get_session_storage(self.session_manager)
+                if storage is not None and hasattr(storage, "close"):
+                    await storage.close()
+            except Exception:
+                close_failures.add("session_storage")
+        if close_failures:
+            # Report only fixed phase names after every independent close.
+            # GatewayServer will retain its profile lease on this failure.
+            log.error("gateway.storage_close_incomplete", phases=sorted(close_failures))
+            raise RuntimeError("Gateway storage close failed: " + ", ".join(sorted(close_failures)))
 
 
 # Server boot timestamp (set once at first start)
@@ -1918,13 +1948,16 @@ async def _emit_task_runtime_stream_events(
         "replay_safe": False,
     }
     primary_user_message_id = safe_primary_user_message_id(user_message_id)
-    async for event in wrap_stream(
+    progress = RequestProgress()
+    request_diagnostics = None
+    stream = wrap_stream(
         raw_stream,
         idle_timeout=idle_timeout,
         heartbeat_interval=heartbeat_interval,
         heartbeat_message="Agent run is still active",
         context_bound=context_bound,
-    ):
+    )
+    async for event in progress.track_timeouts(stream):
         if is_dataclass(event):
             event_dict = public_agent_event_payload(event)
         else:
@@ -1934,6 +1967,8 @@ async def _emit_task_runtime_stream_events(
                 if not key.startswith("_")
             }
         event_kind = event_dict.pop("kind", getattr(event, "kind", event.__class__.__name__))
+        event_dict.pop("request_diagnostics", None)
+        progress.observe(event_kind, event_dict)
         if event_dict.get("tool_presentation") is None:
             event_dict.pop("tool_presentation", None)
         if event_kind == "answer_generation_reset" and event_dict.get("terminal") is True:
@@ -2004,6 +2039,7 @@ async def _emit_task_runtime_stream_events(
             ):
                 event_dict["http_status"] = observed_http_status
         if event_kind == "error":
+            request_diagnostics = progress.failure(event)
             http_status = observed_http_status
             raw_message = event_dict.get("message")
             error_message = (
@@ -2062,6 +2098,8 @@ async def _emit_task_runtime_stream_events(
                     replay_safe=raw_replay_safe,
                 )
                 terminal_payload.update(replay_proof)
+            if request_diagnostics is not None:
+                event_dict["request_diagnostics"] = dict(request_diagnostics)
             if model_capacity is not None:
                 event_dict["model_capacity"] = model_capacity
                 terminal_payload["model_capacity"] = model_capacity
@@ -2174,6 +2212,7 @@ async def _emit_task_runtime_stream_events(
             terminal_reason=terminal_reason,
             failure_kind=failure_kind,
             http_status=http_status,
+            request_diagnostics=request_diagnostics,
             error_id=error_id,
             retry_after_ms=retry_after_ms,
             activity_snapshot=activity_snapshot,

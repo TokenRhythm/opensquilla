@@ -213,6 +213,7 @@ describe('v4 SessionHistory Adapter', () => {
   )
 
   it('preserves and deeply freezes opaque history payload keys', async () => {
+    const diagnostics = { phase: 'waiting_output', elapsed_ms: 8000, retries: 1 } as const
     const result: ChatHistoryResult = {
       messages: [{
         id: 'message-1',
@@ -242,7 +243,9 @@ describe('v4 SessionHistory Adapter', () => {
       canonical_available: true,
       canonical_complete: true,
       compaction_summaries: [],
-      turn_outcomes: [],
+      turn_outcomes: [{
+        turn_id: 'turn-1', status: 'failed', outcome: { kind: 'failed' }, request_diagnostics: diagnostics,
+      }],
     }
     const requestSpy = vi.fn()
     const transport: SessionHistoryV4Transport = {
@@ -277,6 +280,8 @@ describe('v4 SessionHistory Adapter', () => {
       expect.objectContaining({ timeoutAction: 'reject', recoveryClass: 'safe-read' }),
     )
     const message = page.messages[0]
+    expect(page.turnOutcomes[0]?.additional.request_diagnostics).toEqual(diagnostics)
+    expect(Object.isFrozen(page.turnOutcomes[0]?.additional.request_diagnostics)).toBe(true)
     expect(message?.pageContext).toEqual({ targetRef: 'target-1', resourceId: 'document:doc-1', annotations: [{ text: 'Larger heading', selectionText: 'Welcome', locatorHint: 'h1' }] })
     expect(message?.promptAnnotations).toEqual([{ body: 'Read-only legacy annotation' }])
     expect(message?.selectedSkills).toEqual([{ name: 'synthetic-table', instanceId: 'instance-one', digest: 'digest-one' }])

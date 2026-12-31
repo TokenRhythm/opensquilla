@@ -4250,6 +4250,14 @@
       "retryUsageReplay": "重试"
     },
     "partialFailureNote": "已保留部分结果",
+    "requestDiagnostics": {
+      "pre_dispatch": "准备模型请求时失败",
+      "waiting_output": "未收到模型输出",
+      "streaming": "模型输出中断",
+      "retry_wait": "等待重试时中断",
+      "total": "总耗时 {elapsed}",
+      "retries": "已重试 {count} 次"
+    },
     "providerFailure": {
       "rate_limited": "模型服务正在限流，请稍后再试。",
       "provider_overloaded": "模型服务暂时繁忙，请稍后再试。",
