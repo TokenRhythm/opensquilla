@@ -1465,7 +1465,7 @@ supports the updated API.
 
 The local `desktop/electron/scripts/build-glob-compat.cjs` preserves legacy
 glob callbacks and path handling. The lockfile selects unmodified `glob`
-14.0.9, `minimatch` 11.0.31, `@isaacs/nonrecursive-glob-match` 1.1.14 and
+15.0.20, `minimatch` 11.0.31, `@isaacs/nonrecursive-glob-match` 1.1.14 and
 `tar` 8.2.3 (BlueOak-1.0.0). The bundled PDF toolkit's pypdf attribution
 remains in `src/opensquilla/skills/bundled/pdf-toolkit/THIRD_PARTY_NOTICES.md`.
 

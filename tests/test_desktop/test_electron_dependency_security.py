@@ -33,21 +33,21 @@ def test_electron_runtime_yaml_parser_includes_empty_merge_source_dos_fix() -> N
     assert "electron-updater" in root["dependencies"]
     assert "js-yaml" in updater["dependencies"]
     assert js_yaml.get("dev") is not True
-    assert _version_tuple(js_yaml["version"]) >= (4, 3, 2)
+    assert _version_tuple(js_yaml["version"]) >= (4, 3, 3)
 
 
 @pytest.mark.parametrize(
     ("name", "minimum"),
     [
-        ("js-yaml", (4, 3, 2)),
+        ("js-yaml", (4, 3, 3)),
         ("@xmldom/xmldom", (0, 8, 15)),
         ("fast-uri", (3, 1, 9)),
         ("electron", (42, 11, 16)),
         ("http-cache-semantics", (4, 3, 0)),
         ("minimatch", (11, 0, 25)),
         ("tar", (8, 2, 1)),
-        ("glob", (14, 0, 9)),
-        ("ws", (8, 23, 2)),
+        ("glob", (15, 0, 14)),
+        ("ws", (8, 23, 4)),
         ("cross-spawn", (7, 1, 2)),
     ],
 )

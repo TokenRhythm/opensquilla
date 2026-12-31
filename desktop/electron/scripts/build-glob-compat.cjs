@@ -11,8 +11,8 @@ function settings(options) {
 
 function patterns(pattern, options) {
   if (options.windowsPathsNoEscape) pattern = pattern.replaceAll('\\', '/')
-  // glob 14 deduplicates brace alternatives. Only these legacy flags need
-  // individual rows. Retain the same expansion bound as glob 14.
+  // Modern glob deduplicates brace alternatives. Only these legacy flags
+  // need individual rows. Keep the existing expansion bound.
   return options.nonull || options.nounique
     ? braceExpand(pattern, { braceExpandMax: 10_000, ...options })
     : [pattern]
