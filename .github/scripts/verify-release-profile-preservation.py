@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 _LABEL_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,80}")
+_BASELINE_CONFIG_VERSIONS = {"0.5.3": 1, "0.5.4": 1, "0.5.7": 2, "0.5.8": 2}
 LONG_SESSION_KEY = "agent:main:webchat:release-recovery-long-session"
 LONG_SESSION_ID = "release-recovery-long-session"
 SWITCH_SESSION_KEY = "agent:main:webchat:release-recovery-switch-session"
@@ -168,14 +169,17 @@ def _config_text(home: Path, label: str, *, signed_retained: bool = False) -> st
     )
 
 
-def _runtime_config_text(home: Path, *, signed_retained: bool = False) -> str:
-    """Return the deterministic config produced by the first current-runtime load."""
+def _runtime_config_text(
+    home: Path, *, signed_retained: bool = False, baseline_version: str | None = None,
+) -> str:
+    """Return the deterministic config for the selected runtime baseline."""
 
+    config_version = _BASELINE_CONFIG_VERSIONS[baseline_version] if baseline_version else 1
     return (
         f"state_dir = {json.dumps(str(home / 'state'))}\n"
         f"workspace_dir = {json.dumps(str(home / 'workspace'))}\n"
         'search_provider = "duckduckgo"\n'
-        "config_version = 1\n"
+        f"config_version = {config_version}\n"
         "\n"
         "[llm]\n"
         'provider = "ollama"\n'
@@ -265,6 +269,10 @@ def seed_profile(
             from upgrade_baseline import schema_sql
 
             connection.executescript(schema_sql())
+        elif baseline_version == "0.5.8":
+            from upgrade_baseline import schema_sql_v058
+
+            connection.executescript(schema_sql_v058())
         else:
             connection.executescript(_RC3_SESSION_SCHEMA)
         connection.execute(
@@ -358,6 +366,10 @@ def seed_profile(
         from upgrade_baseline import verify_ledger
 
         verify_ledger(state / "sessions.db", exact=True)
+    elif baseline_version == "0.5.8":
+        from upgrade_baseline import verify_ledger_v058
+
+        verify_ledger_v058(state / "sessions.db", exact=True)
 
 
 def _config_change_summary(expected: str, actual: str) -> str:
@@ -401,7 +413,7 @@ def _config_change_summary(expected: str, actual: str) -> str:
 def _upgrade_config_baseline(home: Path, label: str, path: Path, version: str) -> str:
     """Validate the old client's snapshot before trusting it as an upgrade baseline."""
     snapshot = json.loads(path.read_text(encoding="utf-8"))
-    assert version in {"0.5.3", "0.5.4", "0.5.7"}, "unsupported upgrade baseline"
+    assert version in _BASELINE_CONFIG_VERSIONS, "unsupported upgrade baseline"
     assert snapshot["baselineVersion"] == version, "upgrade baseline version differs"
     # Match Path.read_text's universal-newline handling on Windows; the Node
     # snapshot preserves the original CRLF bytes inside its JSON string.
@@ -411,7 +423,7 @@ def _upgrade_config_baseline(home: Path, label: str, path: Path, version: str) -
     # These are the only independently reproduced old-client startup writes.
     # Missing fields may stay absent, but existing values may never be ignored.
     if "config_version" in actual:
-        expected["config_version"] = 2 if version == "0.5.7" else 1
+        expected["config_version"] = _BASELINE_CONFIG_VERSIONS[version]
     if "control_ui" in actual:
         expected["control_ui"] = {"default_locale": "en"}
     if version == "0.5.4" and "sandbox" in actual:
@@ -460,7 +472,9 @@ def verify_profile(
 
     actual_config = (home / "config.toml").read_text(encoding="utf-8")
     expected_config = (
-        _runtime_config_text(home, signed_retained=signed_retained)
+        _runtime_config_text(
+            home, signed_retained=signed_retained, baseline_version=baseline_version,
+        )
         if runtime_migrated
         else _config_text(home, label, signed_retained=signed_retained)
     )
@@ -566,6 +580,10 @@ def verify_profile(
         raise AssertionError(f"sessions.db first long-session message changed: {first_message!r}")
     if last_message != (_long_history_message(label, LONG_SESSION_MESSAGE_COUNT),):
         raise AssertionError(f"sessions.db last long-session message changed: {last_message!r}")
+    if baseline_version == "0.5.8":
+        from upgrade_baseline import verify_ledger_v058
+
+        verify_ledger_v058(database)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -583,7 +601,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--label", type=_validated_label, required=True)
     parser.add_argument("--external-root", type=Path)
-    parser.add_argument("--baseline-version", choices=("0.5.3", "0.5.4", "0.5.7"))
+    parser.add_argument("--baseline-version", choices=tuple(_BASELINE_CONFIG_VERSIONS))
     parser.add_argument("--config-baseline", type=Path)
     parser.add_argument("--allow-runtime-config", action="store_true")
     return parser
@@ -613,7 +631,9 @@ def main() -> int:
                 actual = (home / "config.toml").read_text(encoding="utf-8")
                 signed_retained = actual in {
                     _config_text(home, args.label, signed_retained=True),
-                    _runtime_config_text(home, signed_retained=True),
+                    _runtime_config_text(
+                        home, signed_retained=True, baseline_version=args.baseline_version,
+                    ),
                 }
                 runtime_migrated = actual != _config_text(
                     home, args.label, signed_retained=signed_retained

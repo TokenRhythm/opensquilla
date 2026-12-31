@@ -51,6 +51,7 @@ async function preserved(stageName) {
   await assertPreservedInputs(plan)
   const args = [join(repository, '.github/scripts/verify-release-profile-preservation.py'), 'verify-signed-retained', '--home', plan.profile, '--label', plan.seedLabel]
   if (plan.externalSentinelsDir) args.push('--external-root', plan.externalSentinelsDir)
+  if (plan.baselineVersion === '0.5.8') args.push('--baseline-version', plan.baselineVersion)
   const pythonIndex = process.argv.indexOf('--python')
   const python = pythonIndex < 0 ? 'python' : process.argv[pythonIndex + 1]
   const result = await runFile(python, args, { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 })

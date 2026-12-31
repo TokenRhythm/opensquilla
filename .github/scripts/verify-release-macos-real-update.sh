@@ -7,10 +7,10 @@ if [[ "$#" -lt 2 || "$#" -gt 3 ]]; then
 fi
 
 baseline_version="${3-0.5.3}"
-if [[ "${baseline_version}" != "0.5.3" && "${baseline_version}" != "0.5.4" && "${baseline_version}" != "0.5.7" ]]; then
-  echo "baseline version must be 0.5.3, 0.5.4, or 0.5.7" >&2
-  exit 2
-fi
+case "${baseline_version}" in
+  0.5.3|0.5.4|0.5.7|0.5.8) ;;
+  *) echo "baseline version must be 0.5.3, 0.5.4, 0.5.7, or 0.5.8" >&2; exit 2 ;;
+esac
 channel_manifest="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 label="$2"
 if [[ ! "${label}" =~ ^[A-Za-z0-9._-]{1,80}$ ]]; then

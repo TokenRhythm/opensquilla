@@ -13,7 +13,7 @@ param(
   [ValidateSet('custom', 'default')]
   [string]$InstallMode = 'custom',
   [Parameter(ParameterSetName = 'Manual')]
-  [ValidateSet('0.5.3', '0.5.4', '0.5.7')]
+  [ValidateSet('0.5.3', '0.5.4', '0.5.7', '0.5.8')]
   [string]$BaselineVersion = '0.5.3',
   [Parameter(Mandatory = $true, ParameterSetName = 'Signed')]
   [string]$SignedAuditConfigPath
@@ -113,6 +113,9 @@ if ($RealUpdateChannelManifest) {
   ) {
     throw "Stable updater rehearsal must advance v$BaselineVersion to a final release."
   }
+} elseif ([version]($expectedInstalledVersion.Split('-')[0]) -le [version]$BaselineVersion) {
+  # A preview with the baseline's numeric version still precedes that stable build.
+  throw "The candidate must be newer than the upgrade baseline v$BaselineVersion."
 }
 $sandbox = Join-Path $env:RUNNER_TEMP "opensquilla-release-preservation-$Label-$InstallMode-$BaselineVersion"
 $oldDir = Join-Path $sandbox $oldTag
