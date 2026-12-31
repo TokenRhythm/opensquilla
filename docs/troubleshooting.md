@@ -207,6 +207,10 @@ export BRAVE_SEARCH_API_KEY="..."
 opensquilla configure search --search-provider brave --api-key-env BRAVE_SEARCH_API_KEY
 ```
 
+Context.dev is available with `CONTEXT_DEV_API_KEY` for Highlights search; calls
+consume API credits. See [Web Search](search.md) for configuration and supported
+filters.
+
 Use Bocha, IQS, Tavily, or Exa when your workflow needs freshness or richer
 source content:
 
