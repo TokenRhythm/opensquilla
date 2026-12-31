@@ -4751,10 +4751,10 @@ class OpenAIProvider:
                                 # renew the wait for output.
                                 emitted_stream_event = True
                                 if any(
-                                    value
+                                    isinstance(detail.get(key), str) and detail[key]
                                     for detail in delta["reasoning_details"]
-                                    for key, value in detail.items()
-                                    if key not in {"type", "id", "format", "index"}
+                                    for key in ("text", "summary", "data", "signature",
+                                                "encrypted_content")
                                 ):
                                     remaining = cfg.timeout
                             for fragment in _openai_reasoning_fragments(delta):

@@ -424,6 +424,8 @@ async def test_native_reasoning_renews_output_timeout(monkeypatch):
     {"reasoning_details": [{}]},
     {"reasoning_details": [{"type": "reasoning.text", "text": "", "index": 0}]},
     {"reasoning_details": [{"type": "reasoning.text", "text": None, "id": "r"}]},
+    {"reasoning_details": [{"type": "reasoning.text", "status": "in_progress"}]},
+    {"reasoning_details": [{"type": "reasoning.summary", "summary": "", "created_at": 42}]},
     {"tool_calls": [{"index": 0, "function": {"arguments": ""}}]},
     {"tool_calls": [{"index": 0, "id": "t", "function": {"name": "search", "arguments": ""}}]},
 ])
