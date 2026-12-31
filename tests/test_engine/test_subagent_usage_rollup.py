@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 
 from opensquilla.engine import Agent, AgentConfig, ToolResult
+from opensquilla.engine.outcome import outcome_from_error
 from opensquilla.engine.subagent import SubagentManager, SubagentSpec
 from opensquilla.engine.turn_runner.turn_finalizer_stage import _turn_usage_payload
 from opensquilla.engine.types import AgentEvent, ToolCall
@@ -209,6 +210,76 @@ async def _spawn_and_wait(manager: SubagentManager, events: list[AgentEvent]) ->
         lambda _spec, _depth: _ScriptedChildAgent(events),
     )
     await handle.task
+
+
+@pytest.mark.parametrize(
+    "total_cap,billed_cap,estimated,code",
+    [
+        (0.50, 0, False, "turn_cost_budget_exceeded"),
+        (0, 0.50, False, "turn_billed_cost_budget_exceeded"),
+        (0.50, 0, True, "turn_cost_budget_exceeded"),
+        (0, 0.50, True, None),
+        (0, 0, False, None),
+    ],
+)
+async def test_budget_peeks_at_completed_children_without_consuming_usage(
+    total_cap, billed_cap, estimated, code,
+):
+    provider = _SpawningToolProvider()
+    manager = SubagentManager()
+
+    async def handle(call):
+        for _ in range(2):
+            await _spawn_and_wait(manager, [_child_done(
+                cost_usd=0.40,
+                billed_cost=0 if estimated else 0.40,
+                cost_source="opensquilla_estimate" if estimated else "provider_billed",
+            )])
+        manager.registry.archive(manager.registry.all_handles()[0].run_id)
+        return ToolResult(call.tool_use_id, call.tool_name, "finished")
+
+    agent = Agent(
+        provider=provider,
+        config=AgentConfig(max_turn_cost_usd=total_cap, max_turn_billed_cost_usd=billed_cap),
+        tool_definitions=[_SPAWN_TOOL], tool_handler=handle, subagent_manager=manager,
+    )
+    events = [event async for event in agent.run_turn("Delegate.")]
+    errors = [event for event in events if isinstance(event, EngineErrorEvent)]
+    assert [event.code for event in errors] == ([code] if code else [])
+    if code:
+        assert outcome_from_error(code=code).kind == "budgetLimited"
+        assert "$0.830000" in errors[0].message
+    assert provider.calls == (1 if code else 2)
+    done = next(event for event in events if isinstance(event, EngineDoneEvent))
+    assert done.cost_usd == pytest.approx(0.83 if code else 0.87)
+    assert manager.drain_completed_usage() == []
+
+
+@pytest.mark.parametrize("cap", ["max_turn_billed_cost_usd", "max_turn_cost_usd"])
+@pytest.mark.parametrize("child_cost,expected_calls", [(0.27, 2), (0.270000001, 1)])
+async def test_child_cost_at_cap_allows_next_call_but_one_nano_over_stops(
+    cap, child_cost, expected_calls,
+):
+    provider = _SpawningToolProvider()
+    manager = SubagentManager()
+
+    async def handle(call):
+        await _spawn_and_wait(manager, [
+            _child_done(cost_usd=child_cost, billed_cost=child_cost)
+        ])
+        return ToolResult(call.tool_use_id, call.tool_name, "finished")
+
+    agent = Agent(
+        provider=provider,
+        config=AgentConfig(**{cap: 0.30}),
+        tool_definitions=[_SPAWN_TOOL], tool_handler=handle, subagent_manager=manager,
+    )
+    events = [event async for event in agent.run_turn("Delegate.")]
+    assert provider.calls == expected_calls
+    # The second parent call itself adds $0.04, which does exceed the cap.
+    error = next(event for event in events if isinstance(event, EngineErrorEvent))
+    assert error.code == cap.removeprefix("max_").removesuffix("_usd") + "_budget_exceeded"
+    assert ("$0.340000" if expected_calls == 2 else "$0.300000") in error.message
 
 
 async def test_single_subagent_usage_rolls_into_parent_turn() -> None:

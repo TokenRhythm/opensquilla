@@ -108,7 +108,6 @@ from opensquilla.engine.tool_argument_recovery import (
 )
 from opensquilla.engine.tool_failure_recovery import (
     FAILURE_RECOVERY_CODE,
-    FAILURE_RECOVERY_INSTRUCTION,
     ToolFailureRecovery,
 )
 from opensquilla.engine.tool_result_store import (
@@ -6627,25 +6626,43 @@ class Agent:
                     code="turn_output_token_budget_exceeded",
                 )
             max_cost = _positive_float(getattr(self.config, "max_turn_billed_cost_usd", 0.0))
-            if max_cost is not None and total_billed_cost > max_cost:
+            max_total = _positive_float(getattr(self.config, "max_turn_cost_usd", 0.0))
+            billed = total_billed_cost
+            spent = total_cost_usd_accum
+            has_billed = total_cost_usd_accum_has_billed
+            has_estimate = total_cost_usd_accum_has_estimate
+            if max_cost is not None or max_total is not None:
+                for child in self.subagent_manager.peek_completed_usage():
+                    billed += child.billed_cost
+                    spent += child.cost_usd
+                    child_billed, child_estimated, _ = _cost_component_flags(
+                        cost_source=child.cost_source,
+                        cost_usd=child.cost_usd,
+                        billed_cost=child.billed_cost,
+                        missing_cost_entries=child.missing_cost_entries,
+                    )
+                    has_billed |= child_billed
+                    has_estimate |= child_estimated
+            # Match the ledger's nanodollar precision. Adding child costs in
+            # floats can otherwise make an exact cap look exceeded.
+            if max_cost is not None and round(billed, 9) > max_cost:
                 return ErrorEvent(
                     message=(
-                        f"Turn stopped after ${total_billed_cost:.6f} billed cost "
+                        f"Turn stopped after ${billed:.6f} billed cost "
                         f"(max_turn_billed_cost_usd=${max_cost:.6f})."
                     ),
                     code="turn_billed_cost_budget_exceeded",
                 )
-            max_total = _positive_float(getattr(self.config, "max_turn_cost_usd", 0.0))
-            if max_total is not None and total_cost_usd_accum > max_total:
-                if total_cost_usd_accum_has_billed and total_cost_usd_accum_has_estimate:
+            if max_total is not None and round(spent, 9) > max_total:
+                if has_billed and has_estimate:
                     cost_basis = "mixed"
-                elif total_cost_usd_accum_has_estimate:
+                elif has_estimate:
                     cost_basis = "estimated"
                 else:
                     cost_basis = "billed"
                 return ErrorEvent(
                     message=(
-                        f"Turn stopped after ${total_cost_usd_accum:.6f} "
+                        f"Turn stopped after ${spent:.6f} "
                         f"({cost_basis} cost basis; "
                         f"max_turn_cost_usd=${max_total:.6f})."
                     ),
@@ -7273,7 +7290,9 @@ class Agent:
                         reasoning_only_act_now_for_call: Message | None = None
                         if tool_failure_finalization_pending:
                             request_suffix_messages = [
-                                Message(role="user", content=FAILURE_RECOVERY_INSTRUCTION)
+                                Message(
+                                    role="user", content=tool_failure_recovery.final_instruction,
+                                )
                             ]
                         elif (
                             max_iterations_finalization_pending
@@ -7287,6 +7306,14 @@ class Agent:
                             # an assistant tail when it carries a reasoning prefill.
                             request_suffix_messages = [reasoning_only_act_now_message]
                             reasoning_only_act_now_for_call = reasoning_only_act_now_message
+                        elif tool_failure_recovery.read_hint:
+                            request_suffix_messages = [Message(
+                                role="user",
+                                content=(
+                                    "These reads returned unchanged results. Try a different "
+                                    "approach, use an appropriate wait tool, or answer now."
+                                ),
+                            )]
                         request_turn_messages = [
                             *base_request_turn_messages,
                             *request_suffix_messages,
@@ -9670,7 +9697,7 @@ class Agent:
                     ):
                         terminal_error = ErrorEvent(
                             message=tool_failure_recovery.terminal_message,
-                            code=FAILURE_RECOVERY_CODE,
+                            code=tool_failure_recovery.terminal_code,
                         )
                         yield self._transition(AgentState.ERROR)
                         yield terminal_error
@@ -9792,7 +9819,7 @@ class Agent:
                     ):
                         terminal_error = ErrorEvent(
                             message=tool_failure_recovery.terminal_message,
-                            code=FAILURE_RECOVERY_CODE,
+                            code=tool_failure_recovery.terminal_code,
                         )
                         yield self._transition(AgentState.ERROR)
                         yield terminal_error
@@ -13608,11 +13635,20 @@ class Agent:
                     pending_model_quality_retry = "validation_failure"
                 if turn_yielded:
                     break
+                tool_failure_recovery.observe_reads(
+                    [] if pending_input_batch_staged else tool_calls, executed_results,
+                    image_fingerprints=(
+                        hash((block.media_type, block.data))
+                        for blocks in recorded_result_blocks.values()
+                        for block in blocks
+                        if isinstance(block, ContentBlockImage)
+                    ),
+                )
                 if tool_failure_recovery.exhausted:
                     tool_failure_finalization_pending = True
                     self._write_turn_call_log(
                         "turn_policy_decision", action="finalize_without_tools",
-                        reason=FAILURE_RECOVERY_CODE, iteration=iterations,
+                        reason=tool_failure_recovery.terminal_code, iteration=iterations,
                     )
                 # ------ TOOL_CALLING → THINKING ------
                 yield self._transition(AgentState.THINKING)

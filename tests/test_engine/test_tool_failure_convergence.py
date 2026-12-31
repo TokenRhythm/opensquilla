@@ -52,7 +52,7 @@ def make_agent(provider, handler):
         config=AgentConfig(timeout=2, max_provider_retries=0),
         tool_definitions=[
             ToolDefinition(name=name, description="Synthetic tool", input_schema=ToolInputSchema())
-            for name in ("probe", "repair", "exec_command")
+            for name in ("probe", "repair", "exec_command", "read_file", "list_dir")
         ],
         tool_handler=handler,
     )
@@ -60,6 +60,102 @@ def make_agent(provider, handler):
 
 def failure(call, **fields):
     return ToolResult(call.tool_use_id, call.tool_name, json.dumps(fields), is_error=True)
+
+
+@pytest.mark.parametrize("paths,limit", [("A" * 12, 6), ("AB" * 6, 10)])
+@pytest.mark.parametrize("honors_stop", [True, False])
+async def test_unchanged_reads_hint_once_then_finalize(paths, limit, honors_stop):
+    provider = ScriptedProvider(
+        [[("read_file", {"path": path})] for path in paths], honors_stop=honors_stop,
+    )
+    reads = []
+
+    async def handler(call):
+        reads.append(call.arguments["path"])
+        return ToolResult(call.tool_use_id, call.tool_name, reads[-1])
+
+    events = [event async for event in make_agent(provider, handler).run_turn("Read files.")]
+    assert "".join(reads) == paths[:limit]
+    assert len(provider.requests) == limit + 1
+    assert provider.requests[-1]["tools"] is None
+    assert sum(
+        "Try a different approach" in str(request["messages"]) for request in provider.requests
+    ) == 1
+    errors = [event.code for event in events if isinstance(event, ErrorEvent)]
+    assert errors == ([] if honors_stop else ["tool_read_loop_exhausted"])
+
+
+@pytest.mark.parametrize("change", ["contents", "other_tool", "batch"])
+async def test_read_progress_keeps_tools_available(change):
+    read = ("list_dir", {"path": "."})
+    calls = [[read] for _ in range(12)]
+    if change == "other_tool":
+        calls[3::4] = [[("repair", {})]] * 3
+    if change == "batch":
+        calls = [[read, ("probe", {})] for _ in calls]
+    provider = ScriptedProvider(calls)
+
+    async def handler(call):
+        output = str(len(provider.requests) % 2) if change == "contents" else "same"
+        return ToolResult(call.tool_use_id, call.tool_name, output)
+
+    events = [event async for event in make_agent(provider, handler).run_turn("Check files.")]
+    assert len(provider.requests) == len(calls) + 1
+    assert all(request["tools"] for request in provider.requests)
+    assert not any(isinstance(event, ErrorEvent) for event in events)
+
+
+@pytest.mark.parametrize("changing", [True, False])
+async def test_read_loop_compares_images_when_read_file_text_is_unchanged(tmp_path, changing):
+    from opensquilla.provider.types import ContentBlockImage, ModelCapabilities
+    from opensquilla.tools.builtin.filesystem import read_file
+    from opensquilla.tools.types import ToolContext, current_tool_context
+    from tests.helpers.image_bytes import image_bytes
+
+    context = ToolContext(workspace_dir=str(tmp_path))
+    read = ("read_file", {"path": "frame.png"})
+    provider = ScriptedProvider([[read] for _ in range(8)])
+    receipts = []
+
+    async def handler(call):
+        color = f"#{len(receipts):06x}" if changing else "blue"
+        (tmp_path / "frame.png").write_bytes(image_bytes(color=color))
+        token = current_tool_context.set(context)
+        try:
+            text = await read_file(call.arguments["path"], _tool_use_id=call.tool_use_id)
+        finally:
+            current_tool_context.reset(token)
+        receipts.append(text)
+        return ToolResult(call.tool_use_id, call.tool_name, text)
+
+    agent = Agent(
+        provider=provider,
+        config=AgentConfig(
+            model_vision_support="supported",
+            model_capabilities=ModelCapabilities(supports_vision=True),
+        ),
+        tool_definitions=[
+            ToolDefinition(
+                name="read_file", description="Read image", input_schema=ToolInputSchema(),
+            ),
+        ],
+        tool_handler=handler,
+        tool_context=context,
+    )
+    events = [event async for event in agent.run_turn("Inspect the frames.")]
+    assert not any(isinstance(event, ErrorEvent) for event in events)
+    assert len(set(receipts)) == 1
+    assert len(receipts) == (8 if changing else 6)
+    assert bool(provider.requests[-1]["tools"]) is changing
+    images = {
+        block.data
+        for request in provider.requests
+        for message in request["messages"]
+        if isinstance(message.content, list)
+        for block in message.content
+        if isinstance(block, ContentBlockImage)
+    }
+    assert len(images) == (8 if changing else 1)
 
 
 @pytest.mark.parametrize("honors_stop", [False, True])

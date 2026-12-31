@@ -649,7 +649,8 @@ class _OmittedPatchPublishProvider:
                     "patch": (
                         "*** Begin Patch\n"
                         "*** Add File: patched.pdf\n"
-                        "+%PDF-1.4\\nPatched\n"
+                        "+%PDF-1.4\n"
+                        "+Patched\n"
                         "*** End Patch\n"
                     ),
                 },
@@ -713,8 +714,8 @@ class _MixedSizeOmittedPublishProvider:
         if call_number == 1:
             for index, payload in enumerate(
                 (
-                    {"path": "small.pdf", "content": "%PDF-small"},
-                    {"path": "large.pdf", "content": "%PDF-" + ("x" * 80)},
+                    {"path": "small.pdf", "content": "%PDF-1.4\nsmall"},
+                    {"path": "large.pdf", "content": "%PDF-1.4\n" + ("x" * 80)},
                 ),
                 start=1,
             ):
@@ -793,7 +794,7 @@ class _SameContentOmittedPublishProvider:
                     tool_name="write_file",
                     arguments={
                         "path": path,
-                        "content": "%PDF-same",
+                        "content": "%PDF-1.4\nsame",
                     },
                 )
             yield ProviderDone(stop_reason="tool_use", input_tokens=1, output_tokens=1)
@@ -833,7 +834,7 @@ class _PartialOmittedPublishProvider:
                 tool_name="write_file",
                 arguments={
                     "path": "second.pdf",
-                    "content": "%PDF-second",
+                    "content": "%PDF-1.4\nsecond",
                 },
             )
             yield ProviderDone(stop_reason="tool_use", input_tokens=1, output_tokens=1)
@@ -2569,7 +2570,7 @@ def test_auto_publish_nested_target_does_not_report_basename_as_resolved(tmp_pat
     reports = workspace / "reports"
     reports.mkdir(parents=True)
     target = reports / "deck.pdf"
-    target.write_text("<title>Deck</title>", encoding="utf-8")
+    target.write_bytes(b"%PDF-1.4\n%%EOF\n")
     ctx = ToolContext(
         is_owner=True,
         caller_kind=CallerKind.WEB,
@@ -2646,7 +2647,7 @@ def test_auto_publish_dedupes_current_artifact_by_store_safe_name(
     workspace = root / "w"
     workspace.mkdir()
     target = workspace / target_name
-    payload = b"<title>Already published</title>"
+    payload = b"%PDF-1.4\nAlready published\n%%EOF\n"
     target.write_bytes(payload)
     media_root = root / "m"
     store = ArtifactStore(media_root)
