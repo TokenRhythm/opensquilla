@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+## [0.5.9] - 2027-01-01
+
+### Changed
+
+- Show the last observed request stage, elapsed time and retry count in chat
+  errors and restored history when the information is available.
+- Load Gateway contracts on demand, send less data to the conversation sidebar
+  and avoid rescanning stored tool results for every message in long chats.
+- Check PDF headers and Excel workbook structure before delivery. Validate
+  JSON syntax for files up to 1 MiB.
+- Refresh Python, Web UI and Desktop dependencies.
+
+### Fixed
+
+- Keep chat available when optional workspace files cannot be read.
+  Desktop can recover from unreadable credentials without resetting the profile.
+- Keep the previous billing source when Desktop setup cannot save a change.
+  Honor a newly saved manual TokenRhythm key and protect refreshed credentials
+  from stale authentication failures.
+- Recognize TokenRhythm message limits in OpenAI-compatible error responses.
+  Stop empty stream updates from keeping a stalled request alive indefinitely.
+- Detect repeated reads that return unchanged content and count completed
+  subagents toward the parent turn's cost limits.
+- Wait for database writers to stop before closing shared storage. Report
+  incomplete shutdown when a writer remains active.
+
 ## [0.5.8] - 2026-11-05
 
 ### Added

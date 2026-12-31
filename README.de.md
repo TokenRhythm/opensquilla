@@ -51,9 +51,10 @@ Provider-Schicht spricht mit TokenRhythm, OpenRouter, OpenAI, Anthropic, Ollama,
 DeepSeek, Gemini, Qwen/DashScope und über 20 weiteren LLM-Providern —
 ohne Änderung an deinem Code oder deinem Konfigurationsschema.
 
-OpenSquilla 0.5.8 ist die aktuelle stabile Version.
+Wir bereiten die Veröffentlichung von OpenSquilla 0.5.9 vor. Die folgenden
+Downloadlinks für 0.5.9 funktionieren ab der Veröffentlichung.
 
-Downloads: [OpenSquilla 0.5.8](https://github.com/TokenRhythm/opensquilla/releases/tag/v0.5.8).
+Die aktuelle stabile Version ist [OpenSquilla 0.5.8](https://github.com/TokenRhythm/opensquilla/releases/tag/v0.5.8).
 
 Für aufgabenorientierte Produktdokumentation beginnst du am besten mit
 dem [OpenSquilla-Produktleitfaden](README.product.md) oder dem
@@ -79,10 +80,9 @@ Python-Wheel-Installationen verwenden versionsbehaftete Wheel-Dateinamen,
 weil die Installationsprogramme die im Wheel-Dateinamen eingebettete
 Version prüfen.
 
-Für den Desktop-Einsatz von 0.5.8 bevorzugst du die gepackten
-Desktop-Installationsprogramme aus dem GitHub-Release:
-`OpenSquilla-0.5.8-mac-arm64.dmg` unter macOS und
-`OpenSquilla-0.5.8-win-x64.exe` unter Windows.
+Für die Desktop-Version 0.5.9 findest du auf GitHub unter „Releases“
+`OpenSquilla-0.5.9-mac-arm64.dmg` für macOS und
+`OpenSquilla-0.5.9-win-x64.exe` für Windows.
 
 | Weg | Zielgruppe | Wann verwenden |
 | --- | --- | --- |
@@ -133,11 +133,11 @@ Installationslinks: [Git](https://git-scm.com/downloads) ·
 
 ### Desktop-Installationsprogramme
 
-Die 0.5.8-Desktop-Installationsprogramme bündeln die Vue-Steuerkonsole
+Die 0.5.9-Desktop-Installationsprogramme bündeln die Vue-Steuerkonsole
 und die Gateway-Runtime in einer Electron-Hülle.
 
-- macOS Apple Silicon: <https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.8/OpenSquilla-0.5.8-mac-arm64.dmg>
-- Windows x64: <https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.8/OpenSquilla-0.5.8-win-x64.exe>
+- macOS Apple Silicon: <https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.9/OpenSquilla-0.5.9-mac-arm64.dmg>
+- Windows x64: <https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.9/OpenSquilla-0.5.9-win-x64.exe>
 
 Für schnellere Downloads in Festlandchina verwende die direkten OSS-Download-Aliasse:
 - macOS Apple Silicon: <https://opensquilla-releases.oss-cn-beijing.aliyuncs.com/releases/latest/OpenSquilla-mac-arm64.dmg>
@@ -187,7 +187,7 @@ $env:Path = "$env:USERPROFILE\.local\bin;" + $env:Path
 **2. OpenSquilla installieren** — derselbe Befehl auf jeder Plattform.
 
 ```sh
-uv tool install --python 3.12 "opensquilla[recommended] @ https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.8/opensquilla-0.5.8-py3-none-any.whl"
+uv tool install --python 3.12 "opensquilla[recommended] @ https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.9/opensquilla-0.5.9-py3-none-any.whl"
 ```
 
 Damit wird das OpenSquilla-Wheel von der Release-URL installiert;
@@ -215,7 +215,7 @@ opensquilla gateway run
 
 Für eine vollständig festgelegte Installation verwende die
 versionsbehaftete Wheel-URL:
-`https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.8/opensquilla-0.5.8-py3-none-any.whl`.
+`https://github.com/TokenRhythm/opensquilla/releases/download/v0.5.9/opensquilla-0.5.9-py3-none-any.whl`.
 
 <a id="install-from-source"></a>
 

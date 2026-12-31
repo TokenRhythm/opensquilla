@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-CURRENT_VERSION = "0.5.8"
-CURRENT_DESKTOP_VERSION = "0.5.8"
+CURRENT_VERSION = "0.5.9"
+CURRENT_DESKTOP_VERSION = "0.5.9"
 CURRENT_TAG = f"v{CURRENT_VERSION}"
 HISTORICAL_PREVIEW_VERSION = "0.2.0rc1"
 HISTORICAL_PREVIEW_TAG = f"v{HISTORICAL_PREVIEW_VERSION}"
@@ -1632,7 +1632,8 @@ def test_current_release_notes_cover_upgrade_and_containers() -> None:
     assert "Supported database migrations run automatically" in normalized
     assert f"No Windows Portable assets are published for {CURRENT_VERSION}" in notes
     assert f"{CURRENT_VERSION} Portable zip" in notes
-    assert "## Upgrading from 0.5.7" in notes
+    assert "## Upgrading from 0.5.8" in notes
+    assert "Upgrading from 0.5.7 or earlier" in notes
     assert "Upgrading from 0.5.5 or earlier" in notes
     assert "must not\n> uninstall that build first" in notes
     assert r"%APPDATA%\OpenSquilla" in notes
