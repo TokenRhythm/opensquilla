@@ -383,8 +383,8 @@ def test_upgrade_config_snapshot_preserves_known_old_startup_only(
         if version in {"0.5.7", "0.5.8"}:
             config = config.replace("config_version = 1", "config_version = 2")
         assert probe["_runtime_config_text"](home, baseline_version=version) == config
-        if version == "0.5.4":
-            config += '\n[sandbox]\nrun_mode = "full"\n'
+        if version in {"0.5.3", "0.5.4"}:
+            config = config.replace("[llm]", '[sandbox]\nrun_mode = "full"\n\n[llm]')
     (home / "config.toml").write_text(config, encoding="utf-8")
     snapshot = tmp_path / "baseline.json"
     snapshot.write_text(json.dumps({
@@ -412,9 +412,11 @@ def test_upgrade_config_snapshot_preserves_known_old_startup_only(
         probe["verify_profile"](home, label, allow_runtime_config=True, **options)
 
 
+@pytest.mark.parametrize("version", ["0.5.3", "0.5.4"])
 @pytest.mark.parametrize("mutation", [
     ('model = "opensquilla-release-session-recovery-smoke"', 'model = "wrong"'),
     ('run_mode = "full"', 'run_mode = "safe"'),
+    ('run_mode = "full"', 'run_mode = "full"\nextra = true'),
     ('default_locale = "en"', 'default_locale = "zh-Hans"'),
     ("config_version = 1", "config_version = true"),
     ("config_version = 1", "config_version = 999"),
@@ -422,7 +424,7 @@ def test_upgrade_config_snapshot_preserves_known_old_startup_only(
     ('search_provider = "duckduckgo"', 'search_provider = "changed"'),
 ])
 def test_upgrade_baseline_rejects_protected_mutations(
-    tmp_path: Path, mutation: tuple[str, str],
+    tmp_path: Path, mutation: tuple[str, str], version: str,
 ) -> None:
     probe = runpy.run_path(".github/scripts/verify-release-profile-preservation.py")
     home = tmp_path / "profile"
@@ -434,15 +436,31 @@ def test_upgrade_baseline_rejects_protected_mutations(
     if mutation[1] == "":
         return  # An old client is allowed not to have written its schema stamp yet.
     snapshot = tmp_path / "baseline.json"
-    snapshot.write_text(json.dumps({"baselineVersion": "0.5.4", "config": changed}))
+    snapshot.write_text(json.dumps({"baselineVersion": version, "config": changed}))
     with pytest.raises(AssertionError, match="protected config"):
-        probe["_upgrade_config_baseline"](home, label, snapshot, "0.5.4")
+        probe["_upgrade_config_baseline"](home, label, snapshot, version)
+
+
+@pytest.mark.parametrize("version", ["0.5.3", "0.5.4"])
+def test_upgrade_candidate_cannot_add_or_remove_old_sandbox_mode(
+    tmp_path: Path, version: str,
+) -> None:
+    probe = runpy.run_path(".github/scripts/verify-release-profile-preservation.py")
+    config = probe["_runtime_config_text"](tmp_path, baseline_version=version)
+    stamped = config + '\n[sandbox]\nrun_mode = "full"\n'
+    snapshot = tmp_path / "baseline.json"
+    for before, after in ((config, stamped), (stamped, config)):
+        snapshot.write_text(json.dumps({"baselineVersion": version, "config": before}))
+        baseline = probe["_upgrade_config_baseline"](tmp_path, "upgrade", snapshot, version)
+        with pytest.raises(AssertionError, match="protected values"):
+            probe["_verify_runtime_config"](baseline, after)
 
 
 @pytest.mark.parametrize("version", ["0.5.7", "0.5.8"])
 @pytest.mark.parametrize("mutation", [
     ("config_version = 2", "config_version = 1"),
     ("config_version = 2", "config_version = 3"),
+    ("config_version = 2", 'config_version = 2\n[sandbox]\nrun_mode = "full"'),
     ('model = "opensquilla-release-session-recovery-smoke"', 'model = "wrong"'),
     ('default_locale = "en"', 'default_locale = "zh-Hans"'),
     ("enabled = false", "enabled = true"),

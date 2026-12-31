@@ -426,7 +426,8 @@ def _upgrade_config_baseline(home: Path, label: str, path: Path, version: str) -
         expected["config_version"] = _BASELINE_CONFIG_VERSIONS[version]
     if "control_ui" in actual:
         expected["control_ui"] = {"default_locale": "en"}
-    if version == "0.5.4" and "sandbox" in actual:
+    # Both legacy gateways can persist this default before updater handoff.
+    if version in {"0.5.3", "0.5.4"} and "sandbox" in actual:
         expected["sandbox"] = {"run_mode": "full"}
     assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True), (
         "old-client startup changed protected config values"
