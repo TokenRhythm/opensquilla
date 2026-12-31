@@ -963,6 +963,51 @@ async def test_existing_database_reopens_with_reader_and_passes_quick_check(
 
 
 @pytest.mark.asyncio
+async def test_close_waits_for_final_commit_and_preserves_a_pinned_wal(tmp_path) -> None:
+    path = tmp_path / "sessions.db"
+    wal = tmp_path / "sessions.db-wal"
+    storage = await SessionStorage.open(str(path))
+    reader = sqlite3.connect(path, isolation_level=None)
+    gate = _CommitGateConnection(storage.conn, commit_count=1)
+    tasks: list[asyncio.Task[Any]] = []
+    try:
+        await storage.upsert_session(_transcript_session())
+        await _accept_transcript_turn(storage, "first", updated_at=150)
+        # Hold an independent snapshot across writer close and reopen. SQLite
+        # must keep the old snapshot and the new committed frames available.
+        reader.execute("BEGIN")
+        query = "SELECT message_id FROM transcript_entries ORDER BY id"
+        assert reader.execute(query).fetchall() == [("first",)]
+        storage._conn = gate
+        write = asyncio.create_task(_accept_transcript_turn(storage, "last", updated_at=200))
+        tasks.append(write)
+        await gate.wait_until_commit(0)
+        closing = asyncio.create_task(storage.close())
+        tasks.append(closing)
+        await asyncio.sleep(0)
+        assert not closing.done()
+        gate.release_commit(0)
+        await asyncio.gather(write, closing)
+        assert wal.stat().st_size > 0
+        assert reader.execute(query).fetchall() == [("first",)]
+
+        reopened = await SessionStorage.open(str(path))
+        try:
+            transcript = await reopened.get_transcript(_TRANSCRIPT_SESSION_ID)
+            assert [entry.message_id for entry in transcript] == ["first", "last"]
+            assert reader.execute(query).fetchall() == [("first",)]
+            reader.rollback()
+            assert reader.execute(query).fetchall() == [("first",), ("last",)]
+        finally:
+            await reopened.close()
+    finally:
+        gate.release_all()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        reader.close()
+        await storage.close()
+
+
+@pytest.mark.asyncio
 async def test_close_takes_writer_lock_before_transcript_reader_lock() -> None:
     # Exercise the real locks without timing SQLite worker or filesystem shutdown.
     # Real connection handle release is covered by the integration tests above.

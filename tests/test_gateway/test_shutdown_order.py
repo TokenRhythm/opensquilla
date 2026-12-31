@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,8 @@ import pytest
 
 from opensquilla.gateway.boot import GatewayServer, ServiceContainer
 from opensquilla.gateway.config import GatewayConfig
+from opensquilla.gateway.shutdown import ShutdownRequest
+from opensquilla.gateway.task_runtime import TaskRuntimeShutdownResult
 
 
 class _CancellationResistantConnection:
@@ -71,6 +74,183 @@ def _gateway_server_for_ws_close_test() -> tuple[
         _pid_lock=mock_pid_lock,
     )
     return server, fake_server, mock_services, mock_pid_lock
+
+
+def _storage_gateway(monkeypatch: pytest.MonkeyPatch, services: ServiceContainer):
+    server, listener, _, pid_lock = _gateway_server_for_ws_close_test()
+    server._services = services
+    monkeypatch.setattr(
+        "opensquilla.gateway.boot.get_registry",
+        lambda: SimpleNamespace(broadcast=AsyncMock(), all=lambda: []),
+    )
+    monkeypatch.setattr("opensquilla.mcp.discovery.close_active_clients", AsyncMock())
+    return server, listener, pid_lock
+
+
+async def test_gateway_drain_commits_final_reply_before_storage_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from opensquilla.session.manager import SessionManager
+    from opensquilla.session.storage import SessionStorage
+
+    path = str(tmp_path / "sessions.db")
+    storage = await SessionStorage.open(path)
+    try:
+        manager = SessionManager(storage)
+        session = await manager.create("agent:main:webchat:shutdown")
+
+        async def shutdown(*, graceful=False, **kwargs):
+            if graceful:
+                await manager.append_message(session.session_key, "assistant", "final reply")
+
+        services = ServiceContainer(
+            config=GatewayConfig(), session_manager=manager,
+            task_runtime=SimpleNamespace(shutdown=shutdown),
+        )
+        server, _, pid_lock = _storage_gateway(monkeypatch, services)
+        assert await server.close() is None
+        assert storage._conn is None
+        pid_lock.release.assert_called_once()
+    finally:
+        await storage.close()
+
+    reopened = await SessionStorage.open(path)
+    try:
+        entries = await reopened.get_transcript(session.session_id)
+        assert [(entry.role, entry.content) for entry in entries] == [("assistant", "final reply")]
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.parametrize("failure", ["memory_manager", "memory_store", "session_storage", None])
+async def test_gateway_reports_store_close_failures_after_remaining_cleanup(
+    monkeypatch: pytest.MonkeyPatch, failure: str | None,
+) -> None:
+    order: list[str] = []
+
+    def owner(name: str):
+        async def close():
+            order.append(name)
+            if name == failure:
+                raise OSError("private storage path")
+
+        return SimpleNamespace(close=close)
+
+    services = ServiceContainer(
+        config=GatewayConfig(),
+        memory_managers={"main": owner("memory_manager")},
+        memory_stores={"one": owner("memory_store"), "two": owner("other_store")},
+        session_manager=SimpleNamespace(storage=owner("session_storage")),
+    )
+    server, listener, pid_lock = _storage_gateway(monkeypatch, services)
+    if failure in ("session_storage", None):
+        server.app.state.shutdown_request = ShutdownRequest("drain", time.monotonic() + 30)
+    logger = MagicMock()
+    monkeypatch.setattr("opensquilla.gateway.boot.log", logger)
+    result = await server.close()
+
+    assert order == ["memory_manager", "memory_store", "other_store", "session_storage"]
+    assert listener.should_exit and server._task.done()
+    if failure is None:
+        assert result is None
+        pid_lock.release.assert_called_once()
+    else:
+        assert result is not None and not result.clean
+        pid_lock.release.assert_not_called()
+        assert failure in str(logger.mock_calls)
+        assert "private storage path" not in str(logger.mock_calls)
+
+
+async def test_service_close_distinguishes_new_memory_failures_from_older_degradation(
+    tmp_path: Path,
+) -> None:
+    from opensquilla.memory.manager import MemoryManager
+
+    manager = MemoryManager(
+        agent_id="main", db_path=tmp_path / "memory.db",
+        store=SimpleNamespace(close=AsyncMock(side_effect=[OSError("private path"), None])),
+        sync_manager=SimpleNamespace(stop=AsyncMock()),
+        retriever=SimpleNamespace(close=AsyncMock()), turn_capture=MagicMock(),
+    )
+    services = ServiceContainer(config=GatewayConfig(), memory_managers={"main": manager})
+    with pytest.raises(RuntimeError, match="memory_manager") as failure:
+        await services.close()
+    assert "private path" not in str(failure.value)
+    assert manager.degraded[-1].error == "OSError"
+    await services.close()
+
+
+@pytest.mark.parametrize("legacy_only", [False, True])
+@pytest.mark.parametrize("busy", ["sync", "retriever"])
+async def test_memory_producer_failure_cannot_close_store_through_legacy_alias(
+    tmp_path: Path, legacy_only: bool, busy: str,
+) -> None:
+    from opensquilla.memory.manager import MemoryManager
+
+    watcher = SimpleNamespace(stop=AsyncMock())
+    retriever = SimpleNamespace(close=AsyncMock())
+    store = SimpleNamespace(close=AsyncMock())
+    storage = SimpleNamespace(close=AsyncMock())
+    blocked = watcher.stop if busy == "sync" else retriever.close
+    blocked.side_effect = [OSError("private path"), None]
+    manager = MemoryManager(
+        agent_id="main", db_path=tmp_path / "memory.db",
+        store=store, sync_manager=watcher, retriever=retriever, turn_capture=MagicMock(),
+    )
+    services = ServiceContainer(
+        config=GatewayConfig(), memory_managers={} if legacy_only else {"main": manager},
+        memory_watchers=[watcher], memory_retrievers={"main": retriever},
+        memory_stores={"main": store}, session_manager=SimpleNamespace(storage=storage),
+    )
+    with pytest.raises(RuntimeError, match="memory_"):
+        await services.close()
+    blocked.assert_awaited_once()
+    store.close.assert_not_awaited()
+    if busy == "sync":
+        storage.close.assert_not_awaited()
+
+    await services.close()
+    store.close.assert_awaited_once()
+    storage.close.assert_awaited()
+
+
+@pytest.mark.parametrize("owner", ["runtime", "direct_runtime", "heartbeat", "cron"])
+async def test_unsettled_producer_keeps_databases_open(
+    monkeypatch: pytest.MonkeyPatch, owner: str,
+) -> None:
+    memory = SimpleNamespace(close=AsyncMock())
+    storage = SimpleNamespace(close=AsyncMock())
+    live_runtime = owner in {"runtime", "direct_runtime"}
+    runtime = TaskRuntimeShutdownResult(
+        clean=not live_runtime, elapsed_ms=42, abandoned_task_count=0,
+        remaining_driver_count=int(live_runtime),
+        remaining_reservation_count=0, remaining_auxiliary_count=0,
+    )
+    services = ServiceContainer(
+        config=GatewayConfig(),
+        task_runtime=SimpleNamespace(shutdown=AsyncMock(return_value=runtime)),
+        heartbeat_loop=SimpleNamespace(stop=AsyncMock()),
+        cron_scheduler=SimpleNamespace(stop=AsyncMock(), _store=SimpleNamespace(close=AsyncMock())),
+        memory_stores={"main": memory},
+        session_manager=SimpleNamespace(storage=storage),
+    )
+    if owner == "heartbeat":
+        services.heartbeat_loop.stop.side_effect = RuntimeError("still running")
+    if owner == "cron":
+        services.cron_scheduler.stop.side_effect = RuntimeError("still running")
+    if owner == "direct_runtime":
+        with pytest.raises(RuntimeError, match="task_runtime"):
+            await services.close()
+    else:
+        server, listener, pid_lock = _storage_gateway(monkeypatch, services)
+        result = await server.close()
+        assert result is not None and not result.clean and result.elapsed_ms == 42
+        assert listener.should_exit and server._task.done()
+        pid_lock.release.assert_not_called()
+    memory.close.assert_not_awaited()
+    storage.close.assert_not_awaited()
+    if owner == "cron":
+        services.cron_scheduler._store.close.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -343,8 +523,6 @@ async def test_close_preserves_connection_cancellation_semantics() -> None:
 async def test_channel_timeout_keeps_live_dependencies_and_process_ownership(
     runtime_present: bool,
 ) -> None:
-    from opensquilla.gateway.task_runtime import TaskRuntimeShutdownResult
-
     server, fake_server, services, pid_lock = _gateway_server_for_ws_close_test()
     previous = TaskRuntimeShutdownResult(
         clean=True,

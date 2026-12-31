@@ -308,10 +308,12 @@ class MemoryManager:
         operation: str,
         error: Exception,
     ) -> None:
+        # Shutdown exceptions may contain private paths or query data.
+        detail = type(error).__name__ if operation in {"stop", "close"} else str(error)
         degradation = MemoryDegradation(
             component=component,
             operation=operation,
-            error=str(error),
+            error=detail,
         )
         self.degraded.append(degradation)
         log.warning(
@@ -319,7 +321,7 @@ class MemoryManager:
             agent_id=self.agent_id,
             component=component,
             operation=operation,
-            error=str(error),
+            error=detail,
         )
 
     async def search(
@@ -392,27 +394,33 @@ class MemoryManager:
             text_weight=self.text_weight,
         )
 
-    async def _best_effort_call(self, component: str, operation: str, obj: Any) -> None:
+    async def _best_effort_call(self, component: str, operation: str, obj: Any) -> bool:
         call = getattr(obj, operation, None)
         if call is None:
-            return
+            return True
         try:
-            await call()
+            if component == "retriever":
+                await asyncio.wait_for(call(), timeout=5.0)
+            else:
+                await call()
+            return True
         except Exception as exc:  # noqa: BLE001
             self._record_degradation(
                 component=component,
                 operation=operation,
                 error=exc,
             )
+            return False
 
     async def close(self) -> None:
         """Tear down in safe order: sync_manager first (background tasks),
         then retriever, then store (aiosqlite main connection).
         Idempotent — calling twice is safe.
         """
-        await self._best_effort_call("sync_manager", "stop", self.sync_manager)
-        await self._best_effort_call("retriever", "close", self.retriever)
-        await self._best_effort_call("store", "close", self.store)
+        stopped = await self._best_effort_call("sync_manager", "stop", self.sync_manager)
+        drained = await self._best_effort_call("retriever", "close", self.retriever)
+        if stopped and drained:
+            await self._best_effort_call("store", "close", self.store)
 
 
 async def build_memory_managers(

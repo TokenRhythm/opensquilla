@@ -766,6 +766,8 @@ class ServiceContainer:
             self._approval_channel_notifier_remove = None
 
         # ── 1. Stop scheduled producers (no further writes after this) ──
+        unsettled: set[str] = set()
+        close_failures: set[str] = set()
         daily_usage_task = self.daily_usage_telemetry_task
         self.daily_usage_telemetry_task = None
         if daily_usage_task is not None:
@@ -791,35 +793,45 @@ class ServiceContainer:
             try:
                 await self.prompt_cache_keepalive_service.close()
             except Exception:
-                pass
-            self.prompt_cache_keepalive_service = None
+                unsettled.add("prompt_cache_keepalive")
+            else:
+                self.prompt_cache_keepalive_service = None
         if self.heartbeat_loop is not None:
             try:
                 await self.heartbeat_loop.stop()
             except Exception:
-                pass
+                unsettled.add("heartbeat")
         if self.cron_scheduler is not None:
             try:
                 await self.cron_scheduler.stop()
             except Exception:
-                pass
+                unsettled.add("cron")
             store = getattr(self.cron_scheduler, "_store", None)
-            if store is not None and hasattr(store, "close"):
+            if "cron" not in unsettled and store is not None and hasattr(store, "close"):
                 try:
                     await store.close()
                 except Exception:
-                    pass
+                    close_failures.add("cron_store")
         if self.goal_service is not None:
             try:
                 await self.goal_service.close()
             except Exception:
-                log.debug("gateway.goal_service_close_failed", exc_info=True)
-            self.goal_service = None
+                unsettled.add("goals")
+            else:
+                self.goal_service = None
         if self.task_runtime is not None:
             try:
-                await self.task_runtime.shutdown()
+                result = await self.task_runtime.shutdown()
+                if result is not None and not result.clean:
+                    unsettled.add("task_runtime")
             except Exception:
-                pass
+                unsettled.add("task_runtime")
+        # Direct container callers do not pass through GatewayServer's
+        # graceful drain. Keep shared dependencies alive for residual writers.
+        if unsettled:
+            log.error("gateway.producers_not_stopped", phases=sorted(unsettled))
+            raise RuntimeError("Gateway producers did not stop: " + ", ".join(sorted(unsettled)))
+        if self.task_runtime is not None:
             try:
                 from opensquilla.tools.builtin.sessions import set_task_runtime
 
@@ -916,44 +928,59 @@ class ServiceContainer:
             pass
 
         # ── 2. Tear down memory tier through MemoryManager ──
-        # In real boot, the legacy `memory_watchers` / `memory_stores` below
-        # are the SAME object identities as those reachable via memory_managers,
-        # so the subsequent loops are no-op double-stops/closes (both sync_manager
-        # and store close are idempotent — see memory/store.py:642 and
-        # memory/sync_manager.py:104). Direct ServiceContainer constructors that
-        # only populate the legacy fields (e.g. tests) still get torn down by the
-        # legacy paths.
-        #
-        # Retrievers run BEFORE managers so any in-flight search cleanup runs
-        # before the underlying DB connection is closed. Per-retriever timeout
-        # prevents one wedged retriever from stalling the entire shutdown.
-        for retriever in self.memory_retrievers.values():
-            try:
-                await asyncio.wait_for(retriever.close(), timeout=5.0)
-            except (TimeoutError, Exception) as e:  # noqa: BLE001 — fail-open shutdown
-                log.warning("retriever_close_failed_or_timed_out", error=str(e))
+        # Normal boot exposes each managed component through legacy aliases.
+        # Do not close a store through its alias after its owner refused to
+        # close it because its sync worker or retriever was still active.
+        managed = {
+            id(getattr(manager, attr, None))
+            for manager in self.memory_managers.values()
+            for attr in ("sync_manager", "retriever", "store")
+        }
         for mgr in self.memory_managers.values():
             try:
+                degraded = getattr(mgr, "degraded", ())
+                before = len(degraded)
                 await mgr.close()
+                for failure in degraded[before:]:
+                    close_failures.add("memory_manager")
+                    if failure.component == "sync_manager":
+                        unsettled.add("memory_watcher")
             except Exception:
-                pass
+                close_failures.add("memory_manager")
+                if getattr(mgr, "sync_manager", None) is not None:
+                    unsettled.add("memory_watcher")
         for watcher in self.memory_watchers:
-            try:
-                await watcher.stop()
-            except Exception:
-                pass
-        for store in self.memory_stores.values():
-            try:
-                await store.close()
-            except Exception:
-                pass
-        if self.session_manager is not None:
-            storage = get_session_storage(self.session_manager)
-            if storage and hasattr(storage, "close"):
+            if id(watcher) not in managed:
                 try:
-                    await storage.close()
+                    await watcher.stop()
                 except Exception:
-                    pass
+                    unsettled.add("memory_watcher")
+        for retriever in self.memory_retrievers.values():
+            if id(retriever) not in managed:
+                try:
+                    await asyncio.wait_for(retriever.close(), timeout=5.0)
+                except Exception:
+                    unsettled.add("memory_retriever")
+        for store in self.memory_stores.values():
+            if not unsettled and id(store) not in managed:
+                try:
+                    await store.close()
+                except Exception:
+                    close_failures.add("memory_store")
+        close_failures.update(unsettled)
+        # A live session-source indexer may still read session storage.
+        if self.session_manager is not None and "memory_watcher" not in unsettled:
+            try:
+                storage = get_session_storage(self.session_manager)
+                if storage is not None and hasattr(storage, "close"):
+                    await storage.close()
+            except Exception:
+                close_failures.add("session_storage")
+        if close_failures:
+            # Report only fixed phase names after every independent close.
+            # GatewayServer will retain its profile lease on this failure.
+            log.error("gateway.storage_close_incomplete", phases=sorted(close_failures))
+            raise RuntimeError("Gateway storage close failed: " + ", ".join(sorted(close_failures)))
 
 
 # Server boot timestamp (set once at first start)
