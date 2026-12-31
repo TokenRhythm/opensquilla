@@ -101,14 +101,14 @@ async def test_memory_io_keeps_real_gateway_health_responsive(
     if phase == "background_scan":
         await finish_within_deadline(manager.start())
     if phase in {"initial_scan", "background_scan"}:
-        original = Path.rglob
+        original = os.scandir
 
-        def blocked_rglob(path, *args, **kwargs):
-            if path == memory and not block.entered.is_set():
+        def blocked_scandir(path, *args, **kwargs):
+            if not isinstance(path, int) and Path(path) == memory and not block.entered.is_set():
                 block.wait()
             return original(path, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "rglob", blocked_rglob)
+        monkeypatch.setattr(os, "scandir", blocked_scandir)
     else:
         original = Path.read_text
 

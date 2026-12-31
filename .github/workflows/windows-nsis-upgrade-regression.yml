@@ -334,7 +334,7 @@ jobs:
               switch ($env:PACKAGED_PROBE) {
                 'dependency-audit' {
                   $inventory = Join-Path $installRoot 'resources/runtime/gateway/dependency-inventory.json'
-                  python .github/scripts/audit_dependencies.py --repo . --python-only --python-inventory $inventory --output-dir "$proofRoot/dependency-audit"
+                  python .github/scripts/audit_dependencies.py --repo . --python-only --python-inventory $inventory --output-dir "$proofRoot/dependency-audit" --ci-profile installed
                   if ($LASTEXITCODE -ne 0) { throw 'Frozen dependency audit failed' }
                 }
                 'gateway-smoke' {
@@ -437,7 +437,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Locked wheelhouse build failed' }
           $inventories = @(Get-ChildItem build/wheelhouse-zip -Filter dependency-inventory.json -Recurse -File)
           if ($inventories.Count -ne 1) { throw 'Expected one wheelhouse inventory' }
-          python .github/scripts/audit_dependencies.py --repo . --python-only --python-inventory $inventories[0].FullName --output-dir "$env:RUNNER_TEMP/wheelhouse-dependency-audit"
+          python .github/scripts/audit_dependencies.py --repo . --python-only --python-inventory $inventories[0].FullName --output-dir "$env:RUNNER_TEMP/wheelhouse-dependency-audit" --ci-profile '${{ matrix.profile }}'
           if ($LASTEXITCODE -ne 0) { throw 'Wheelhouse dependency audit failed' }
       - uses: actions/upload-artifact@v4
         if: always()

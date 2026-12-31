@@ -187,6 +187,111 @@ class _Selector:
         self.provider.model = model
 
 
+@pytest.mark.parametrize("same_workspace", [True, False])
+async def test_chat_survives_unreadable_bootstrap_and_retries_next_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_workspace: bool,
+) -> None:
+    bootstrap = tmp_path / "bootstrap"
+    bootstrap.mkdir()
+    project = bootstrap if same_workspace else tmp_path
+    (bootstrap / "AGENTS.md").write_text("restored instructions", encoding="utf-8")
+    (bootstrap / "USER.md").write_text("readable preference", encoding="utf-8")
+    (bootstrap / "agent.md").write_text("legacy instructions", encoding="utf-8")
+    provider = _Provider()
+    runner = TurnRunner(
+        provider_selector=_Selector(provider),
+        config=GatewayConfig(
+            workspace_dir=str(bootstrap), state_dir=str(tmp_path / "state"),
+            squilla_router=SquillaRouterConfig(enabled=False),
+        ),
+    )
+    context = ToolContext(
+        is_owner=True, caller_kind=CallerKind.WEB, workspace_dir=str(project),
+    )
+    original_open = Path.open
+
+    def deny_agents(path, *args, **kwargs):
+        if path.name == "AGENTS.md" and path.parent.name == bootstrap.name:
+            raise PermissionError(13, "Permission denied", str(path))
+        return original_open(path, *args, **kwargs)
+
+    async def send():
+        events = [event async for event in runner.run(
+            "hello", "agent:main:webchat:example", tool_context=context,
+            run_kind="session_turn", no_memory_capture=True,
+        )]
+        assert not [event for event in events if isinstance(event, ErrorEvent)]
+        assert events[-1].kind == "done"
+        return str(provider.calls[-1])
+
+    monkeypatch.setattr("opensquilla.token_estimation._get_encoding", lambda: None)
+    with monkeypatch.context() as denied:
+        denied.setattr(Path, "open", deny_agents)
+        first = await send()
+    assert "readable preference" in first
+    assert "legacy instructions" not in first
+    assert "restored instructions" not in first
+    if same_workspace:
+        assert "unreadable (PermissionError)" in first
+    second = await send()
+    assert "restored instructions" in second
+    assert len(provider.calls) == 2
+
+
+@pytest.mark.parametrize("blocked", ["MEMORY.md", "memory"])
+async def test_chat_retries_denied_memory_scan_without_removing_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from opensquilla.memory.sync_manager import MemorySyncManager
+
+    (tmp_path / "MEMORY.md").write_text("recovered memory", encoding="utf-8")
+    (tmp_path / "memory").mkdir()
+    store = AsyncMock()
+    store.list_paths.return_value = ["MEMORY.md"]
+    store.index_file.return_value = 1
+    sync = MemorySyncManager(store=store, workspace_dir=tmp_path, memory_dir=tmp_path / "memory")
+    provider = _Provider()
+    runner = TurnRunner(
+        provider_selector=_Selector(provider),
+        config=GatewayConfig(
+            workspace_dir=str(tmp_path), state_dir=str(tmp_path / "state"),
+            squilla_router=SquillaRouterConfig(enabled=False),
+        ),
+        memory_sync_managers={"main": sync},
+    )
+    original = Path.stat
+
+    def deny(path, *args, **kwargs):
+        if path.name == blocked and path.parent.name == tmp_path.name:
+            raise PermissionError("metadata unavailable")
+        return original(path, *args, **kwargs)
+
+    async def send():
+        events = [event async for event in runner.run(
+            "hello", "agent:main:webchat:recovery", run_kind="session_turn",
+            tool_context=ToolContext(
+                is_owner=True, caller_kind=CallerKind.WEB, workspace_dir=str(tmp_path),
+            ),
+            no_memory_capture=True,
+        )]
+        assert events[-1].kind == "done"
+        return str(provider.calls[-1])
+
+    monkeypatch.setattr("opensquilla.token_estimation._get_encoding", lambda: None)
+    with monkeypatch.context() as denied:
+        denied.setattr(Path, "stat", deny)
+        first = await send()
+        if blocked == "MEMORY.md":
+            assert "recovered memory" not in first
+        store.index_file.assert_not_awaited()
+    assert "recovered memory" in await send()
+    store.index_file.assert_awaited_once()
+    store.remove_file.assert_not_awaited()
+    assert len(provider.calls) == 2
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("denied", [False, True])
 async def test_real_turn_surfaces_source_tools_without_bypassing_explicit_deny(

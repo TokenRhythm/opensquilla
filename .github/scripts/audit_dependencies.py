@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Audit immutable dependency inventories; incomplete evidence fails closed.
 
-Exit 0: complete, no known vulnerabilities; 1: vulnerabilities; 2: audit error.
+Exit 0: complete, no blocking findings; 1: blocking findings; 2: audit error.
 No project dependencies are installed and no dependency files are rewritten.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,6 +23,50 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 POLICY = ".github/ci/dependency-audit.v1.json"
 NPM_PROJECTS = {"webui": "opensquilla-webui", "electron": "desktop/electron"}
+
+# Temporary CI risk decisions reviewed in #2122. Renewals require a maintainer
+# review of this file. Deadlines are exclusive, at midnight UTC.
+CI_RISKS = {
+    # No direct ImageMath use. Upgrade when python-pillow/Pillow#10641 ships.
+    ("pillow", "13.0.0", "CVE-2026-137940"): (
+        "GHSA-rr9w-vmjp-9cg9", datetime(2027, 1, 6, tzinfo=UTC),
+    ),
+    # Default router verifies model hashes. Legacy bundles must be trusted.
+    # Revisit lightgbm-org/LightGBM#7357 before extending this decision.
+    ("lightgbm", "4.7.0", "CVE-2026-92786"): (
+        "GHSA-fhjh-xqqj-cjf5", datetime(2027, 1, 13, tzinfo=UTC),
+    ),
+}
+
+
+def ci_risk_acceptances(
+    report: dict[str, Any], profile: str | None, now: datetime,
+) -> list[dict[str, str]]:
+    """Evaluate only raw Python findings for main integration, never release jobs."""
+    event, ref = os.getenv("GITHUB_EVENT_NAME"), os.getenv("GITHUB_REF", "")
+    if os.getenv("GITHUB_WORKFLOW") != "CI" or not (
+        (event == "pull_request" and os.getenv("GITHUB_BASE_REF") == "main")
+        or (event == "merge_group" and ref.startswith("refs/heads/gh-readonly-queue/main/"))
+        or (event == "push" and ref == "refs/heads/main")
+    ):
+        return []
+    if profile not in ("locked", "core", "recommended", "installed"):
+        return []
+    findings = report.get("findings")
+    if (report.get("coverage_complete") is not True or not isinstance(findings, list)
+            or report.get("vulnerability_count") != len(findings)):
+        return []
+    accepted = []
+    for (name, version, advisory), (alias, expires) in CI_RISKS.items():
+        if now >= expires or (name == "lightgbm" and profile == "core"):
+            continue
+        if any(
+            isinstance(f, dict) and f.get("name") == name and f.get("version") == version
+            and f.get("id") == advisory and f.get("aliases") == [alias]
+            and f.get("fix_versions") == [] for f in findings
+        ):
+            accepted.append({"id": advisory, "expires_at": expires.isoformat()})
+    return accepted
 
 
 class AuditError(Exception):
@@ -167,8 +212,7 @@ def validate_python_report(report: Any, expected: set[tuple[str, str]]) -> dict[
     if not isinstance(report, dict) or not isinstance(report.get("dependencies"), list):
         raise AuditError("Python audit response has no dependency inventory")
     observed: set[tuple[str, str]] = set()
-    findings = []
-    seen_vulnerabilities: set[tuple[str, str, str]] = set()
+    findings: dict[tuple[str, str, str], dict[str, Any]] = {}
     for package in report["dependencies"]:
         key = package_key(package)
         if package.get("skip_reason") or not isinstance(package.get("vulns"), list):
@@ -178,15 +222,15 @@ def validate_python_report(report: Any, expected: set[tuple[str, str]]) -> dict[
             if not isinstance(vuln, dict) or not isinstance(vuln.get("id"), str):
                 raise AuditError("Malformed Python vulnerability record")
             finding_key = (*key, vuln["id"])
-            if finding_key not in seen_vulnerabilities:
-                findings.append({"name": key[0], "version": key[1], **vuln})
-                seen_vulnerabilities.add(finding_key)
+            finding = {**vuln, "name": key[0], "version": key[1]}
+            if findings.setdefault(finding_key, finding) != finding:
+                raise AuditError("Conflicting Python vulnerability records")
     if observed != expected:
         missing, extra = sorted(expected - observed), sorted(observed - expected)
         raise AuditError(f"Python audit coverage mismatch: missing={missing}, extra={extra}")
     return {
         "package_versions": len(expected), "coverage_complete": True,
-        "findings": findings, "vulnerability_count": len(findings),
+        "findings": list(findings.values()), "vulnerability_count": len(findings),
     }
 
 
@@ -354,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--python-only", action="store_true")
     parser.add_argument("--python-inventory", type=Path)
+    parser.add_argument("--ci-profile", choices=("locked", "core", "recommended", "installed"))
     args = parser.parse_args(argv)
     if args.python_inventory and not args.python_only:
         parser.error("--python-inventory requires --python-only")
@@ -379,6 +424,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.python_inventory:
             args.python_inventory = args.python_inventory.resolve()
             summary["inputs"]["python_inventory"] = sha256(args.python_inventory)
+        if args.ci_profile:
+            profile = "locked"
+            if args.python_inventory:
+                inventory = read_json(args.python_inventory)
+                if not isinstance(inventory, dict):
+                    raise AuditError("Invalid artifact inventory")
+                profile = "installed"
+                if inventory.get("kind") == "wheelhouse":
+                    profile = inventory.get("profile")
+                    if profile not in ("core", "recommended"):
+                        raise AuditError("Unknown wheelhouse profile")
+            if profile != args.ci_profile:
+                raise AuditError("CI profile does not match the audited inventory")
         commit = run_command(["git", "rev-parse", "HEAD"], cwd=repo, timeout=30)
         require_success(commit, "git revision")
         summary["commit"] = commit.stdout.strip()
@@ -406,11 +464,22 @@ def main(argv: list[str] | None = None) -> int:
     except (AuditError, OSError, ValueError, KeyError, TypeError) as exc:
         errors.append({"message": str(exc)})
     findings = sum(result["vulnerability_count"] for result in summary["results"].values())
-    exit_code = 2 if errors else (1 if findings else 0)
-    summary.update(finished_at=datetime.now(UTC).isoformat(), exit_code=exit_code)
+    now = datetime.now(UTC)
+    accepted = [] if errors else ci_risk_acceptances(
+        summary["results"]["python"], args.ci_profile, now,
+    )
+    blocking = findings - len(accepted)
+    exit_code = 2 if errors else (1 if blocking else 0)
+    summary.update(
+        finished_at=now.isoformat(), exit_code=exit_code, ci_profile=args.ci_profile,
+        accepted_risks=accepted, blocking_count=blocking,
+    )
+    for risk in accepted:
+        print(f"::warning::CI temporarily accepts {risk['id']} until {risk['expires_at']}")
     write_json(output / "summary.json", summary)
     print(
         f"Dependency audit: {len(errors)} errors, {findings} vulnerable package records; "
+        f"{len(accepted)} temporarily accepted, {blocking} blocking; "
         f"{output / 'summary.json'}",
     )
     return exit_code

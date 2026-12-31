@@ -58,13 +58,22 @@ class ProjectRulesSnapshot:
         )
 
 
+def _instruction_candidate(directory: Path) -> tuple[Path, str | None] | None:
+    """Only confirmed absence permits falling back to the legacy name."""
+    for path in (directory / "AGENTS.md", directory / "agent.md"):
+        try:
+            os.lstat(path)  # A broken symlink still owns the name.
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            return path, f"unreadable ({type(exc).__name__})"
+        return path, None
+    return None
+
+
 def selected_instruction_path(directory: Path) -> Path:
-    """Presence wins over readability, including a broken standard symlink."""
-    standard = directory / "AGENTS.md"
-    legacy = directory / "agent.md"
-    if os.path.lexists(standard) or not os.path.lexists(legacy):
-        return standard
-    return legacy
+    selected = _instruction_candidate(directory)
+    return selected[0] if selected else directory / "AGENTS.md"
 
 
 def load_project_rules(
@@ -83,9 +92,12 @@ def load_project_rules(
         return ProjectRulesSnapshot(str(root), (
             ProjectRule(str(root), str(root), f"unavailable ({type(exc).__name__})"),
         ))
-    candidate = selected_instruction_path(root)
-    if not os.path.lexists(candidate):
+    selected = _instruction_candidate(root)
+    if selected is None:
         return ProjectRulesSnapshot(str(root))
+    candidate, error = selected
+    if error:
+        return ProjectRulesSnapshot(str(root), (ProjectRule(str(candidate), str(root), error),))
     content = ""
     try:
         resolved = candidate.resolve(strict=True)
