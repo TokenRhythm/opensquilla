@@ -6839,6 +6839,9 @@ class OpenAIProvider:
                 )
                 if not isinstance(data, Mapping):
                     raise TypeError("Provider model catalog must be a JSON object")
+                if data.get("error"):
+                    # A gateway can return an error alongside stale catalog rows.
+                    raise ValueError("Provider model catalog returned an error")
                 raw_rows = data.get("data", [])
                 if not isinstance(raw_rows, list):
                     raise TypeError("Provider model catalog data must be a list")
