@@ -39,6 +39,7 @@ from opensquilla.provider.registry import (
 # Frozen from the pre-migration get_capabilities. supports_streaming is
 # always True and asserted separately below.
 _EXPECTED_CAPS: dict[tuple[str, str, str], tuple[bool, bool, bool, str]] = {
+    ("xindu", "totally-unknown-model-x1", ""): (False, True, False, "none"),
     ("aihubmix", "totally-unknown-model-x1", ""): (False, True, False, "none"),
     ("aihubmix", "gpt-4o", ""): (False, True, True, "none"),
     ("aihubmix", "deepseek-r1", ""): (False, False, False, "none"),
@@ -859,6 +860,7 @@ _EXPECTED_CAPS: dict[tuple[str, str, str], tuple[bool, bool, bool, str]] = {
 # ProviderSpec.requires_api_key() per provider id — frozen pre-migration.
 _EXPECTED_REQUIRES_API_KEY: dict[str, bool] = {
     "aihubmix": True,
+    "xindu": True,
     "anthropic": True,
     "azure": True,
     "bailian_coding": True,
@@ -915,6 +917,7 @@ _EXPECTED_REQUIRES_API_KEY: dict[str, bool] = {
 # runtime window; everything else reports the cloud default.
 _EXPECTED_UNKNOWN_CONTEXT_WINDOW: dict[str, int] = {
     "aihubmix": 200000,
+    "xindu": DEFAULT_CONTEXT_WINDOW,
     "anthropic": 200000,
     "azure": 200000,
     "bailian_coding": 200000,

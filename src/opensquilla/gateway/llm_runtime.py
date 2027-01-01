@@ -96,6 +96,12 @@ def resolve_llm_credential(
     )
     configured_env_name = str(getattr(llm, "api_key_env", "") or "").strip()
     settings_env_name = environment_value("OPENSQUILLA_LLM_API_KEY_ENV").strip()
+    provider = str(getattr(llm, "provider", "")).strip().lower()
+    if provider == "xindu" and not configured_env_name:
+        from opensquilla.provider.registry import get_provider_spec
+
+        # A missing dedicated key must not fall through to OPENSQUILLA_LLM_API_KEY.
+        configured_env_name = get_provider_spec(provider).env_key
     env_name = configured_env_name or settings_env_name or str(registry_env_key or "").strip()
 
     if explicit_api_key:

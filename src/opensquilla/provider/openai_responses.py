@@ -1055,7 +1055,11 @@ class OpenAIResponsesProvider:
                 ) from None
             return []
 
-        if not isinstance(data, dict) or not isinstance(data.get("data", []), list):
+        if (
+            not isinstance(data, dict)
+            or data.get("error")
+            or not isinstance(data.get("data", []), list)
+        ):
             if raise_on_error:
                 raise ProviderModelListingResponseError(
                     "Provider model catalog response had an unexpected shape",

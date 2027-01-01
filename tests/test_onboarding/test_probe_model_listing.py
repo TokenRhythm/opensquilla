@@ -133,3 +133,34 @@ def test_list_models_opt_in_preserves_status_for_wrong_shape(
     with pytest.raises(ProviderModelListingResponseError) as excinfo:
         asyncio.run(_build(module).list_models(raise_on_error=True))
     assert excinfo.value.status_code == 200
+
+
+@pytest.mark.parametrize("module", ["openai", "openai_responses"])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"error": {"message": "synthetic private detail"}},
+        {"error": "synthetic private detail", "data": [{"id": "stale"}]},
+    ],
+)
+def test_catalog_error_beats_stale_rows(
+    monkeypatch: pytest.MonkeyPatch, module: str, payload: dict[str, Any]
+) -> None:
+    _patch_response(monkeypatch, module, httpx.Response(200, json=payload))
+    adapter = _build(module)
+    assert asyncio.run(adapter.list_models()) == []
+    with pytest.raises(ProviderModelListingResponseError) as raised:
+        asyncio.run(adapter.list_models(raise_on_error=True))
+    assert raised.value.status_code == 200
+    assert "synthetic private detail" not in str(raised.value)
+
+
+@pytest.mark.parametrize("module", ["openai", "openai_responses"])
+@pytest.mark.parametrize("rows", [[], [{"id": "available"}]])
+def test_null_error_keeps_valid_model_catalog(
+    monkeypatch: pytest.MonkeyPatch, module: str, rows: list[dict[str, str]]
+) -> None:
+    response = httpx.Response(200, json={"error": None, "data": rows})
+    _patch_response(monkeypatch, module, response)
+    models = asyncio.run(_build(module).list_models(raise_on_error=True))
+    assert [model.model_id for model in models] == [row["id"] for row in rows]

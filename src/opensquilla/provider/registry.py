@@ -19,6 +19,8 @@ from .qwen_token_plan import (
     QWEN_TOKEN_PLAN_OPENAI_BASE_URL,
 )
 
+XINDU_RESPONSES_MODEL = "gpt-6.3-astra"
+
 # ---------------------------------------------------------------------------
 # Named local-provider sets. ONE home, TWO deliberately distinct sets — they
 # answer different questions and must not be merged:
@@ -110,6 +112,8 @@ class ProviderSpec:
     # expose a trustworthy model-list endpoint (notably Anthropic Messages
     # gateways). Empty means the backend's normal listing behavior.
     static_model_ids: tuple[str, ...] = ()
+    # Exact model IDs using Responses on an otherwise Chat Completions deployment.
+    responses_model_ids: tuple[str, ...] = ()
 
     def requires_api_key(self) -> bool:
         """True if onboarding must collect an API key for this provider."""
@@ -153,6 +157,7 @@ def _spec(
     selectable_model_catalog: SelectableModelCatalog = "none",
     selectable_model_discovery_provider_id: str = "",
     static_model_ids: tuple[str, ...] = (),
+    responses_model_ids: tuple[str, ...] = (),
 ) -> ProviderSpec:
     if required_fields is None:
         required_fields = frozenset({"api_key", "model"}) if env_key else frozenset({"model"})
@@ -178,6 +183,7 @@ def _spec(
             selectable_model_discovery_provider_id
         ),
         static_model_ids=static_model_ids,
+        responses_model_ids=responses_model_ids,
     )
 
 
@@ -455,6 +461,14 @@ for _provider_spec in [
         "aihubmix",
         "AIHUBMIX_API_KEY",
         "https://aihubmix.com/v1",
+    ),
+    _spec(
+        "xindu",
+        "openai_compat",
+        "openai",
+        "XINDU_API_KEY",
+        "https://xindu.xyz/v1",
+        responses_model_ids=(XINDU_RESPONSES_MODEL,),
     ),
     _spec(
         "volcengine",
