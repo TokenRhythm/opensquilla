@@ -269,11 +269,19 @@ def _router_tier_snapshot(
         or metadata.get("image_context_has_images") is True
         else "text"
     )
-    shared_selection_mode = effective_ensemble_selection_mode(config)
+    # Under the default single-model router policy, saved C3 fusion settings are
+    # inactive and must not be reported as ensemble execution.
+    model_policy = _text(metadata.get("router_tier_policy")) == "model"
+    shared_selection_mode = "" if model_policy else effective_ensemble_selection_mode(config)
+    # The default policy's C3 tier remains a single-model deployment even when
+    # a legacy fusion flag is stored beside it; only explicit legacy routing
+    # executes (or reports) the shared plan.
     ensemble = getattr(config, "llm_ensemble", None)
-    c3_fusion_active = bool(getattr(ensemble, "enabled", False)) or tier_ensemble_active(
-        tiers,
-        TEXT_TIERS[-1],
+    c3_fusion_active = (
+        False
+        if model_policy
+        else bool(getattr(ensemble, "enabled", False))
+        or tier_ensemble_active(tiers, TEXT_TIERS[-1])
     )
 
     entries: list[RouterTierSnapshotEntry] = []
@@ -286,11 +294,14 @@ def _router_tier_snapshot(
             if tier == TEXT_TIERS[-1] and c3_fusion_active:
                 continue
 
-        selection_mode, _binding = tier_ensemble_execution(
-            tiers,
-            tier,
-            shared_selection_mode=shared_selection_mode,
-        )
+        if model_policy:
+            selection_mode = ""
+        else:
+            selection_mode, _binding = tier_ensemble_execution(
+                tiers,
+                tier,
+                shared_selection_mode=shared_selection_mode,
+            )
         entries.append(
             RouterTierSnapshotEntry(
                 tier=tier,

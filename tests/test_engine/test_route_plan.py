@@ -248,6 +248,91 @@ def test_route_plan_freezes_text_candidates_aliases_ensemble_and_winner() -> Non
     assert event.router_tier_snapshot == snapshot
 
 
+def test_default_policy_c3_fusion_snapshot_reports_single_model() -> None:
+    turn = _turn()
+    turn.metadata["routed_tier"] = "c3"
+    turn.metadata["router_tier_policy"] = "model"
+    turn.config = SimpleNamespace(
+        squilla_router=SimpleNamespace(
+            enabled=True,
+            strategy="lightgbm_model",
+            tiers={
+                "c0": {"provider": "provider-a", "model": "fast/model"},
+                "c1": {"provider": "provider-b", "model": "balanced/model"},
+                "c2": {"provider": "provider-c", "model": "routed/model"},
+                "c3": {
+                    "provider": "provider-d",
+                    "model": "quality/model",
+                    "ensemble_enabled": True,
+                },
+            },
+        ),
+        llm_ensemble=SimpleNamespace(
+            enabled=False,
+            selection_mode="",
+            model_fields_set=set(),
+        ),
+    )
+
+    plan = pin_route_plan(
+        turn,
+        turn_id="turn-default-policy",
+        provider="provider-d",
+        model="quality/model",
+        context_window=64_000,
+        capabilities=ModelCapabilities(),
+        effective_thinking=False,
+    )
+
+    assert plan is not None
+    snapshot = plan.as_dict()["router_tier_snapshot"]
+    c3 = next(item for item in snapshot["tiers"] if item["tier"] == "c3")
+    assert c3["execution_kind"] == "single_model"
+    assert plan.as_dict()["router_tier_snapshot"] == snapshot
+
+
+def test_legacy_phase3_policy_c3_fusion_snapshot_reports_ensemble() -> None:
+    turn = _turn()
+    turn.metadata["routed_tier"] = "c3"
+    turn.metadata["router_tier_policy"] = "legacy_v4_phase3"
+    turn.config = SimpleNamespace(
+        squilla_router=SimpleNamespace(
+            enabled=True,
+            strategy="legacy_v4_phase3",
+            tiers={
+                "c0": {"provider": "provider-a", "model": "fast/model"},
+                "c1": {"provider": "provider-b", "model": "balanced/model"},
+                "c2": {"provider": "provider-c", "model": "routed/model"},
+                "c3": {
+                    "provider": "provider-d",
+                    "model": "quality/model",
+                    "ensemble_enabled": True,
+                },
+            },
+        ),
+        llm_ensemble=SimpleNamespace(
+            enabled=True,
+            selection_mode="static_tokenrhythm_b5",
+            model_fields_set=set(),
+        ),
+    )
+
+    plan = pin_route_plan(
+        turn,
+        turn_id="turn-legacy-policy",
+        provider="provider-d",
+        model="quality/model",
+        context_window=64_000,
+        capabilities=ModelCapabilities(),
+        effective_thinking=False,
+    )
+
+    assert plan is not None
+    snapshot = plan.as_dict()["router_tier_snapshot"]
+    c3 = next(item for item in snapshot["tiers"] if item["tier"] == "c3")
+    assert c3["execution_kind"] == "ensemble"
+
+
 @pytest.mark.parametrize(
     "image_metadata",
     [{"routing_source": "image_route"}, {"image_context_has_images": True}],

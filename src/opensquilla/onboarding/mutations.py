@@ -413,7 +413,9 @@ def _router_tiers_hand_customized(
     return True
 
 
-def _validate_router_tiers(tiers: dict[str, Any], default_tier: str) -> None:
+def _validate_router_tiers(
+    tiers: dict[str, Any], default_tier: str, *, model_policy: bool = False
+) -> None:
     if default_tier not in _TEXT_ROUTER_TIERS:
         raise ValueError("defaultTier must reference a text tier")
     for tier_name in _TEXT_ROUTER_TIERS:
@@ -435,6 +437,11 @@ def _validate_router_tiers(tiers: dict[str, Any], default_tier: str) -> None:
             raise ValueError(
                 f"router tier {tier_name!r} ensembleEnabled is only supported "
                 f"for {HIGHEST_TEXT_TIER}"
+            )
+        if model_policy and tier_name == HIGHEST_TEXT_TIER and raw_ensemble_enabled is True:
+            raise ValueError(
+                f"router tier {tier_name!r} ensembleEnabled is not supported "
+                f"under the default single-model router policy"
             )
         if selection_mode and selection_mode not in ROUTER_TIER_ENSEMBLE_SELECTION_MODES:
             allowed = ", ".join(sorted(ROUTER_TIER_ENSEMBLE_SELECTION_MODES))
@@ -1197,6 +1204,11 @@ def upsert_router(
         _validate_router_tiers(
             cast(dict[str, Any], router_payload.get("tiers") or {}),
             default_tier_clean,
+            model_policy=bool(
+                getattr(config.squilla_router, "enabled", False)
+                and str(getattr(config.squilla_router, "strategy", "lightgbm_model"))
+                != "legacy_v4_phase3"
+            ),
         )
 
     new_cfg = _clone(config)
