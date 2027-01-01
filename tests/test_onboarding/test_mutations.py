@@ -1579,6 +1579,17 @@ def test_upsert_router_preserves_explicit_shared_ensemble_policy_with_single_mod
     assert res.config.llm_ensemble.all_failed_policy == "error"
 
 
+def test_upsert_router_rejects_default_policy_c3_fusion():
+    cfg = GatewayConfig()
+
+    with pytest.raises(ValueError, match="not supported under the default single-model"):
+        upsert_router(
+            cfg,
+            mode="custom",
+            tiers={"c3": {"ensembleEnabled": True}},
+        )
+
+
 @pytest.mark.parametrize("tier", ["c0", "c1", "c2"])
 def test_upsert_router_rejects_shared_ensemble_flag_outside_c3(tier: str):
     cfg = GatewayConfig()
