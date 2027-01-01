@@ -52,6 +52,20 @@ opensquilla configure provider --provider ollama --model llama3.1
 Prefer environment-variable references for API keys so secrets are not written
 directly into configuration files.
 
+### Xindu (experimental)
+
+[Get an API key](https://xindu.xyz) and set `XINDU_API_KEY` in the gateway's
+environment. Select **Xindu (experimental)** in Model Service or run:
+
+```sh
+opensquilla configure provider --provider xindu --model gpt-6.3-astra --api-key-env XINDU_API_KEY
+```
+
+The default base URL is `https://xindu.xyz/v1`. OpenSquilla uses Responses for
+`gpt-6.3-astra` and Chat Completions for other model IDs, including
+`claude-opus-5-6` and `gemini-4-argon`. Model access depends on your key.
+Selecting this provider sends prompts and tool results to Xindu.
+
 ### Endpoint (base URL) resolution
 
 `llm.base_url` resolves **explicit config → derived env var → provider

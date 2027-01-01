@@ -237,12 +237,15 @@ def _build_provider(cfg: ProviderConfig) -> LLMProvider:
     if not spec.runtime_supported:
         raise ProviderBuildError(_unsupported_runtime_message(cfg.provider))
 
+    if provider_id == "xindu" and not cfg.api_key.strip():
+        raise ProviderNotConfiguredError("Xindu requires an API key")
+
     context = _build_context(cfg, spec)
 
     if not context.base_url and spec.requires_base_url():
         raise ProviderBuildError(_missing_base_url_message(cfg.provider))
 
-    factory = _BACKEND_FACTORIES.get(spec.backend)
+    factory = _BACKEND_FACTORIES.get(context.backend)
     if factory is None:
         raise ProviderBuildError(_unsupported_runtime_message(cfg.provider))
     return factory(context)
@@ -283,7 +286,7 @@ class ProviderBuildContext:
 def _build_context(cfg: ProviderConfig, spec: ProviderSpec) -> ProviderBuildContext:
     return ProviderBuildContext(
         provider_id=cfg.provider,
-        backend=spec.backend,
+        backend="openai_responses" if cfg.model in spec.responses_model_ids else spec.backend,
         kind=spec.provider_kind,
         model=cfg.model,
         api_key=cfg.api_key,

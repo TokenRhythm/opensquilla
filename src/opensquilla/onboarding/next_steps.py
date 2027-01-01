@@ -24,6 +24,7 @@ _KEY_URLS = {
     "openai": "https://platform.openai.com/api-keys",
     "anthropic": "https://console.anthropic.com/settings/keys",
     "deepseek": "https://platform.deepseek.com/api_keys",
+    "xindu": "https://xindu.xyz",
 }
 _CAPABILITY_SECTIONS = (
     "search",

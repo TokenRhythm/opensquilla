@@ -76,6 +76,7 @@ EXPECTED_VERIFIED = {
 }
 # Experimental: registry-runnable, offered with a visible caveat.
 EXPECTED_EXPERIMENTAL = {
+    "xindu",
     "azure", "bailian_coding", "bailian_coding_cn", "kimi_coding_openai",
     "kimi_coding_anthropic", "minimax", "minimax_openai", "minimax_coding_openai",
     "minimax_coding_anthropic", "minimax_cn", "minimax_global", "mimo_openai",

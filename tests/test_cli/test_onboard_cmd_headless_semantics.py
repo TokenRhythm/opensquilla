@@ -24,6 +24,30 @@ def _plain(value: str) -> str:
     return " ".join(_ANSI_RE.sub("", value).split())
 
 
+@pytest.mark.parametrize(
+    ("provider", "url"),
+    [
+        ("tokenrhythm", "https://tokenrhythm.studio/account/keys"),
+        ("xindu", "https://xindu.xyz"),
+    ],
+)
+def test_onboard_prints_only_the_selected_provider_key_url(tmp_path, monkeypatch, provider, url):
+    target = tmp_path / "config.toml"
+    monkeypatch.setenv("OPENSQUILLA_GATEWAY_CONFIG_PATH", str(target))
+    key_name = f"{provider.upper()}_API_KEY"
+    monkeypatch.delenv(key_name, raising=False)
+    result = runner.invoke(
+        app,
+        ["onboard", "--provider", provider, "--api-key-env", key_name, "--minimal"],
+    )
+    assert result.exit_code == 0, result.output
+    lines = [_plain(line) for line in result.stdout.splitlines()]
+    assert [line for line in lines if line.startswith("Provider keys:")] == [
+        f"Provider keys: {url}"
+    ]
+    assert load_config(target).llm.provider == provider
+
+
 # ---------------------------------------------------------------------------
 # B2-1: explicit-but-incomplete headless flag combinations must exit 2 and
 # name the missing gate flag instead of silently no-opping with exit 0.

@@ -137,6 +137,12 @@ class _SettingsSourceWithoutFields(PydanticBaseSettingsSource):
 
     def __call__(self) -> dict[str, Any]:
         values = dict(self._inner())
+        # Keep unrelated process-wide LLM secrets out of an opt-in deployment.
+        # Explicit config is already in current_state and remains untouched.
+        provider = self.current_state.get("provider", values.get("provider", ""))
+        if str(provider).strip().lower() == "xindu":
+            values.pop("api_key", None)
+            values.pop("api_key_env", None)
         for field_name in self._fields:
             values.pop(field_name, None)
         return values
@@ -2876,6 +2882,10 @@ class GatewayConfig(BaseSettings):
                     "action_recommended": False,
                 }
         self._provider_resolution = resolution
+        if provider == "xindu" and "model" not in fields_set:
+            from opensquilla.provider.registry import XINDU_RESPONSES_MODEL
+
+            llm.model = XINDU_RESPONSES_MODEL
         if provider != LEGACY_DEFAULT_LLM_PROVIDER:
             return self
         payload = llm.model_dump(mode="python")

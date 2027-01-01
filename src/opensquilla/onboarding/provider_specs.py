@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from opensquilla.provider.preset_registry import ProviderPreset, get_preset
-from opensquilla.provider.registry import ProviderSpec, list_provider_specs
+from opensquilla.provider.registry import XINDU_RESPONSES_MODEL, ProviderSpec, list_provider_specs
 
 FieldType = Literal["text", "password", "select", "bool"]
 Deployment = Literal["cloud", "local", "custom", "oauth"]
@@ -81,6 +81,7 @@ _PROVIDER_LABELS: dict[str, str] = {
     "qianfan": "Baidu Qianfan",
     "siliconflow": "SiliconFlow",
     "aihubmix": "AIHubMix",
+    "xindu": "Xindu",
     "volcengine": "Volcengine Ark",
     "byteplus": "BytePlus Ark",
     "tencent_tokenhub": "Tencent TokenHub",
@@ -158,6 +159,7 @@ _DEDICATED_SK_SP_PROVIDER_IDS = _BAILIAN_CODING_PROVIDER_IDS | {
     "qwen_token_plan_anthropic",
 }
 _DIRECT_MODEL_DEFAULTS = {
+    "xindu": XINDU_RESPONSES_MODEL,
     "bailian_coding": "qwen3.7-plus",
     "bailian_coding_cn": "qwen3.7-plus",
     "qwen_token_plan": "qwen3.8-max-preview",
